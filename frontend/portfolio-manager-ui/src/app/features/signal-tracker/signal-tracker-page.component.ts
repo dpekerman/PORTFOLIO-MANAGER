@@ -46,7 +46,7 @@ import { MobileTableControlsComponent } from '../../shared/responsive-table/mobi
 import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { SignalActionDialogComponent } from './signal-action-dialog.component';
 import { AddStockDialogComponent, AddStockDialogData } from '../portfolio/add-stock-dialog/add-stock-dialog.component';
-import { SIGNAL_STATUS_FILTER_OPTIONS, signalEvidenceWarning, signalStatusMeta } from './signal-status';
+import { SIGNAL_STATUS_FILTER_OPTIONS, signalEvidenceWarning, signalLifecycleMeta } from './signal-status';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
 import { SignalDetailsDialogComponent } from './signal-details-dialog.component';
 import { buildEffectivenessChart } from './signal-effectiveness-chart';
@@ -321,11 +321,12 @@ export class SignalTrackerPageComponent implements OnInit {
   }
 
   /** Current effective state tag (distinct from the lifecycle status). Empty for rows that have none. */
-  protected readonly statusMeta = signalStatusMeta;
+  /** Lifecycle badge: Active rows the latest evaluation did not confirm show as Revalidation Required. */
+  protected readonly statusMeta = signalLifecycleMeta;
   protected readonly evidenceWarning = signalEvidenceWarning;
 
   protected statusTooltip(row: SignalAuditRow): string {
-    const meta = signalStatusMeta(row.status);
+    const meta = signalLifecycleMeta(row);
     const reason = row.statusReason ? ` ${row.statusReason}.` : '';
     return `${meta.label}: ${meta.meaning}${reason}`;
   }

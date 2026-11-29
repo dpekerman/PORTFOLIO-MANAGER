@@ -79,6 +79,8 @@ public static class FinalActionStatusResolver
     public const string AwaitingRequiredPrefix = "AWAITING_REQUIRED_";
     public const string EvaluationInterrupted = "EVALUATION_INTERRUPTED";
     public const string RevalidationMissed = "REVALIDATION_MISSED";
+    public const string RevalidationRequired = "REVALIDATION_REQUIRED";
+    /// <summary>Legacy Expired records only; no new episode is expired by elapsed time.</summary>
     public const string LifecycleWindowElapsed = "LIFECYCLE_WINDOW_ELAPSED";
     public const string QuoteOlderThanScan = "QUOTE_OLDER_THAN_SCAN";
     public const string QuoteTimestampUnavailable = "QUOTE_TIMESTAMP_UNAVAILABLE";
@@ -161,22 +163,23 @@ public static class FinalActionStatusResolver
             return Unavailable(i, [AwaitingNoEvaluation], DecisionBucket.None, false);
 
         var expected = TradingCalendar.LastCompletedSession(i.UtcNow, i.Exchange);
-        var validatedSession = TradingCalendar.LastCompletedSession(i.Prior.LastValidatedAtUtc ?? i.Prior.CapturedAtUtc, i.Exchange);
+        // The session an earlier evaluation belongs to is the last one already closed when it ran (not clock-minus-grace),
+        // so a pass run after the close counts for that day on both exchanges.
+        var validatedSession = TradingCalendar.LastClosedSession(i.Prior.LastValidatedAtUtc ?? i.Prior.CapturedAtUtc, i.Exchange);
         var age = TradingCalendar.TradingDaysBetween(validatedSession, expected, i.Exchange);
 
         // A complete pass ran for the latest session but did not revalidate this symbol: it was not evaluated.
-        var passSession = i.LastCompletePassUtc is { } pass ? TradingCalendar.LastCompletedSession(pass, i.Exchange) : (DateOnly?)null;
+        var passSession = i.LastCompletePassUtc is { } pass ? TradingCalendar.LastClosedSession(pass, i.Exchange) : (DateOnly?)null;
         var missed = age > 0 && passSession is { } ps && ps >= expected;
+        // A failed latest attempt never stamps a recommendation, so none is confirmed by it: Revalidation Required until a
+        // valid evaluation of that security arrives. (A symbol-level failure is not a failed attempt; see SignalsAuditService.)
         if (i.LastAttemptFailed || missed)
             return Unavailable(i, [missed ? RevalidationMissed : AwaitingRefreshFailed], priorBucket, longHorizonOrRisk, age);
 
-        // A non-actionable prior (a Hold shown on a row) has no lifecycle window: it is only valid for the latest session.
-        var window = priorBucket == DecisionBucket.None ? 0
-            : RecommendationLifecycle.ExpiryWindowDays(priorBucket == DecisionBucket.EntryAdd ? SignalCategories.Entry : SignalCategories.TrimExit);
-        if (!longHorizonOrRisk && age > window)
-            return Unavailable(i, [LifecycleWindowElapsed], priorBucket, false, age);
+        // No arbitrary calendar expiry: a recommendation is current only if the latest completed session confirmed it.
+        if (age > 0)
+            return Unavailable(i, [RevalidationRequired], priorBucket, longHorizonOrRisk, age);
 
-        // Valid prior-session recommendation: no newer failure, still inside its lifecycle.
         return new EffectiveStatus(EffectiveState.PriorSessionValid, priorBucket != DecisionBucket.None, [], age, priorBucket, false);
     }
 

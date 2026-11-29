@@ -8,7 +8,7 @@ import { SignalHorizon } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { SignalsAuditStore } from '../../core/store/signals-audit.store';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
-import { signalEvidenceSummary, signalEvidenceWarning, signalStatusMeta } from './signal-status';
+import { signalEvidenceSummary, signalEvidenceWarning, signalLifecycleMeta } from './signal-status';
 
 export interface SignalDetailsDialogData {
   id: number;
@@ -95,7 +95,7 @@ export class SignalDetailsDialogComponent {
     this.store.clearDetail();
   }
 
-  protected readonly statusMeta = signalStatusMeta;
+  protected readonly statusMeta = signalLifecycleMeta;
   protected readonly evidenceSummary = signalEvidenceSummary;
   protected readonly evidenceWarning = signalEvidenceWarning;
   protected readonly stateLabel = stateLabel;

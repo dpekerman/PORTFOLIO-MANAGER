@@ -88,7 +88,7 @@ public sealed class SignalsAuditService(
     // Serialises capture inside the process; the unique EpisodeKey index covers cross-process races.
     private static readonly SemaphoreSlim CaptureLock = new(1, 1);
 
-    // ── Settings ──────────────────────────────────────────────────────────────
+    // â”€â”€ Settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<SignalsAuditSettingsDto> GetSettingsAsync(string userId, CancellationToken ct = default) =>
         ToDto(await LoadSettingsAsync(userId, ct) ?? new SignalsAuditSettings());
@@ -202,7 +202,7 @@ public sealed class SignalsAuditService(
         return result;
     }
 
-    // ── Capture ───────────────────────────────────────────────────────────────
+    // â”€â”€ Capture â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task RecordEvaluationFailureAsync(string userId, CancellationToken ct = default)
     {
@@ -276,7 +276,7 @@ public sealed class SignalsAuditService(
             var created = 0;
             var closed = 0;
 
-            // ── Priority Candidates ──────────────────────────────────────────
+            // â”€â”€ Priority Candidates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             var activePc = events.Where(e => e.SignalType == SignalTypeCatalog.PriorityCandidateKey && e.EpisodeEndedDate is null)
                 .ToDictionary(e => e.Symbol.ToUpperInvariant());
             // Disabled policy: capture stops and open episodes close; history stays untouched.
@@ -317,7 +317,7 @@ public sealed class SignalsAuditService(
 
             var prunedPcBaseline = pcBaseline.OrderBy(s => s).ToList();
 
-            // ── Final Actions ────────────────────────────────────────────────
+            // â”€â”€ Final Actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             // Every actionable (Entry / TrimExit) recommendation is recorded; the audited list only decides whether
             // it also counts in performance analytics (PerformanceAudited).
             var entries = ResolveEntries(settings);
@@ -327,11 +327,18 @@ public sealed class SignalsAuditService(
             var activeFa = events.Where(e => e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix, StringComparison.Ordinal)
                                              && e.EpisodeEndedDate is null).ToList();
 
-            // Identity of a recommendation = symbol + action + source (a holding and a watchlist entry are distinct contexts).
+            // Identity of a recommendation = symbol + action + source (+ role for a holding): a holding and a watchlist
+            // entry are distinct contexts, and lots held under different roles are distinct recommendations.
             var priced = allResults.Where(r => r.AnalysisPrice > 0m).ToList();
-            var bySrcPair = priced.GroupBy(r => SrcKey(r.Symbol, r.FinalActionId, r.Source)).ToDictionary(g => g.Key, g => g.First());
-            var symbolsWithDecision = priced.Select(r => r.Symbol.ToUpperInvariant()).ToHashSet();
-            var currentSymbols = await CurrentSymbolsAsync(userId, ct);
+            var bySrcPair = priced.GroupBy(r => SrcKey(r.Symbol, r.FinalActionId, r.Source, r.Role)).ToDictionary(g => g.Key, g => g.First());
+            var contextsWithDecision = priced.Select(r => SymSrc(r.Symbol, r.Source)).ToHashSet();
+            var currentContexts = await CurrentContextsAsync(userId, ct);
+            var activeBefore = activeFa.Count(e => e.Status == SignalStatuses.Active);
+            var actedPreserved = activeFa.Count(e => e.Status == SignalStatuses.Acted);
+            var stillActive = 0;
+            var newlyActive = 0;
+            var invalidated = 0;
+            var revalidationRequired = 0;
 
             var produced = priced.Where(r => enabledIds.Contains(r.FinalActionId))
                 .Select(r => Pair(r.Symbol, r.FinalActionId)).ToHashSet();
@@ -342,11 +349,11 @@ public sealed class SignalsAuditService(
                     ? produced.Where(p => !activePairs.Contains(p)).ToHashSet()
                     : settings.FinalActionBaseline.Where(produced.Contains).ToHashSet();
 
-            var openKeys = activeFa.Select(e => SrcKey(e.Symbol, FaId(e), e.Source)).ToHashSet();
+            var openKeys = activeFa.Select(e => SrcKey(e.Symbol, FaId(e), e.Source, e.Role)).ToHashSet();
             var replacements = new Dictionary<string, SignalAuditEvent>();
             foreach (var r in bySrcPair.Values)
             {
-                if (openKeys.Contains(SrcKey(r.Symbol, r.FinalActionId, r.Source))) continue;
+                if (openKeys.Contains(SrcKey(r.Symbol, r.FinalActionId, r.Source, r.Role))) continue;
                 // Never create from data the evaluation could not vouch for.
                 if ((meta?.UnknownSymbols.Contains(r.Symbol.ToUpperInvariant()) ?? false)
                     || (r.Source == SignalSources.Portfolio && portfolioStale)) continue;
@@ -371,6 +378,7 @@ public sealed class SignalsAuditService(
                 events.Add(ev);
                 replacements[SymSrc(r.Symbol, r.Source)] = ev;
                 created++;
+                newlyActive++;
             }
 
             foreach (var ev in activeFa)
@@ -378,10 +386,15 @@ public sealed class SignalsAuditService(
                 var symbol = ev.Symbol.ToUpperInvariant();
                 var unknown = SymbolUnknown(symbol, ev.Source);
 
-                if (bySrcPair.ContainsKey(SrcKey(symbol, FaId(ev), ev.Source)))
+                if (bySrcPair.ContainsKey(SrcKey(symbol, FaId(ev), ev.Source, ev.Role)))
                 {
                     // The same recommendation continues: revalidate it, never re-create it.
-                    if (!unknown && ev.Status == SignalStatuses.Active) ev.LastValidatedAtUtc = nowUtc;
+                    if (!unknown && ev.Status == SignalStatuses.Active)
+                    {
+                        ev.LastValidatedAtUtc = nowUtc;
+                        stillActive++;
+                    }
+                    else if (ev.Status == SignalStatuses.Active) revalidationRequired++;
                     continue;
                 }
 
@@ -389,47 +402,49 @@ public sealed class SignalsAuditService(
                 {
                     logger.LogWarning("[SignalsAudit] {Symbol} ({Source}) {Action} left unconfirmed: symbol not evaluated in this pass (passOk={PassOk}, listedUnknown={Listed}, portfolioStale={Stale}).",
                         symbol, ev.Source, FaId(ev), passOk, meta?.UnknownSymbols.Contains(symbol) ?? false, portfolioStale);
-                    // Failed or incomplete evaluation: keep the state and let the row show as stale. Only a complete pass
-                    // in which this one security stayed unevaluated past its window may expire it (risk reviews never do).
-                    if (passOk && !(ev.Source == SignalSources.Portfolio && portfolioStale) && ev.Status == SignalStatuses.Active
-                        && DecisionEligibility.Classify(FaId(ev), ev.Source, 1m) != DecisionBucket.RiskReview
-                        && !IsLongHorizonHoldingExit(ev)
-                        && TradingCalendar.TradingDaysBetween(
-                               TradingCalendar.TorontoDate(ev.LastValidatedAtUtc ?? ev.CapturedAtUtc), today, TradingCalendar.ExchangeFor(ev.Symbol))
-                           > RecommendationLifecycle.ExpiryWindowDays(ev.SignalCategory))
-                    {
-                        CloseEpisode(ev, SignalStatuses.Expired, "No successful revalidation within the window", today, nowUtc);
-                        closed++;
-                    }
+                    // A failed or incomplete evaluation neither confirms nor invalidates: the episode is kept as it is and
+                    // shows as Revalidation Required until a valid evaluation of this security and source arrives.
+                    if (ev.Status == SignalStatuses.Active) revalidationRequired++;
                     continue;
                 }
 
-                // A symbol with no decision in this recommendation's own context (holding vs watchlist) is left open
-                // unless it left the watchlist and portfolio; a decision from the other context proves nothing.
-                var noDecision = !symbolsWithDecision.Contains(SymSrc(symbol, ev.Source));
-                if (noDecision && currentSymbols.Contains(symbol))
+                // No decision in this recommendation's own context (holding vs watchlist). While the symbol is still in that
+                // context it was simply not evaluated; once the holding is closed or the symbol left the watchlist, the
+                // recommendation has nothing left to apply to. A decision from the other context proves nothing.
+                var contextKey = SymSrc(symbol, ev.Source);
+                var noDecision = !contextsWithDecision.Contains(contextKey);
+                if (noDecision && currentContexts.Contains(contextKey))
                 {
                     logger.LogWarning("[SignalsAudit] {Symbol} ({Source}) {Action} left unconfirmed: the pass produced no priced decision for this symbol.",
                         symbol, ev.Source, FaId(ev));
+                    if (ev.Status == SignalStatuses.Active) revalidationRequired++;
                     continue;
                 }
 
-                if (replacements.TryGetValue(SymSrc(symbol, ev.Source), out var newer))
-                    CloseEpisode(ev, SignalStatuses.Superseded, "Replaced by a newer recommendation", today, nowUtc, newer);
-                else if (OriginatingRiskPersists(ev, priced.FirstOrDefault(r =>
-                             string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase) && r.Source == ev.Source)))
+                var wasActive = ev.Status == SignalStatuses.Active;
+                var current = priced.FirstOrDefault(r =>
+                    string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase) && r.Source == ev.Source);
+                if (replacements.TryGetValue(contextKey, out var newer))
+                    CloseEpisode(ev, SignalStatuses.Invalidated,
+                        $"Replaced by {FinalActionCatalog.Describe(newer.SignalType[SignalTypeCatalog.FinalActionPrefix.Length..]).Label}", today, nowUtc, newer);
+                else if (OriginatingRiskPersists(ev, current))
                 {
                     // A successful evaluation alone does not resolve a long-horizon risk event: the condition that raised
                     // it (e.g. a confirmed structural breakdown) must actually be gone. Stay open, uncounted if not actionable.
                     logger.LogInformation("[SignalsAudit] {Symbol} ({Source}) {Action} stays open: the originating risk condition persists.",
                         symbol, ev.Source, FaId(ev));
+                    if (wasActive) revalidationRequired++;
                     continue;
                 }
                 else
-                    CloseEpisode(ev, SignalStatuses.Invalidated, "Condition no longer produced by a complete evaluation", today, nowUtc);
+                    CloseEpisode(ev, SignalStatuses.Invalidated,
+                        current is not null ? $"FINAL ACTION changed to {current.FinalAction}"
+                        : ev.Source == SignalSources.Portfolio ? "Holding closed" : "Removed from Watchlist", today, nowUtc);
                 closed++;
+                if (wasActive) invalidated++;
             }
 
+            var reconciliation = new SignalReconciliationDto(activeBefore, stillActive, newlyActive, invalidated, actedPreserved, revalidationRequired);
             var prunedFaBaseline = faBaseline.OrderBy(p => p).ToList();
             var settingsChanged = firstRun || initializing || options.IsEodPass
                 || !settings.LifecycleBaselineDone
@@ -466,11 +481,16 @@ public sealed class SignalsAuditService(
                 return new SignalCaptureResultDto(0, 0, true, "Duplicate episode suppressed.");
             }
 
+            logger.LogInformation(
+                "[SignalsAudit] Reconciliation: Active before {Before}, still Active {Still}, newly Active {New}, Invalidated {Inv}, Acted preserved {Acted}, Revalidation Required {Reval}.",
+                reconciliation.ActiveBefore, reconciliation.StillActive, reconciliation.NewlyActive, reconciliation.Invalidated,
+                reconciliation.ActedPreserved, reconciliation.RevalidationRequired);
             if (created > 0 || closed > 0)
                 await audit.LogAsync(AuditCategories.Signals, AuditActions.Other,
-                    $"Signals Audit capture: {created} new, {closed} closed",
+                    $"Signals Audit capture: {created} new, {closed} closed; Active {reconciliation.ActiveBefore} â†’ {reconciliation.StillActive + reconciliation.NewlyActive} " +
+                    $"({reconciliation.StillActive} kept, {reconciliation.NewlyActive} new, {reconciliation.Invalidated} invalidated, {reconciliation.RevalidationRequired} revalidation required)",
                     "SignalAuditEvent", ct: ct);
-            return new SignalCaptureResultDto(created, closed, false, null);
+            return new SignalCaptureResultDto(created, closed, false, null, reconciliation);
         }
         finally
         {
@@ -513,7 +533,7 @@ public sealed class SignalsAuditService(
         };
     }
 
-    // ── Eligibility (same rules as the Action Center / Priority Candidates widget) ──
+    // â”€â”€ Eligibility (same rules as the Action Center / Priority Candidates widget) â”€â”€
 
     private static bool IsPriorityEligible(FinalActionResultDto? r, decimal totalScore) =>
         PriorityCandidateEligibility.Resolve(r, totalScore).Eligible;
@@ -543,7 +563,8 @@ public sealed class SignalsAuditService(
     private static List<FinalActionResultDto> AllResults(FinalActionSnapshotDto s) => [.. s.Watchlist, .. s.Portfolio];
 
     private static string Pair(string symbol, string actionId) => $"{symbol.ToUpperInvariant()}|{actionId}";
-    private static string SrcKey(string symbol, string actionId, string source) => $"{symbol.ToUpperInvariant()}|{actionId}|{source}";
+    private static string SrcKey(string symbol, string actionId, string source, string? role = null) =>
+        $"{symbol.ToUpperInvariant()}|{actionId}|{source}" + (source == SignalSources.Portfolio ? $"|{(role ?? "").Trim().ToUpperInvariant()}" : "");
     private static string SymSrc(string symbol, string source) => $"{symbol.ToUpperInvariant()}|{source}";
     private static string FaId(SignalAuditEvent e) => e.SignalType[SignalTypeCatalog.FinalActionPrefix.Length..];
 
@@ -582,13 +603,15 @@ public sealed class SignalsAuditService(
         if (!RecommendationLifecycle.TryTransition(ev, status, reason, today, nowUtc, by)) ev.EpisodeEndedDate ??= today;
     }
 
-    private async Task<HashSet<string>> CurrentSymbolsAsync(string userId, CancellationToken ct)
+    /// <summary>Source-aware membership: an open holding for Portfolio recommendations, a watchlist entry for Watchlist ones.</summary>
+    private async Task<HashSet<string>> CurrentContextsAsync(string userId, CancellationToken ct)
     {
         var watch = await db.WatchlistItems.AsNoTracking().Where(w => w.UserId == userId || w.UserId == null)
             .Select(w => w.Symbol).ToListAsync(ct);
         var held = await db.PortfolioItems.AsNoTracking()
             .Where(p => (p.UserId == userId || p.UserId == null) && p.TransactionType != "CLOSE").Select(p => p.Symbol).ToListAsync(ct);
-        return watch.Concat(held).Select(s => s.ToUpperInvariant()).ToHashSet();
+        return watch.Select(s => SymSrc(s, SignalSources.Watchlist))
+            .Concat(held.Select(s => SymSrc(s, SignalSources.Portfolio))).ToHashSet();
     }
 
     private async Task<HashSet<string>> ActiveFinalActionPairsAsync(string userId, CancellationToken ct) =>
@@ -675,7 +698,7 @@ public sealed class SignalsAuditService(
             .Select(e => e.Symbol).ToListAsync(ct))
         .Select(s => s.ToUpperInvariant()).ToHashSet();
 
-    // ── Query ─────────────────────────────────────────────────────────────────
+    // â”€â”€ Query â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<IReadOnlyList<SignalTypeOptionDto>> GetSignalTypesAsync(string userId, CancellationToken ct = default)
     {
@@ -695,13 +718,13 @@ public sealed class SignalsAuditService(
     {
         var pageSize = Math.Clamp(query.PageSize, 1, MaxPageSize);
         var page = Math.Max(1, query.Page);
-        var filtered = FilteredEvents(userId, query);
+        var filtered = await FilteredEventsAsync(userId, query, ct);
         // Exact count of every matching authorized record, independent of page size and of the evaluation limit.
         var total = await filtered.CountAsync(ct);
 
         // Persisted-column sorts are paged in SQL over the COMPLETE filtered set. Enrichment below only decorates the page,
         // so it cannot move page boundaries. Ties end in the unique Id, making the order total and stable.
-        if (SqlOrdered(filtered, query.SortBy, query.SortDir) is { } ordered)
+        if (SqlOrdered(filtered, query.SortBy, query.SortDir, await ConfirmationAsync(userId, ct)) is { } ordered)
         {
             var events = await ordered.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
             return new SignalAuditPagedResponse(await ToRowsAsync(userId, events, ct), total, page, pageSize, total, MaxEvaluatedRows, false);
@@ -715,7 +738,7 @@ public sealed class SignalsAuditService(
     }
 
     /// <summary>Server-side ordering for sort keys backed by persisted columns; null when the sort needs computed values.</summary>
-    private static IOrderedQueryable<SignalAuditEvent>? SqlOrdered(IQueryable<SignalAuditEvent> q, string? sortBy, string? sortDir)
+    private static IOrderedQueryable<SignalAuditEvent>? SqlOrdered(IQueryable<SignalAuditEvent> q, string? sortBy, string? sortDir, Confirmation c)
     {
         var desc = !string.Equals(sortDir, "asc", StringComparison.OrdinalIgnoreCase);
         IOrderedQueryable<SignalAuditEvent> By<TKey>(System.Linq.Expressions.Expression<Func<SignalAuditEvent, TKey>> key) =>
@@ -729,7 +752,14 @@ public sealed class SignalsAuditService(
             case "signalprice": return By(e => e.SignalPrice).ThenByDescending(e => e.SignalDate).ThenByDescending(e => e.Id);
             case "myaction": return By(e => e.MyAction).ThenByDescending(e => e.SignalDate).ThenByDescending(e => e.Id);
             case "lifecyclestatus":
-            case "status": return By(e => e.Status).ThenByDescending(e => e.SignalDate).ThenByDescending(e => e.Id);
+            case "status":
+                // Sorts by the label the grid shows: Revalidation Required is its own group, legacy Superseded reads as Invalidated.
+                return By(e => e.Status == SignalStatuses.Active && e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix)
+                        && (e.LastValidatedAtUtc == null
+                            || e.LastValidatedAtUtc < (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse))
+                        ? "Revalidation Required"
+                        : e.Status == SignalStatuses.Superseded ? SignalStatuses.Invalidated : e.Status)
+                    .ThenByDescending(e => e.SignalDate).ThenByDescending(e => e.Id);
             // Days since grows as the date gets older, so its direction is the inverse of the date's.
             case "dayssince": return (desc ? q.OrderBy(e => e.SignalDate) : q.OrderByDescending(e => e.SignalDate)).ThenByDescending(e => e.Id);
             case "signaldate": return By(e => e.SignalDate).ThenByDescending(e => e.Id);
@@ -743,7 +773,7 @@ public sealed class SignalsAuditService(
 
     public async Task<SignalAuditSummaryDto> GetSummaryAsync(string userId, SignalsAuditQuery query, CancellationToken ct = default)
     {
-        var filtered = FilteredEvents(userId, query);
+        var filtered = await FilteredEventsAsync(userId, query, ct);
         var total = await filtered.CountAsync(ct);
         var rows = await BuildRowsAsync(userId, filtered, ct);
 
@@ -770,7 +800,8 @@ public sealed class SignalsAuditService(
         }).OrderBy(r => r.Label).ToList();
 
         // The category and review cards describe what is open now; Total and Actioned describe the rows in view.
-        var open = rows.Where(r => r.Status == SignalStatuses.Active).ToList();
+        // The cards describe what is confirmed open now (same set as the Active view); unconfirmed rows are Revalidation Required.
+        var open = rows.Where(r => r.Status == SignalStatuses.Active && r.IsActionable != false).ToList();
         return new SignalAuditSummaryDto(
             total,
             open.Count(r => r.SignalType == SignalTypeCatalog.PriorityCandidateKey),
@@ -955,7 +986,7 @@ public sealed class SignalsAuditService(
             ev.MyActionUpdatedUtc, ev.EpisodeEndedDate, context, linked);
     }
 
-    // ── My Action / transaction link ──────────────────────────────────────────
+    // â”€â”€ My Action / transaction link â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<IReadOnlyList<SignalTransactionCandidateDto>?> GetTransactionCandidatesAsync(
         string userId, long id, CancellationToken ct = default)
@@ -1020,7 +1051,7 @@ public sealed class SignalsAuditService(
         await db.SaveChangesAsync(ct);
 
         await audit.LogAsync(AuditCategories.Signals, AuditActions.Update,
-            $"Signal {ev.Symbol} {ev.SignalDate:yyyy-MM-dd}: My Action {before} → {ev.MyAction}; tx {link?.ToString() ?? "-"}",
+            $"Signal {ev.Symbol} {ev.SignalDate:yyyy-MM-dd}: My Action {before} â†’ {ev.MyAction}; tx {link?.ToString() ?? "-"}",
             "SignalAuditEvent", ev.Symbol, ct);
 
         return (await ToRowsAsync(userId, [ev], ct))[0];
@@ -1040,19 +1071,51 @@ public sealed class SignalsAuditService(
         return (await ToRowsAsync(userId, [ev], ct))[0];
     }
 
-    // ── Row building ──────────────────────────────────────────────────────────
+    // â”€â”€ Row building â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    private IQueryable<SignalAuditEvent> FilteredEvents(string userId, SignalsAuditQuery q)
+    /// <summary>Per-exchange cut-off: a Final Action recommendation is confirmed when it was validated at or after the latest completed session's close.</summary>
+    private sealed record Confirmation(DateTime Tsx, DateTime Nyse);
+
+    private async Task<Confirmation> ConfirmationAsync(string userId, CancellationToken ct)
+    {
+        var nowUtc = DateTime.UtcNow;
+        // A failed or incomplete latest evaluation confirms nothing.
+        if ((await EvaluationStatusReader.ReadAsync(db, userId, nowUtc, ct)).LastAttemptFailed)
+            return new Confirmation(DateTime.MaxValue, DateTime.MaxValue);
+        return new Confirmation(
+            TradingCalendar.SessionCloseUtc(TradingCalendar.LastCompletedSession(nowUtc, MarketExchange.Tsx), MarketExchange.Tsx),
+            TradingCalendar.SessionCloseUtc(TradingCalendar.LastCompletedSession(nowUtc, MarketExchange.Nyse), MarketExchange.Nyse));
+    }
+
+    private async Task<IQueryable<SignalAuditEvent>> FilteredEventsAsync(string userId, SignalsAuditQuery q, CancellationToken ct)
     {
         var query = db.SignalAuditEvents.AsNoTracking().Where(e => e.UserId == userId);
 
         // Unaudited recommendations stay out of the history unless asked for, but an OPEN one is a live decision
         // (it is in the Action Center), so it is always listed. They never feed performance analytics.
         if (!q.IncludeUnaudited) query = query.Where(e => e.PerformanceAudited || e.Status == SignalStatuses.Active);
-        if (string.Equals(q.Status, "Open", StringComparison.OrdinalIgnoreCase))
+        var statusFilter = q.Status ?? "";
+        if (statusFilter.Equals("Active", StringComparison.OrdinalIgnoreCase) || statusFilter.Equals("RevalidationRequired", StringComparison.OrdinalIgnoreCase))
+        {
+            // Active = recommendations the latest completed session confirmed; the rest of the open set is Revalidation Required.
+            var c = await ConfirmationAsync(userId, ct);
+            var prefix = SignalTypeCatalog.FinalActionPrefix;
+            if (statusFilter.Equals("Active", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(e => e.Status == SignalStatuses.Active
+                    && (!e.SignalType.StartsWith(prefix)
+                        || (e.LastValidatedAtUtc != null
+                            && e.LastValidatedAtUtc >= (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse))));
+            else
+                query = query.Where(e => e.Status == SignalStatuses.Active && e.SignalType.StartsWith(prefix)
+                    && (e.LastValidatedAtUtc == null
+                        || e.LastValidatedAtUtc < (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse)));
+        }        else if (statusFilter.Equals("Open", StringComparison.OrdinalIgnoreCase))
             query = query.Where(e => e.Status == SignalStatuses.Active);
-        else if (string.Equals(q.Status, "Closed", StringComparison.OrdinalIgnoreCase))
+        else if (statusFilter.Equals("Closed", StringComparison.OrdinalIgnoreCase))
             query = query.Where(e => e.Status != SignalStatuses.Active);
+        else if (statusFilter.Equals(SignalStatuses.Invalidated, StringComparison.OrdinalIgnoreCase))
+            // Superseded is the legacy form of "replaced by a newer recommendation"; the simplified lifecycle shows both as Invalidated.
+            query = query.Where(e => e.Status == SignalStatuses.Invalidated || e.Status == SignalStatuses.Superseded);
         else if (SignalStatuses.IsValid(q.Status))
             query = query.Where(e => e.Status == q.Status);
         if (!string.IsNullOrWhiteSpace(q.Ticker))
@@ -1118,7 +1181,12 @@ public sealed class SignalsAuditService(
                     && currency == TradingCurrency.Resolve(tx.Symbol, null).Code)
                     vsActioned = Math.Round((r.Today.EvalPrice.Value - actionedPrice.Value) / actionedPrice.Value * 100m, 2);
             }
-            var effective = EffectiveStateProvider.ForEvent(e, cachedSnapshot, evalStatus, nowUtc);
+            // Actionability comes only from the stored EOD confirmation (a page visit or live evaluation never confirms a
+            // recommendation); the cached evaluation, if any, only supplies evidence health and Data As Of.
+            var stored = EffectiveStateProvider.ForEvent(e, null, evalStatus, nowUtc);
+            var effective = stored is null ? null
+                : stored with { EvidenceHealth = EffectiveStateProvider.ForEvent(e, cachedSnapshot, evalStatus, nowUtc)?.EvidenceHealth ?? stored.EvidenceHealth,
+                                DataAsOf = EffectiveStateProvider.ForEvent(e, cachedSnapshot, evalStatus, nowUtc)?.DataAsOf };
             var current = CurrentPriceFor(e.Symbol, quotes, nowUtc);
             return new SignalAuditRowDto(
                 e.Id, e.Symbol, e.Role, e.SignalDate.ToString("yyyy-MM-dd"), days, days < 0,
@@ -1267,7 +1335,7 @@ public sealed class SignalsAuditService(
             ? rows.OrderBy(r => key(r) is null).ThenByDescending(r => key(r) ?? 0m)
             : rows.OrderBy(r => key(r) is null).ThenBy(r => key(r) ?? 0m);
 
-    // ── Market data ───────────────────────────────────────────────────────────
+    // â”€â”€ Market data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private async Task<Dictionary<string, IReadOnlyList<MarketDailyClose>?>> LoadSeriesAsync(
         IReadOnlyList<string> symbols, CancellationToken ct)
@@ -1289,7 +1357,7 @@ public sealed class SignalsAuditService(
         return fetched.ToDictionary(x => x.symbol.ToUpperInvariant(), x => x.Item2);
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    // â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     /// <summary>Current Toronto (Eastern) calendar date, independent of server or browser time zone.</summary>
     public static DateOnly TorontoToday() =>

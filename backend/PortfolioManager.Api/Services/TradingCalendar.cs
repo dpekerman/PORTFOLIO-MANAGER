@@ -100,6 +100,18 @@ public static class TradingCalendar
         return PreviousTradingDay(date, ex);
     }
 
+    /// <summary>
+    /// The latest session that had already closed at <paramref name="utcNow"/> (no evidence grace). An evaluation that ran
+    /// after a session's close used that session's final bar, so this is the session a stamped evaluation belongs to.
+    /// </summary>
+    public static DateOnly LastClosedSession(DateTime utcNow, MarketExchange ex)
+    {
+        var et = TorontoNow(utcNow);
+        var date = DateOnly.FromDateTime(et);
+        if (IsTradingDay(date, ex) && TimeOnly.FromDateTime(et) >= CloseTime(date, ex)) return date;
+        return PreviousTradingDay(date, ex);
+    }
+
     public static DateTime SessionCloseUtc(DateOnly session, MarketExchange ex)
     {
         if (!IsTradingDay(session, ex))

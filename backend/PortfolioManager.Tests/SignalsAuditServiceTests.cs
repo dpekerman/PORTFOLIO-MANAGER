@@ -1180,7 +1180,8 @@ public sealed partial class SignalsAuditServiceTests
 
         var all = h.Db.SignalAuditEvents.OrderBy(e => e.Id).ToList();
         Assert.Equal(2, all.Count);
-        Assert.Equal(SignalStatuses.Superseded, all[0].Status);
+        Assert.Equal(SignalStatuses.Invalidated, all[0].Status);
+        Assert.StartsWith("Replaced by", all[0].StatusReason);
         Assert.Equal(all[1].Id, all[0].SupersededByEventId);
         Assert.Equal(30m, all[0].SignalPrice);
         Assert.Equal(SignalStatuses.Active, all[1].Status);
@@ -1293,7 +1294,7 @@ public sealed partial class SignalsAuditServiceTests
     }
 
     [Fact]
-    public async Task Expiry_OnlyAppliesToSecuritiesLeftUnevaluatedInACompletePass_AfterTheWindow()
+    public async Task UnevaluatedSecurity_IsNeverExpiredByTheCalendar_ItNeedsRevalidation()
     {
         var (h, ev) = await OpenRecommendationAsync();
         ev.CapturedAtUtc = DateTime.UtcNow.AddDays(-20);
@@ -1302,34 +1303,16 @@ public sealed partial class SignalsAuditServiceTests
         h.FinalActions.ExtraWatchlist.Clear();
         h.FinalActions.Unknown.Add("FOO");
 
-        await h.EodAsync(complete: false);                    // outage: never expires
-        Assert.Equal(SignalStatuses.Active, h.Db.SignalAuditEvents.Single().Status);
+        await h.EodAsync(complete: false);
+        await h.EodAsync();                                   // complete pass, FOO still unevaluated 20 days on
+        var stored = h.Db.SignalAuditEvents.Single();
+        Assert.Equal(SignalStatuses.Active, stored.Status);
+        Assert.Null(stored.EpisodeEndedDate);
 
-        await h.EodAsync();                                   // complete pass, FOO still unevaluated past 5 days
-        Assert.Equal(SignalStatuses.Expired, h.Db.SignalAuditEvents.Single().Status);
-    }
-
-    [Fact]
-    public async Task Expiry_DoesNotApplyToStrategicTrimExit_ButStillAppliesToShortHorizonRoles()
-    {
-        var h = await WithFinalActionAsync("TRM", "Trim / Review");
-        h.FinalActions.ExtraWatchlist.Clear();
-        h.FinalActions.ExtraWatchlist.Add(Result("TRM", "Trim / Review", SignalSources.Portfolio, 60m));
-        await h.EodAsync();
-        var ev = Assert.Single(h.Db.SignalAuditEvents);
-        ev.CapturedAtUtc = DateTime.UtcNow.AddDays(-20);
-        ev.LastValidatedAtUtc = DateTime.UtcNow.AddDays(-20);
-        await h.Db.SaveChangesAsync();
-        h.FinalActions.ExtraWatchlist.Clear();
-        h.FinalActions.Unknown.Add("TRM");
-
-        await h.EodAsync();
-        Assert.Equal(SignalStatuses.Active, h.Db.SignalAuditEvents.Single().Status);   // Strategic: no calendar expiry
-
-        h.Db.SignalAuditEvents.Single().Role = "Swing";
-        await h.Db.SaveChangesAsync();
-        await h.EodAsync();
-        Assert.Equal(SignalStatuses.Expired, h.Db.SignalAuditEvents.Single().Status);
+        var active = await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "Active" });
+        Assert.Empty(active.Items);                           // not confirmed, so not in the Active view
+        var reval = await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "RevalidationRequired" });
+        Assert.Equal("FOO", Assert.Single(reval.Items).Symbol);
     }
 
     [Fact]
@@ -1537,12 +1520,8 @@ public sealed partial class SignalsAuditServiceTests
         Assert.Equal(allowed, RecommendationLifecycle.CanTransition(from, to));
 
     [Fact]
-    public void Lifecycle_ExpiryWindows_AreFiveForEntryAndThreeForTrimExit()
-    {
-        Assert.Equal(5, RecommendationLifecycle.ExpiryWindowDays(SignalCategories.Entry));
-        Assert.Equal(3, RecommendationLifecycle.ExpiryWindowDays(SignalCategories.TrimExit));
+    public void Lifecycle_HasNoCalendarExpiryHelper_AndWeekdaysBetweenStillCounts() =>
         Assert.Equal(5, RecommendationLifecycle.WeekdaysBetween(new DateOnly(2026, 10, 19), new DateOnly(2026, 10, 26)));
-    }
 
     // â”€â”€ Test doubles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 

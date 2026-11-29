@@ -203,6 +203,8 @@
       <span>
         @if (store.hasActiveFilters()) {
           No signals match the current filters.
+        } @else if (store.status() === 'Active' && (store.overview()?.total ?? 0) > 0) {
+          No recommendation is confirmed by the latest end-of-day evaluation yet. Recommendations awaiting confirmation are under Revalidation Required; closed ones are under Invalidated or All.
         } @else {
           No signals captured yet. Current recommendations are recorded as the initial baseline after the next EOD run; later changes are recorded as new signals.
         }
@@ -285,10 +287,10 @@
             <div class="life-cell">
               <span
                 class="life-badge"
-                [class]="'life-badge ' + statusMeta(row.status).cls"
+                [class]="'life-badge ' + statusMeta(row).cls"
                 data-testid="lifecycle-badge"
                 [matTooltip]="statusTooltip(row)"
-              >{{ statusMeta(row.status).label }}</span>
+              >{{ statusMeta(row).label }}</span>
               @if (evidenceWarning(row); as warning) {
                 <mat-icon class="evidence-warn" data-testid="evidence-warning" role="img" [attr.aria-label]="warning" [matTooltip]="warning">warning_amber</mat-icon>
               }

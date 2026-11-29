@@ -114,13 +114,54 @@ public sealed class FinalActionStatusResolverTests
     }
 
     [Fact]
-    public void PriorRecommendation_BeyondItsWindow_IsAwaiting_ShortHorizonExit3Days()      // acceptance 5
+    public void PriorRecommendation_NotRevalidatedForTheLatestSession_IsRevalidationRequired_NeverExpired()   // no calendar expiry
     {
         var validated = new DateTime(2026, 10, 19, 22, 30, 0, DateTimeKind.Utc);            // Mon Oct 19 session
-        var s = FinalActionStatusResolver.Resolve(In(prior: Prior("Exit / Cut Loss", validated: validated)));
+        var s = FinalActionStatusResolver.Resolve(In(prior: Prior("Exit / Cut Loss", role: "Swing", validated: validated)));
         Assert.Equal(EffectiveState.AwaitingData, s.State);
-        Assert.Contains(FinalActionStatusResolver.LifecycleWindowElapsed, s.Codes);
+        Assert.Contains(FinalActionStatusResolver.RevalidationRequired, s.Codes);
+        Assert.DoesNotContain(FinalActionStatusResolver.LifecycleWindowElapsed, s.Codes);
         Assert.False(s.IsActionable);
+    }
+
+    [Fact]
+    public void PassAfterTheClose_CountsForThatSession_OnBothExchanges_AndAgeIsZero()
+    {
+        // Validated Fri Nov 27 16:48 ET (21:48Z), after both closes (NYSE early close 13:00). Sat Nov 28 morning: nothing is old.
+        var validated = new DateTime(2026, 11, 27, 21, 48, 0, DateTimeKind.Utc);
+        var now = new DateTime(2026, 11, 28, 15, 0, 0, DateTimeKind.Utc);
+        foreach (var ex in new[] { MarketExchange.Tsx, MarketExchange.Nyse })
+        {
+            var s = FinalActionStatusResolver.Resolve(new ResolveInput(null, DecisionBucket.None, Prior("Add / Staged Entry", validated: validated),
+                EvaluationRun.None, validated, false, ex, now));
+            Assert.Equal(EffectiveState.PriorSessionValid, s.State);
+            Assert.Equal(0, s.AgeTradingDays);
+        }
+    }
+
+    [Fact]
+    public void FailedLatestAttempt_MakesEveryUnconfirmedRecommendationRevalidationRequired()
+    {
+        var validated = new DateTime(2026, 11, 27, 21, 48, 0, DateTimeKind.Utc);
+        var now = new DateTime(2026, 11, 28, 15, 0, 0, DateTimeKind.Utc);
+        var s = FinalActionStatusResolver.Resolve(new ResolveInput(null, DecisionBucket.None, Prior("Add / Staged Entry", validated: validated),
+            EvaluationRun.None, validated, true, MarketExchange.Tsx, now));
+        Assert.Equal(EffectiveState.AwaitingData, s.State);
+        Assert.False(s.IsActionable);
+    }
+
+    [Fact]
+    public void ThanksgivingThursday_UsHolidayDoesNotAgeANyseRecommendation()
+    {
+        // US closed Thu Nov 26 (TSX open). Validated Wed Nov 25 after close; Thu evening the NYSE has no new session.
+        var validated = new DateTime(2026, 11, 25, 21, 48, 0, DateTimeKind.Utc);
+        var now = new DateTime(2026, 11, 26, 23, 30, 0, DateTimeKind.Utc);
+        var nyse = FinalActionStatusResolver.Resolve(new ResolveInput(null, DecisionBucket.None, Prior("Starter Entry", validated: validated, source: "Watchlist"),
+            EvaluationRun.None, validated, false, MarketExchange.Nyse, now));
+        Assert.Equal(0, nyse.AgeTradingDays);
+        var tsx = FinalActionStatusResolver.Resolve(new ResolveInput(null, DecisionBucket.None, Prior("Starter Entry", validated: validated, source: "Watchlist"),
+            EvaluationRun.None, validated, false, MarketExchange.Tsx, now));
+        Assert.Equal(1, tsx.AgeTradingDays);
     }
 
     [Fact]
@@ -145,11 +186,13 @@ public sealed class FinalActionStatusResolverTests
     }
 
     [Fact]
-    public void NoPassYetSincePriorSession_StaysPriorSessionValid_WithinWindow()
+    public void NoPassYetSincePriorSession_IsRevalidationRequired_NotActionable()
     {
-        var validated = new DateTime(2026, 10, 22, 22, 30, 0, DateTimeKind.Utc);            // Thu; no pass since (EOD not run yet)
+        var validated = new DateTime(2026, 10, 22, 22, 30, 0, DateTimeKind.Utc);            // Thu; no pass since
         var s = FinalActionStatusResolver.Resolve(In(prior: Prior("Add to Trade", validated: validated), pass: validated));
-        Assert.Equal(EffectiveState.PriorSessionValid, s.State);
+        Assert.Equal(EffectiveState.AwaitingData, s.State);
+        Assert.Contains(FinalActionStatusResolver.RevalidationRequired, s.Codes);
+        Assert.False(s.IsActionable);
     }
 
     [Fact]
@@ -163,11 +206,12 @@ public sealed class FinalActionStatusResolverTests
     }
 
     [Fact]
-    public void StrategicExit_HasNoCalendarExpiry_WhileEvidenceIsNotKnownBad()
+    public void StrategicExit_NotRevalidated_StaysAHistoricalWarning_NeverExpiredByTheCalendar()
     {
         var old = new DateTime(2026, 9, 1, 22, 30, 0, DateTimeKind.Utc);
         var s = FinalActionStatusResolver.Resolve(In(prior: Prior("Trim / Review", role: "Strategic", validated: old)));
-        Assert.Equal(EffectiveState.PriorSessionValid, s.State);
+        Assert.Equal(EffectiveState.HistoricalWarning, s.State);
+        Assert.False(s.IsActionable);
         Assert.True(s.AgeTradingDays > 3);
     }
 

@@ -142,11 +142,14 @@ public sealed class AwaitingDataRetryService(
             var published = await finalActions.PublishPortfolioActionsAsync(ownerId, snapshot, ct);
             var stillAwaiting = snapshot.Meta?.UnknownSymbols.OrderBy(s => s, StringComparer.Ordinal).ToList() ?? [];
 
-            var complete = EodAutomationOrchestratorService.IsEvaluationComplete(last) && stillAwaiting.Count == 0;
+            // Symbol-level problems (still awaiting) never make the pass incomplete: SignalsAudit already leaves exactly those
+            // securities unconfirmed and lets every successfully evaluated one confirm or invalidate.
+            var complete = EodAutomationOrchestratorService.IsEvaluationComplete(last);
             try
             {
+                // A retry does not refresh the portfolio snapshot, so freshness is judged against the refresh of the run it retries.
                 await signalsAudit.CaptureAsync(ownerId, snapshot,
-                    new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: startUtc), ct);
+                    new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: last.RefreshStartedAtUtc ?? last.ActualStartUtc), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

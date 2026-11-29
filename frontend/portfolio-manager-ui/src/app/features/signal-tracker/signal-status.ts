@@ -14,12 +14,12 @@ export interface SignalStatusMeta {
 }
 
 export const SIGNAL_STATUS_META: Record<RecommendationStatus, SignalStatusMeta> = {
-  Active: { label: 'Active', cls: 'life-active', meaning: 'Not completed or exited yet. This does not by itself mean the market evidence is current.' },
+  Active: { label: 'Active', cls: 'life-active', meaning: 'Confirmed by the latest successful end-of-day evaluation.' },
   Acted: { label: 'Acted', cls: 'life-acted', meaning: 'You recorded taking action on this recommendation.' },
-  Dismissed: { label: 'Dismissed', cls: 'life-closed', meaning: 'You dismissed this recommendation.' },
-  Expired: { label: 'Expired', cls: 'life-closed', meaning: 'Its lifecycle window elapsed without a new qualifying evaluation.' },
-  Invalidated: { label: 'Invalidated', cls: 'life-invalid', meaning: 'It stopped qualifying before it was acted on.' },
-  Superseded: { label: 'Superseded', cls: 'life-closed', meaning: 'A newer recommendation replaced it.' },
+  Dismissed: { label: 'Dismissed', cls: 'life-closed', meaning: 'Legacy record: you dismissed this recommendation.' },
+  Expired: { label: 'Expired', cls: 'life-closed', meaning: 'Legacy record: its lifecycle window elapsed without a new qualifying evaluation.' },
+  Invalidated: { label: 'Invalidated', cls: 'life-invalid', meaning: 'The latest evaluation no longer supports it.' },
+  Superseded: { label: 'Invalidated', cls: 'life-invalid', meaning: 'Replaced by a newer recommendation.' },
 };
 
 export const SIGNAL_STATUSES = Object.keys(SIGNAL_STATUS_META) as RecommendationStatus[];
@@ -28,11 +28,25 @@ export function signalStatusMeta(status: string | null | undefined): SignalStatu
   return SIGNAL_STATUS_META[(status ?? 'Active') as RecommendationStatus] ?? { label: status ?? 'Active', cls: 'life-closed', meaning: '' };
 }
 
-/** Status filter options. Values are exactly what the API accepts. */
+const REVALIDATION_REQUIRED: SignalStatusMeta = {
+  label: 'Revalidation Required',
+  cls: 'life-reval',
+  meaning: 'The latest evaluation did not confirm this recommendation (missing, stale or failed evidence). It is kept as history but is not actionable.',
+};
+
+/** Lifecycle badge for a row: an Active recommendation without current confirmation is shown separately, never as Active. */
+export function signalLifecycleMeta(row: Pick<SignalAuditRow, 'status' | 'effectiveState' | 'isActionable'>): SignalStatusMeta {
+  if ((row.status ?? 'Active') === 'Active' && row.effectiveState && row.isActionable === false) return REVALIDATION_REQUIRED;
+  return signalStatusMeta(row.status);
+}
+
+/** Status filter options. "All" is a filter, not a lifecycle status. Values are exactly what the API accepts. */
 export const SIGNAL_STATUS_FILTER_OPTIONS: { value: SignalStatusFilter; label: string }[] = [
   { value: 'Active', label: 'Active' },
+  { value: 'RevalidationRequired', label: 'Revalidation Required' },
+  { value: 'Acted', label: 'Acted' },
+  { value: 'Invalidated', label: 'Invalidated' },
   { value: 'All', label: 'All' },
-  ...SIGNAL_STATUSES.filter((s) => s !== 'Active').map((s) => ({ value: s as SignalStatusFilter, label: SIGNAL_STATUS_META[s].label })),
 ];
 
 const UNRELIABLE_HEALTH = new Set(['Stale', 'Missing', 'Invalid', 'Failed']);

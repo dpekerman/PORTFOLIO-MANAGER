@@ -1906,7 +1906,7 @@ export type SignalOriginFilter = 'All' | 'Live' | 'INITIAL_BASELINE';
 /** System lifecycle of a recommendation. Independent of the user's response (`SignalMyAction`). */
 export type RecommendationStatus =
   'Active' | 'Acted' | 'Dismissed' | 'Expired' | 'Invalidated' | 'Superseded';
-export type SignalStatusFilter = 'All' | 'Open' | 'Closed' | RecommendationStatus;
+export type SignalStatusFilter = 'All' | 'Open' | 'Closed' | 'RevalidationRequired' | RecommendationStatus;
 
 export type OpenDecisionBucket = 'EntryAdd' | 'TrimExit' | 'RiskReview';
 export type OpenDecisionUrgency = 'Urgent' | 'High' | 'Normal';

@@ -87,14 +87,12 @@ public static class RecommendationLifecycle
         ev.Status = to;
         ev.StatusChangedAtUtc = nowUtc;
         ev.StatusReason = reason.Length > 200 ? reason[..200] : reason;
-        if (to == SignalStatuses.Superseded) ev.SupersededBy = supersededBy;
+        // The replacement relationship is kept whichever terminal status is used (legacy rows say Superseded, new ones Invalidated).
+        if (supersededBy is not null) ev.SupersededBy = supersededBy;
         // Acted / Dismissed are the user's call and keep the legacy "episode still running" semantics until the condition ends.
         if (to is not (SignalStatuses.Acted or SignalStatuses.Dismissed)) ev.EpisodeEndedDate ??= today;
         return true;
     }
-
-    /// <summary>Entry/Add 5 and Trim/Exit/Risk 3 weekdays without a successful revalidation.</summary>
-    public static int ExpiryWindowDays(string category) => category == SignalCategories.Entry ? 5 : 3;
 
     public static int WeekdaysBetween(DateOnly from, DateOnly to)
     {
@@ -455,4 +453,8 @@ public sealed record SaveSignalActionRequest(string MyAction, string? Note, int?
 
 public sealed record DismissSignalRequest(string? Note);
 
-public sealed record SignalCaptureResultDto(int Created, int Closed, bool Skipped, string? Reason);
+/// <summary>What one EOD pass did to the Final Action recommendations (Signal Tracker lifecycle).</summary>
+public sealed record SignalReconciliationDto(
+    int ActiveBefore, int StillActive, int NewlyActive, int Invalidated, int ActedPreserved, int RevalidationRequired);
+
+public sealed record SignalCaptureResultDto(int Created, int Closed, bool Skipped, string? Reason, SignalReconciliationDto? Reconciliation = null);
