@@ -27,6 +27,7 @@ const REASON_LABELS: Record<string, string> = {
   AWAITING_INVALID_PRICE: 'The price is missing or invalid',
   EVALUATION_INTERRUPTED: 'The evaluation was interrupted',
   REVALIDATION_MISSED: 'The latest evaluation did not re-confirm this recommendation',
+  REVALIDATION_REQUIRED: 'The latest completed session has not confirmed this recommendation yet',
   LIFECYCLE_WINDOW_ELAPSED: 'The recommendation window has elapsed',
   QUOTE_OLDER_THAN_SCAN: 'The source quote is older than the scan',
   PROFIT_SIGNAL_NO_INDEPENDENT_TRIGGER: 'Profit-taking rule fired without an independent exit reason — advisory only',

@@ -221,7 +221,7 @@ public sealed class OpenDecisionsServiceTests
         var row = Row("STL", "SMALL ADD", SignalSources.Portfolio);
         row.LastValidatedAtUtc = DateTime.UtcNow.AddDays(-6);
         var (_, svc) = await SeedAsync(row);
-        var item = Assert.Single((await svc.GetAsync(User, null)).Items);
+        var item = Assert.Single((await svc.GetAsync(User, null)).NotActionable!);   // not revalidated for the latest session: shown, never counted
         Assert.True(item.IsStale);
     }
 
@@ -273,7 +273,7 @@ public sealed class OpenDecisionsServiceTests
         var awaiting = Assert.Single(r.NotActionable!);
         Assert.Equal("OLDADD", awaiting.Symbol);
         Assert.Equal("AwaitingData", awaiting.EffectiveState);
-        Assert.Contains("LIFECYCLE_WINDOW_ELAPSED", awaiting.ReasonCodes!);
+        Assert.Contains("REVALIDATION_REQUIRED", awaiting.ReasonCodes!);
         Assert.Equal(SignalStatuses.Active, (await db.SignalAuditEvents.SingleAsync(e => e.Symbol == "OLDADD")).Status);   // history untouched
     }
 
@@ -298,7 +298,8 @@ public sealed class OpenDecisionsServiceTests
         row.LastValidatedAtUtc = DateTime.UtcNow.AddDays(-45);
         var (_, svc) = await SeedAsync(row);
         var counted = await svc.GetAsync(User, null);
-        Assert.Equal("PriorSessionValid", Assert.Single(counted.Items).EffectiveState);                 // no calendar expiry
+        Assert.Empty(counted.Items);                                                                    // not revalidated: never counted
+        Assert.Equal("HistoricalWarning", Assert.Single(counted.NotActionable!).EffectiveState);        // but never expired by the calendar
 
         var snapshot = new FinalActionSnapshotDto([], [Result("STRAT", SignalSources.Portfolio, "Awaiting Data", "AwaitingData", "Stale")], DateTime.UtcNow);
         var db = NewDb();

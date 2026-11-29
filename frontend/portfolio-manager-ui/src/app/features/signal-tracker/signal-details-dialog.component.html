@@ -37,10 +37,10 @@
       <dl class="grid">
         <div>
           <dt>Lifecycle status</dt>
-          <dd>{{ statusMeta(r.status).label }} <small>{{ statusMeta(r.status).meaning }}</small></dd>
+          <dd>{{ statusMeta(r).label }} <small>{{ statusMeta(r).meaning }}</small></dd>
         </div>
-        <div><dt>Status changed</dt><dd>{{ utc(r.statusChangedAtUtc) }}</dd></div>
-        <div class="wide"><dt>Status reason</dt><dd>{{ text(r.statusReason) }}</dd></div>
+        <div><dt>Invalidated / closed on</dt><dd>{{ utc(r.statusChangedAtUtc) }}</dd></div>
+        <div class="wide"><dt>Invalidation reason</dt><dd>{{ text(r.statusReason) }}</dd></div>
         <div><dt>My Action</dt><dd>{{ r.myAction }}</dd></div>
         <div><dt>Effective state</dt><dd>{{ r.effectiveState ? stateLabel(r.effectiveState) : 'Not applicable' }}</dd></div>
         <div><dt>Actionable now</dt><dd>{{ r.isActionable == null ? 'Not applicable' : r.isActionable ? 'Yes' : 'No' }}</dd></div>
@@ -49,7 +49,7 @@
         @if (evidenceWarning(r); as warning) {
           <div class="wide" data-testid="evidence-warning-text"><dt>Warning</dt><dd>{{ warning }}</dd></div>
         }
-        <div><dt>Last evaluated</dt><dd>{{ utc(r.lastValidatedAtUtc) }}</dd></div>
+        <div><dt>Latest validated session</dt><dd>{{ utc(r.lastValidatedAtUtc) }}</dd></div>
         <div><dt>Data as of</dt><dd>{{ text(r.dataAsOfDate) }}</dd></div>
         <div class="wide"><dt>Reason codes</dt><dd>{{ reasons(r.reasonCodes) }}</dd></div>
         <div><dt>Record type</dt><dd>{{ originLabel(r.origin) }}</dd></div>
