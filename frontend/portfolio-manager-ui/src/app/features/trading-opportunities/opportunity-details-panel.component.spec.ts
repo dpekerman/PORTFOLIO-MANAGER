@@ -65,6 +65,7 @@ describe('OpportunityDetailsPanelComponent', () => {
   });
   it('lists every original decision for a conflicting Multiple action and opens the chosen one', () => {
     const row = opportunityRow('ABC.TO', {
+      owned: true,
       finalAction: {
         ...opportunityRow('ABC.TO').finalAction,
         kind: 'Multiple',
@@ -94,7 +95,7 @@ describe('OpportunityDetailsPanelComponent', () => {
     expect(open.mock.calls[0][1].data.result).toBe(b);
   });
 
-  it('shows Not evaluated for universe-only symbols instead of inventing a decision', () => {
+  it('shows N/A Holding Action and no candidate for symbols that are not held and have no candidate block', () => {
     const row = opportunityRow('XYZ.TO', {
       finalAction: {
         ...opportunityRow('XYZ.TO').finalAction,
@@ -104,9 +105,44 @@ describe('OpportunityDetailsPanelComponent', () => {
       },
     });
     const { el } = render(row, opportunityDetail(row));
-    expect(el.querySelector('[data-testid="details-final-action"]')!.textContent).toContain(
-      'Not evaluated',
+    expect(el.querySelector('[data-testid="details-final-action"]')!.textContent).toContain('N/A');
+    expect(el.querySelector('[data-testid="candidate-not-evaluated"]')!.textContent).toContain(
+      'Not evaluated — refresh',
     );
+  });
+
+  it('shows Candidate Action for both roles, separate from the Holding Action', () => {
+    const base = opportunityRow('CAN.TO');
+    const candidate = (role: 'Swing' | 'Strategic', label: string) => ({
+      role,
+      label,
+      finalActionId: null,
+      category: 'Entry',
+      finalActionClass: 'ma-buy',
+      isActionable: true,
+      evaluationState: null,
+      evidenceHealth: null,
+      reason: `${role} reason`,
+      reasonCodes: [],
+      fit: { ...base.fit, status: role === 'Swing' ? ('NoAdd' as const) : ('Eligible' as const) },
+    });
+    const row = opportunityRow('CAN.TO', {
+      owned: true,
+      roles: ['Core'],
+      candidateActions: {
+        swing: candidate('Swing', 'Hold / No Add'),
+        strategic: candidate('Strategic', 'STARTER ENTRY'),
+      },
+    });
+    const { el } = render(row, opportunityDetail(row));
+    const candidates = el.querySelector('[data-testid="details-candidate-actions"]')!.textContent;
+    expect(candidates).toContain('Hold / No Add');
+    expect(candidates).toContain('STARTER ENTRY');
+    expect(el.querySelector('[data-testid="details-final-action"]')!.textContent).toContain(
+      'Holding Action',
+    );
+    // Portfolio Fit follows the selected tab (Swing by default).
+    expect(el.querySelector('[data-testid="details-portfolio-fit"]')!.textContent).toContain('NoAdd');
   });
 
   it('shows no entry, stop or target values when the calculated setup is unavailable', () => {

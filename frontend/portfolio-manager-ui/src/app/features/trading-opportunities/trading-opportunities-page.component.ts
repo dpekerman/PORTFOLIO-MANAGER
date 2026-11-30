@@ -45,6 +45,7 @@ import { downloadTextFile } from '../swing-trading/swing-trading-logic';
 import { torontoDateString, txRowsToCsv, txSheet } from '../transactions/transactions-logic';
 import { OpportunitiesGridComponent, OPPORTUNITIES_GRID_ID } from './opportunities-grid.component';
 import {
+  candidateActionLabel,
   exclusionSummary,
   EMPTY_MANUAL_R,
   exportNotes,
@@ -198,6 +199,10 @@ export class TradingOpportunitiesPageComponent {
   protected readonly finalActionOptions = computed(() =>
     uniqueSorted(this.store.rows().map(finalActionFilterLabel)),
   );
+  protected readonly candidateActionOptions = computed(() => {
+    const perspective = this.store.view().perspective;
+    return uniqueSorted(this.store.rows().map((r) => candidateActionLabel(r, perspective)));
+  });
   protected readonly sourceOptions = computed(() =>
     uniqueSorted(this.store.rows().flatMap((r) => r.sources)),
   );
@@ -259,6 +264,7 @@ export class TradingOpportunitiesPageComponent {
         v.roles.length +
         v.fit.length +
         v.finalActionLabels.length +
+        v.candidateActionLabels.length +
         v.sources.length +
         v.heat.length >
         0 ||

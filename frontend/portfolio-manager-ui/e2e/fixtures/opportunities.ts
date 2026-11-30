@@ -172,8 +172,26 @@ function row(symbol: string, p: Partial<OpportunityRow> & { price: number }): Op
     rs20Pp: result.sectorHeat.status === 'Matched' ? result.sectorHeat.diffPp : null,
     rs60Pp: result.sectorHeat.status === 'Matched' ? result.sectorHeat.diff60Pp : null,
   };
+  result.candidateActions ??= {
+    swing: candidate('Swing', 'ENTRY CANDIDATE', result.fit),
+    strategic: candidate('Strategic', 'WAIT FOR PULLBACK', result.fit),
+  };
   return result;
 }
+
+const candidate = (role: 'Swing' | 'Strategic', label: string, fit: OpportunityRow['fit']) => ({
+  role,
+  label,
+  finalActionId: label.toUpperCase().replace(/[^A-Z]+/g, '_'),
+  category: 'Entry',
+  finalActionClass: role === 'Swing' ? 'ma-buy' : 'ma-watch',
+  isActionable: role === 'Swing',
+  evaluationState: 'CurrentValid',
+  evidenceHealth: 'Fresh',
+  reason: `${role} candidate reason`,
+  reasonCodes: [],
+  fit,
+});
 
 const setupFor = (entry: number, stop: number, target: number) => ({
   kind: 'ValidCandidate' as const,

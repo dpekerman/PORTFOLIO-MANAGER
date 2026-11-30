@@ -66,6 +66,7 @@ export interface OpportunityView {
   freshness: FreshnessFilter;
   fit: FitStatus[];
   finalActionLabels: string[];
+  candidateActionLabels: string[];
   ownership: OwnershipFilter;
   sources: string[];
   heat: SectorHeatDirection[];
@@ -91,6 +92,7 @@ export const DEFAULT_OPPORTUNITY_VIEW: OpportunityView = {
   freshness: 'all',
   fit: [],
   finalActionLabels: [],
+  candidateActionLabels: [],
   ownership: 'all',
   sources: [],
   heat: [],

@@ -168,7 +168,9 @@ describe('opt-in respectDefaultHiddenWhenUnsaved + required (PM-029)', () => {
       'fibSwing',
       'risk',
       'fit',
+      'candidateAction',
       'finalAction',
+      'heldRole',
       'sectorHeat',
       'sector',
     ]);
@@ -179,7 +181,9 @@ describe('opt-in respectDefaultHiddenWhenUnsaved + required (PM-029)', () => {
       'setupQuality',
       'risk',
       'fit',
+      'candidateAction',
       'finalAction',
+      'heldRole',
       'sectorHeat',
       'sector',
     ]);

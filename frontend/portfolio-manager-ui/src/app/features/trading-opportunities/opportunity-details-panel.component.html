@@ -60,15 +60,46 @@
       </div>
     </header>
 
+    <div class="fa-block" data-testid="details-candidate-actions">
+      <div class="fa-label">Candidate Action — should I consider buying? (read-only)</div>
+      @for (c of candidates(); track c.role) {
+        <div class="candidate-line" [attr.data-testid]="'candidate-' + c.role.toLowerCase()">
+          <span class="decision-src">{{ c.role }}</span>
+          <app-final-action-badge
+            [label]="c.label"
+            [bucket]="c.finalActionClass"
+            [tooltip]="c.reason ?? c.label"
+            [ariaLabel]="c.role + ' candidate action: ' + c.label"
+            [disabled]="true"
+          />
+          @if (c.evaluationState) {
+            <span class="fa-state">{{ stateLabel(c.evaluationState) }}</span>
+          }
+          @if (c.role === perspective() && c.reason) {
+            <p class="fa-reason">{{ c.reason }}</p>
+          }
+        </div>
+      } @empty {
+        <span class="fa-none" data-testid="candidate-not-evaluated"
+          >Not evaluated — refresh to evaluate this security as a Swing and Strategic
+          candidate.</span
+        >
+      }
+      <p class="fa-reason">
+        A candidate is a possible new, separate position. It never changes an existing holding and
+        is not tracked in the Signal Tracker.
+      </p>
+    </div>
+
     <div class="fa-block" data-testid="details-final-action">
-      <div class="fa-label">Final Action (authoritative)</div>
-      @switch (row.finalAction.kind) {
+      <div class="fa-label">Holding Action — what to do with shares I own (authoritative)</div>
+      @switch (row.owned ? row.finalAction.kind : 'NotHeld') {
         @case ('Single') {
           <app-final-action-badge
             [label]="row.finalAction.label ?? '—'"
             [bucket]="row.finalAction.finalActionClass"
             [tooltip]="row.finalAction.reason ?? ''"
-            [ariaLabel]="'Final Action ' + (row.finalAction.label ?? '') + '. Open details'"
+            [ariaLabel]="'Holding Action ' + (row.finalAction.label ?? '') + '. Open details'"
             [disabled]="!decisions().length"
             (activated)="openSingle()"
           />
@@ -92,14 +123,18 @@
             listed below.
           </p>
         }
+        @case ('NotHeld') {
+          <span class="fa-none" data-testid="holding-na"
+            >N/A — you do not hold this security, so there is no Holding Action.</span
+          >
+        }
         @default {
           <span class="fa-none"
-            >Not evaluated — not on the Watchlist or in the Portfolio, so no Final Action
-            exists.</span
+            >Not evaluated — no Holding Action exists for this position yet.</span
           >
         }
       }
-      @if (decisions().length > 1 || multiple()) {
+      @if (row.owned && (decisions().length > 1 || multiple())) {
         <ul class="decisions" data-testid="details-decisions">
           @for (d of decisions(); track $index) {
             <li>
@@ -440,26 +475,26 @@
               }
             </section>
 
-            <section class="detail-section">
-              <h3>Portfolio fit</h3>
-              <p class="kind">{{ row.fit.status }}</p>
+            <section class="detail-section" data-testid="details-portfolio-fit">
+              <h3>Portfolio fit — {{ perspective() }} candidate</h3>
+              <p class="kind">{{ fit(row).status }}</p>
               <dl class="kv">
                 <dt>Position weight</dt>
-                <dd>{{ pct(row.fit.weightPct) }}</dd>
+                <dd>{{ pct(fit(row).weightPct) }}</dd>
                 <dt>Position limit</dt>
-                <dd>{{ pct(row.fit.positionLimitPct) }}</dd>
+                <dd>{{ pct(fit(row).positionLimitPct) }}</dd>
                 <dt>Position headroom</dt>
-                <dd>{{ pct(row.fit.positionHeadroomPct) }}</dd>
+                <dd>{{ pct(fit(row).positionHeadroomPct) }}</dd>
                 <dt>Sector weight</dt>
-                <dd>{{ pct(row.fit.sectorWeightPct) }}</dd>
+                <dd>{{ pct(fit(row).sectorWeightPct) }}</dd>
                 <dt>Sector target</dt>
-                <dd>{{ pct(row.fit.sectorTargetPct) }}</dd>
+                <dd>{{ pct(fit(row).sectorTargetPct) }}</dd>
                 <dt>Sector headroom</dt>
-                <dd>{{ pct(row.fit.sectorHeadroomPct) }}</dd>
+                <dd>{{ pct(fit(row).sectorHeadroomPct) }}</dd>
               </dl>
-              @if (row.fit.reasonCodes.length) {
+              @if (fit(row).reasonCodes.length) {
                 <ul class="reasons">
-                  @for (c of row.fit.reasonCodes; track c) {
+                  @for (c of fit(row).reasonCodes; track c) {
                     <li>{{ fitReasonLabel(c) }}</li>
                   }
                 </ul>

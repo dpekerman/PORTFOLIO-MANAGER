@@ -1,5 +1,8 @@
 // SYNTHETIC test-only fixtures for PM-029; values are not production or verified financial/security data.
 import {
+  FitStatus,
+  OpportunityCandidate,
+  OpportunityCandidateActions,
   OpportunityDetail,
   OpportunityRow,
   OpportunityScoreSummary,
@@ -44,6 +47,36 @@ export function scoreSummary(
     reasonCodes: [],
     ...partial,
   };
+}
+
+/** Candidate Action for both roles; `fit` is the Portfolio Fit status for that role. */
+export function candidateActions(
+  swing: { label: string; fit?: FitStatus },
+  strategic: { label: string; fit?: FitStatus },
+): OpportunityCandidateActions {
+  const build = (role: 'Swing' | 'Strategic', c: { label: string; fit?: FitStatus }): OpportunityCandidate => ({
+    role,
+    label: c.label,
+    finalActionId: null,
+    category: 'Entry',
+    finalActionClass: 'ma-buy',
+    isActionable: true,
+    evaluationState: 'CurrentValid',
+    evidenceHealth: 'Fresh',
+    reason: `${role} fixture reason`,
+    reasonCodes: [],
+    fit: {
+      status: c.fit ?? 'Eligible',
+      reasonCodes: [],
+      weightPct: role === 'Swing' ? 4 : 12,
+      positionLimitPct: role === 'Swing' ? 5 : 15,
+      positionHeadroomPct: role === 'Swing' ? 1 : 3,
+      sectorWeightPct: 11.3,
+      sectorTargetPct: 18,
+      sectorHeadroomPct: 6.7,
+    },
+  });
+  return { swing: build('Swing', swing), strategic: build('Strategic', strategic) };
 }
 
 export function unscorable(reason: string): OpportunityScoreSummary {

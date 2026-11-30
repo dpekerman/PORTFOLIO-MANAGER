@@ -1,7 +1,9 @@
 // PM-029 Trading Opportunities — pure view logic (no Angular, no state). Thresholds always come from the published
 // backend config; nothing here hard-codes a score boundary or a prototype value.
 import {
+  OpportunityCandidate,
   OpportunityConfig,
+  OpportunityFit,
   OpportunityRow,
   OpportunityScoreSummary,
   OpportunitySectorHeat,
@@ -261,8 +263,37 @@ export interface OpportunityFilterInput {
   config: OpportunityConfig | null;
 }
 
-/** Labels used by the Final Action filter: "Multiple" for conflicting account/lot decisions, else the single label. */
+/** Candidate Action shown for snapshots stored before #25: never an invented recommendation. */
+export const CANDIDATE_NOT_EVALUATED = 'Not evaluated — refresh';
+export const HOLDING_NOT_HELD = 'N/A';
+
+/** The Candidate Action of the selected Swing / Strategic tab; null on older snapshots. */
+export function candidateFor(
+  row: OpportunityRow,
+  perspective: ScorePerspective,
+): OpportunityCandidate | null {
+  const candidates = row.candidateActions;
+  if (!candidates) return null;
+  return (perspective === 'Strategic' ? candidates.strategic : candidates.swing) ?? null;
+}
+
+export function candidateActionLabel(row: OpportunityRow, perspective: ScorePerspective): string {
+  return candidateFor(row, perspective)?.label ?? CANDIDATE_NOT_EVALUATED;
+}
+
+/** Portfolio Fit for the selected candidate strategy; older snapshots keep their stored Fit. */
+export function fitFor(row: OpportunityRow, perspective: ScorePerspective): OpportunityFit {
+  return candidateFor(row, perspective)?.fit ?? row.fit;
+}
+
+/** Actual portfolio role(s) of the held lots; empty when not held. */
+export function heldRoleText(row: OpportunityRow): string {
+  return row.roles.join(', ');
+}
+
+/** Labels used by the Holding Action filter: N/A when not held, "Multiple" for conflicting account/lot decisions, else the single label. */
 export function finalActionFilterLabel(row: OpportunityRow): string {
+  if (!row.owned) return HOLDING_NOT_HELD;
   if (row.finalAction.kind === 'Multiple') return 'Multiple';
   return row.finalAction.label ?? 'Not evaluated';
 }
@@ -302,7 +333,12 @@ export function passesAttributeFilters(
   }
   if (view.freshness === 'current' && row.freshness.isStale) return false;
   if (view.freshness === 'stale' && !row.freshness.isStale) return false;
-  if (view.fit.length && !view.fit.includes(row.fit.status)) return false;
+  if (view.fit.length && !view.fit.includes(fitFor(row, view.perspective).status)) return false;
+  if (
+    view.candidateActionLabels.length &&
+    !view.candidateActionLabels.includes(candidateActionLabel(row, view.perspective))
+  )
+    return false;
   if (
     view.finalActionLabels.length &&
     !view.finalActionLabels.includes(finalActionFilterLabel(row))
@@ -522,9 +558,13 @@ export function columnValue(
     case 'risk':
       return RISK_ORDER[row.risk.category] ?? null;
     case 'fit':
-      return FIT_ORDER[row.fit.status] ?? null;
+      return FIT_ORDER[fitFor(row, perspective).status] ?? null;
+    case 'candidateAction':
+      return candidateFor(row, perspective)?.label ?? null;
     case 'finalAction':
-      return row.finalAction.kind === 'None' ? null : finalActionFilterLabel(row);
+      return !row.owned || row.finalAction.kind === 'None' ? null : finalActionFilterLabel(row);
+    case 'heldRole':
+      return heldRoleText(row) || null;
     case 'sectorHeat':
     case 'rs20':
       return row.sectorHeat.status === 'Matched' ? row.sectorHeat.diffPp : null;
@@ -571,17 +611,15 @@ export function columnValue(
     case 'sources':
       return row.sources.join(', ');
     case 'weightPct':
-      return row.fit.weightPct;
+      return fitFor(row, perspective).weightPct;
     case 'sectorWeightPct':
-      return row.fit.sectorWeightPct;
+      return fitFor(row, perspective).sectorWeightPct;
     case 'positionHeadroom':
-      return row.fit.positionHeadroomPct;
+      return fitFor(row, perspective).positionHeadroomPct;
     case 'sectorHeadroom':
-      return row.fit.sectorHeadroomPct;
+      return fitFor(row, perspective).sectorHeadroomPct;
     case 'accounts':
       return row.accounts.join(', ') || null;
-    case 'roles':
-      return row.roles.join(', ') || null;
     case 'swingCompleteness':
       return row.swing.completenessPct;
     case 'strategicCompleteness':
@@ -846,15 +884,34 @@ const EXPORT_COLUMNS: readonly OpportunityExportColumn[] = [
     'setupQuality',
   ),
   xcol('Risk', 'text', (r) => r.risk.category, 'risk'),
-  xcol('Portfolio Fit', 'text', (r) => r.fit.status, 'fit'),
-  xcol('Fit Reasons', 'text', (r) => list(r.fit.reasonCodes), 'fit'),
+  xcol('Portfolio Fit', 'text', (r, _s, perspective) => fitFor(r, perspective).status, 'fit'),
+  xcol('Fit Reasons', 'text', (r, _s, perspective) => list(fitFor(r, perspective).reasonCodes), 'fit'),
+  xcol('Evaluation Role', 'text', (_r, _s, perspective) => perspective, 'candidateAction'),
   xcol(
-    'Final Action',
+    'Candidate Action',
     'text',
-    (r) => (r.finalAction.kind === 'None' ? null : finalActionFilterLabel(r)),
+    (r, _s, perspective) => candidateActionLabel(r, perspective),
+    'candidateAction',
+  ),
+  xcol(
+    'Candidate Action Reason',
+    'text',
+    (r, _s, perspective) => candidateFor(r, perspective)?.reason ?? null,
+    'candidateAction',
+  ),
+  xcol(
+    'Holding Action',
+    'text',
+    (r) => (r.owned && r.finalAction.kind === 'None' ? null : finalActionFilterLabel(r)),
     'finalAction',
   ),
-  xcol('Final Action Decisions', 'text', (r) => list(r.finalAction.distinctLabels), 'finalAction'),
+  xcol(
+    'Holding Action Decisions',
+    'text',
+    (r) => (r.owned ? list(r.finalAction.distinctLabels) : null),
+    'finalAction',
+  ),
+  xcol('Held Role', 'text', (r) => list(r.roles), 'heldRole'),
   xcol(
     'Sector Heat 20D (pp)',
     'qty',
@@ -883,12 +940,11 @@ const EXPORT_COLUMNS: readonly OpportunityExportColumn[] = [
   xcol('Volume Ratio', 'qty', (r) => r.indicators.volumeRatio, 'volumeRatio'),
   xcol('Owned', 'text', (r) => (r.owned ? 'Yes' : 'No'), 'owned'),
   xcol('Sources', 'text', (r) => list(r.sources), 'sources'),
-  xcol('Portfolio Weight %', 'qty', (r) => r.fit.weightPct, 'weightPct'),
-  xcol('Sector Weight %', 'qty', (r) => r.fit.sectorWeightPct, 'sectorWeightPct'),
-  xcol('Position Headroom %', 'qty', (r) => r.fit.positionHeadroomPct, 'positionHeadroom'),
-  xcol('Sector Headroom %', 'qty', (r) => r.fit.sectorHeadroomPct, 'sectorHeadroom'),
+  xcol('Portfolio Weight %', 'qty', (r, _s, p) => fitFor(r, p).weightPct, 'weightPct'),
+  xcol('Sector Weight %', 'qty', (r, _s, p) => fitFor(r, p).sectorWeightPct, 'sectorWeightPct'),
+  xcol('Position Headroom %', 'qty', (r, _s, p) => fitFor(r, p).positionHeadroomPct, 'positionHeadroom'),
+  xcol('Sector Headroom %', 'qty', (r, _s, p) => fitFor(r, p).sectorHeadroomPct, 'sectorHeadroom'),
   xcol('Accounts', 'text', (r) => list(r.accounts), 'accounts', true),
-  xcol('Roles', 'text', (r) => list(r.roles), 'roles'),
   xcol('Data As Of', 'date', (r) => r.freshness.dataAsOfDate, 'dataAsOf'),
   xcol('Data Status', 'text', (r) => r.rowStatus, 'status'),
   xcol('Currency', 'text', (r) => r.currency ?? r.setup.currency),

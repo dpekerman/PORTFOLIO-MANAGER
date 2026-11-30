@@ -331,7 +331,7 @@ test.describe('Signal Tracker — lifecycle vs effective state', () => {
     await page.goto('/signal-tracker');
     const lmt = page.locator('tr.signal-row:visible', { hasText: 'LMT.TO' });
     await expect(lmt).toBeVisible();
-    await expect(lmt.getByTestId('lifecycle-badge')).toHaveText('Active');
+    await expect(lmt.getByTestId('lifecycle-badge')).toHaveText('Revalidation Required');
     await expect(lmt.getByTestId('evidence-warning')).toHaveAttribute('aria-label', /Not currently actionable: Awaiting Data/);
     await expect(lmt.locator('td.mat-column-signalType')).not.toContainText(/Lifecycle:|Current:/);
     // the historical record is untouched: original signal type, date and price remain.

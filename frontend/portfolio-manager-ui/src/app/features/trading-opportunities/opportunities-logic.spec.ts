@@ -3,10 +3,14 @@ import { OpportunityConfig } from '../../core/models/opportunities.models';
 import { DEFAULT_OPPORTUNITY_VIEW, OpportunityView } from '../../core/store/opportunities.store';
 import {
   OpportunityFilterInput,
+  candidateActionLabel,
+  candidateFor,
   columnValue,
   companyNameForDisplay,
   exclusionSummary,
   filterRows,
+  finalActionFilterLabel,
+  fitFor,
   fitReasonLabel,
   heatClass,
   isUnscorable,
@@ -24,6 +28,7 @@ import {
   sortRows,
 } from './opportunities-logic';
 import {
+  candidateActions,
   opportunityRow,
   scoreSummary,
   setupQualityFixture,
@@ -292,6 +297,111 @@ describe('opportunities-logic sector heat', () => {
     };
     expect(sectorHeatText(unmapped)).toBe('Unavailable');
     expect(sectorHeatClass(unmapped)).toBe('sector-heat-badge sh--unavailable');
+  });
+});
+
+describe('#25 Candidate Action vs Holding Action', () => {
+  const held = opportunityRow('HLD', {
+    owned: true,
+    roles: ['Core'],
+    watchlistRole: 'Swing',
+    candidateActions: candidateActions(
+      { label: 'Hold / No Add', fit: 'NoAdd' },
+      { label: 'STARTER ENTRY', fit: 'Eligible' },
+    ),
+    finalAction: {
+      ...opportunityRow('HLD').finalAction,
+      label: 'Hold / Add If Underweight',
+    },
+  });
+  const unowned = opportunityRow('NEW', {
+    candidateActions: candidateActions(
+      { label: 'ENTRY CANDIDATE', fit: 'Eligible' },
+      { label: 'WAIT FOR PULLBACK', fit: 'Review' },
+    ),
+  });
+  const legacy = opportunityRow('OLD');
+
+  it('follows the selected tab, not the Watchlist or held role', () => {
+    expect(candidateActionLabel(held, 'Swing')).toBe('Hold / No Add');
+    expect(candidateActionLabel(held, 'Strategic')).toBe('STARTER ENTRY');
+    expect(candidateActionLabel(unowned, 'Swing')).toBe('ENTRY CANDIDATE');
+    expect(candidateActionLabel(unowned, 'Strategic')).toBe('WAIT FOR PULLBACK');
+  });
+
+  it('shows "Not evaluated — refresh" for snapshots without candidate evaluations', () => {
+    expect(candidateFor(legacy, 'Swing')).toBeNull();
+    expect(candidateActionLabel(legacy, 'Strategic')).toBe('Not evaluated — refresh');
+    expect(columnValue(legacy, 'candidateAction', 'Swing')).toBeNull();
+  });
+
+  it('takes Portfolio Fit (and the weight / headroom columns) from the selected role', () => {
+    expect(fitFor(held, 'Swing').status).toBe('NoAdd');
+    expect(fitFor(held, 'Strategic').status).toBe('Eligible');
+    expect(columnValue(held, 'weightPct', 'Swing')).toBe(4);
+    expect(columnValue(held, 'weightPct', 'Strategic')).toBe(12);
+    expect(fitFor(legacy, 'Swing')).toBe(legacy.fit);
+  });
+
+  it('keeps Holding Action to held securities: N/A when not owned, role from the portfolio', () => {
+    expect(finalActionFilterLabel(unowned)).toBe('N/A');
+    expect(columnValue(unowned, 'finalAction', 'Swing')).toBeNull();
+    expect(finalActionFilterLabel(held)).toBe('Hold / Add If Underweight');
+    expect(columnValue(held, 'heldRole', 'Swing')).toBe('Core');
+    expect(columnValue(unowned, 'heldRole', 'Swing')).toBeNull();
+  });
+
+  it('filters and sorts Candidate Action and Fit per tab', () => {
+    const all = [held, unowned, legacy];
+    const swingView = { perspective: 'Swing' as const, scoreFilter: 'all' as const };
+    const strategicView = { perspective: 'Strategic' as const, scoreFilter: 'all' as const };
+
+    const swingNoAdd = filterRows(all, input({ ...swingView, fit: ['NoAdd'] }));
+    expect(swingNoAdd.map((r) => r.symbol)).toEqual(['HLD']);
+    const strategicReview = filterRows(all, input({ ...strategicView, fit: ['Review'] }));
+    expect(strategicReview.map((r) => r.symbol)).toEqual(['NEW']);
+
+    const entryOnly = filterRows(all, input({ ...swingView, candidateActionLabels: ['ENTRY CANDIDATE'] }));
+    expect(entryOnly.map((r) => r.symbol)).toEqual(['NEW']);
+    const notEvaluated = filterRows(
+      all,
+      input({ ...strategicView, candidateActionLabels: ['Not evaluated — refresh'] }),
+    );
+    expect(notEvaluated.map((r) => r.symbol)).toEqual(['OLD']);
+
+    const sorted = sortRows(all, { active: 'candidateAction', direction: 'asc' }, 'Swing');
+    expect(sorted.map((r) => r.symbol)).toEqual(['NEW', 'HLD', 'OLD']);
+  });
+
+  it('exports the selected tab and the renamed Holding Action', () => {
+    const columns = opportunityExportColumns({ visibleOnly: false, visibleKeys: [], includeAccounts: false });
+    const headers = columns.map((c) => c.header);
+    expect(headers).not.toContain('Final Action');
+    for (const h of ['Candidate Action', 'Evaluation Role', 'Holding Action', 'Held Role', 'Portfolio Fit'])
+      expect(headers).toContain(h);
+
+    const at = (h: string) => headers.indexOf(h);
+    const swing = opportunityExportRows([held, unowned, legacy], columns, {}, 'Swing');
+    const strategic = opportunityExportRows([held], columns, {}, 'Strategic');
+    expect(swing.map((r) => r[at('Candidate Action')])).toEqual([
+      'Hold / No Add',
+      'ENTRY CANDIDATE',
+      'Not evaluated — refresh',
+    ]);
+    expect(swing.map((r) => r[at('Evaluation Role')])).toEqual(['Swing', 'Swing', 'Swing']);
+    expect(strategic[0][at('Candidate Action')]).toBe('STARTER ENTRY');
+    expect(strategic[0][at('Portfolio Fit')]).toBe('Eligible');
+    expect(swing[1][at('Holding Action')]).toBe('N/A');
+    expect(swing[0][at('Held Role')]).toBe('Core');
+
+    const visible = opportunityExportColumns({ visibleOnly: true, visibleKeys: ['symbol'], includeAccounts: false });
+    expect(visible.map((c) => c.header)).not.toContain('Candidate Action');
+    const withCandidate = opportunityExportColumns({
+      visibleOnly: true,
+      visibleKeys: ['candidateAction'],
+      includeAccounts: false,
+    });
+    expect(withCandidate.map((c) => c.header)).toContain('Candidate Action');
   });
 });
 
