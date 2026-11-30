@@ -505,6 +505,48 @@ public sealed class Pm029OpportunityServiceTests
         Assert.DoesNotContain("BBB.TO", universe.ResultsJson);
     }
 
+    [Fact]
+    public async Task Refresh_AddsCandidateActionsPerRole_IndependentOfWatchlistAndHoldingRoles_WithoutChangingHoldingActions()
+    {
+        var f = await SetUpAsync();
+        var snap = await f.Service.RefreshAsync("u");
+        var fa = await f.FinalActions.ComputeAsync("u");
+
+        foreach (var row in snap.Rows)
+        {
+            Assert.NotNull(row.CandidateActions);
+            Assert.Equal("Swing", row.CandidateActions!.Swing.Role);
+            Assert.Equal("Strategic", row.CandidateActions.Strategic.Role);
+        }
+
+        // AAA.TO is a Swing Watchlist item and BBB.TO is held as Swing + Strategic: both roles are still evaluated for each.
+        foreach (var symbol in new[] { "AAA.TO", "BBB.TO" })
+        {
+            var c = snap.Rows.Single(r => r.Symbol == symbol).CandidateActions!;
+            Assert.NotEqual("Awaiting Data", c.Swing.Label);
+            Assert.NotEqual("Awaiting Data", c.Strategic.Label);
+        }
+
+        // No scan => no recommendation for either role.
+        var zzz = snap.Rows.Single(r => r.Symbol == "ZZZ.TO").CandidateActions!;
+        Assert.Equal("Awaiting Data", zzz.Swing.Label);
+        Assert.False(zzz.Strategic.IsActionable);
+
+        // Holding Action (the existing summary) still equals the authoritative Portfolio decision of each held symbol.
+        foreach (var row in snap.Rows.Where(r => r.Owned))
+        {
+            var labels = fa.Portfolio.Where(p => p.Symbol == row.Symbol).Select(p => p.FinalAction).Distinct().ToList();
+            Assert.Equal(labels.Count > 1 ? "Multiple" : "Single", row.FinalAction.Kind);
+        }
+
+        // Stored snapshots round-trip the candidate block; an older snapshot without it deserialises to null.
+        var detail = await f.Service.GetDetailAsync("u", "AAA.TO", snap.SnapshotId);
+        Assert.NotNull(detail!.Row.CandidateActions);
+        var legacy = JsonSerializer.Deserialize<OpportunityRowDto>(
+            JsonSerializer.Serialize(detail.Row with { CandidateActions = null }, OpportunityService.Json), OpportunityService.Json);
+        Assert.Null(legacy!.CandidateActions);
+    }
+
     // ── C1: external cash changes allocation evidence, never intrinsic scores or Sector Heat ──
 
     [Fact]

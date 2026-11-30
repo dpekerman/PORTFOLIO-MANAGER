@@ -288,7 +288,8 @@ test.describe('PM-029 Trading Opportunities', () => {
     await rowFor(page, 'CCA.TO').click();
     const panel = page.getByTestId('details-panel');
     await expect(panel).toContainText('No structural target');
-    await expect(panel.getByTestId('details-final-action')).toContainText('Watch');
+    await expect(panel.getByTestId('details-final-action')).toContainText('N/A');
+    await expect(panel.getByTestId('details-candidate-actions')).toContainText('ENTRY CANDIDATE');
     await panel.getByRole('tab', { name: 'Scores' }).click();
     await expect(panel).toContainText('28/100');
     await expect(panel).toContainText('22.00 / 80.00 technical points');
@@ -304,6 +305,36 @@ test.describe('PM-029 Trading Opportunities', () => {
     await expect(panel).not.toContainText('Reward : risk');
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Candidate Action follows the Swing / Strategic tab and Holding Action stays with the holding', async ({
+    page,
+    errors,
+  }, testInfo) => {
+    const candidate = (symbol: string) => rowFor(page, symbol).locator('.mat-column-candidateAction');
+    const holding = (symbol: string) => rowFor(page, symbol).locator('.mat-column-finalAction');
+    const heldRole = (symbol: string) => rowFor(page, symbol).locator('.mat-column-heldRole');
+
+    await expect(candidate('QRK.TO')).toContainText('ENTRY CANDIDATE');
+    await expect(holding('QRK.TO')).toContainText('Hold / Monitor');
+    // Non-primary columns are not shown on phone cards (see the handset priority rules).
+    const phone = testInfo.project.name.startsWith('mobile');
+    if (!phone) await expect(heldRole('QRK.TO')).toContainText('Swing');
+    // Not held: no Holding Action, but still a candidate evaluation.
+    await expect(holding('ZEN.NE')).toContainText('N/A');
+    if (!phone) await expect(heldRole('ZEN.NE')).toContainText('—');
+    await expect(candidate('ZEN.NE')).toContainText('ENTRY CANDIDATE');
+
+    await page.getByTestId('perspective-strategic').click();
+    await expect(candidate('QRK.TO')).toContainText('WAIT FOR PULLBACK');
+    await expect(holding('QRK.TO')).toContainText('Hold / Monitor');
+
+    await rowFor(page, 'QRK.TO').click();
+    const panel = page.getByTestId('details-candidate-actions');
+    await expect(panel).toContainText('Swing');
+    await expect(panel).toContainText('ENTRY CANDIDATE');
+    await expect(page.getByTestId('details-final-action')).toContainText('Holding Action');
     expect(errors).toEqual([]);
   });
 

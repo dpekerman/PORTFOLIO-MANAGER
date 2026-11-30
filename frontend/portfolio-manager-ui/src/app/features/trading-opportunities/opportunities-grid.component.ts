@@ -12,7 +12,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { OpportunityRow, ScorePerspective } from '../../core/models/opportunities.models';
+import { OpportunityFit, OpportunityRow, ScorePerspective } from '../../core/models/opportunities.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { GridColumnStore } from '../../core/store/grid-column.store';
 import { GRID_REGISTRY } from '../../core/store/grid-registry';
@@ -24,8 +24,11 @@ import { ROW_SELECTION, RowSelectionDirective } from '../../shared/row-selection
 import { ScoreHeatCellComponent } from './cells/score-heat-cell.component';
 import { SectorHeatBadgeComponent } from './cells/sector-heat-badge.component';
 import {
+  candidateActionLabel,
+  candidateFor,
   columnValue,
   companyNameForDisplay,
+  fitFor,
   fitReasonLabel,
   ManualRValues,
   manualRewardRisk,
@@ -73,7 +76,6 @@ const SIMPLE_KINDS: Record<string, SimpleKind> = {
   positionHeadroom: 'pct',
   sectorHeadroom: 'pct',
   accounts: 'text',
-  roles: 'text',
   industry: 'text',
   swingCompleteness: 'int',
   strategicCompleteness: 'int',
@@ -264,13 +266,35 @@ export class OpportunitiesGridComponent {
   }
 
   protected fitLabel(row: OpportunityRow): string {
-    return FIT_LABELS[row.fit.status] ?? row.fit.status;
+    const status = fitFor(row, this.perspective()).status;
+    return FIT_LABELS[status] ?? status;
+  }
+
+  protected fit(row: OpportunityRow): OpportunityFit {
+    return fitFor(row, this.perspective());
   }
 
   protected fitTooltip(row: OpportunityRow): string {
-    return row.fit.reasonCodes.length
-      ? row.fit.reasonCodes.map(fitReasonLabel).join('; ')
-      : `Portfolio fit: ${this.fitLabel(row)}`;
+    const reasons = this.fit(row).reasonCodes;
+    return reasons.length
+      ? reasons.map(fitReasonLabel).join('; ')
+      : `${this.perspective()} portfolio fit: ${this.fitLabel(row)}`;
+  }
+
+  protected candidate(row: OpportunityRow) {
+    return candidateFor(row, this.perspective());
+  }
+
+  protected candidateLabel(row: OpportunityRow): string {
+    return candidateActionLabel(row, this.perspective());
+  }
+
+  protected candidateTooltip(row: OpportunityRow): string {
+    const c = this.candidate(row);
+    if (!c) {
+      return 'This snapshot has no Candidate Action. Refresh to evaluate every security for Swing and Strategic.';
+    }
+    return `${c.role} candidate (a new, separate position): ${c.reason ?? c.label}`;
   }
 
   protected finalActionLabel(row: OpportunityRow): string {

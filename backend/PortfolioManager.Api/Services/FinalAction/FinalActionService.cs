@@ -204,6 +204,8 @@ public sealed class FinalActionService(
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     /// <summary>PM-029 row source for symbols evaluated only because they are in the opportunity universe (TSX 60).</summary>
     public const string UniverseSource = "Universe";
+    /// <summary>#25 row source for read-only Candidate Action evaluations; never a Signal Tracker source.</summary>
+    public const string CandidateSource = "Candidate";
 
     public FinalActionSnapshotDto? TryGetCached(string userId) =>
         cache.TryGetValue($"final-actions:{userId}", out FinalActionSnapshotDto? hit) && IsStillCurrent(hit, DateTime.UtcNow) ? hit : null;
@@ -427,6 +429,57 @@ public sealed class FinalActionService(
         return new UniverseFinalActions(rows,
             pass.Scans.ToDictionary(kv => kv.Key, kv => kv.Value.Copy(), StringComparer.OrdinalIgnoreCase),
             pass.Unknown.Select(s => s.ToUpperInvariant()).ToHashSet(), nowUtc);
+    }
+
+    /// <summary>
+    /// #25 Candidate Action: "should I consider buying this as <paramref name="role"/>?" for one symbol, owned or not. It runs the same
+    /// watchlist entry engine, evidence assessment and entry gate as a Watchlist row, but takes the evaluation role from the caller
+    /// (never from the Watchlist or an existing holding), uses the evaluation's scans and portfolio basis (no market-data calls), and is
+    /// read-only: the result is never published, cached, or fed to lifecycle / Signal Tracker. An existing holding is not changed; its
+    /// combined exposure (all accounts and roles) counts toward the candidate role's position limit and the sector target.
+    /// </summary>
+    internal static FinalActionResultDto EvaluateCandidate(
+        string symbol, string role, RsiScanResult? scan, IReadOnlyDictionary<string, ValueScreenerResult> valueByTicker,
+        FinalActionPortfolioBasis basis, DateTime nowUtc)
+    {
+        var rejections = new Dictionary<string, string>();
+        var decision = WatchlistDecision(scan, symbol, role, valueByTicker);
+        var category = decision is null ? "Advisory" : FinalActionCatalog.Describe(decision.FinalAction).Category;
+        var assessment = AssessEvidence(scan, symbol, category, null, rejections, nowUtc);
+        if (decision is null || assessment.Health != EvidenceHealth.Fresh)
+            return AwaitingWatchlistRow(symbol, CandidateSource, role, scan, assessment, null, null, null);
+
+        var lots = basis.OpenHoldings.Where(h => string.Equals(h.Item.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+        var codes = EvidenceCodes(assessment);
+        string? original = null;
+        if (category == "Entry")
+        {
+            var conditioned = PortfolioEvidenceGate.ConditionEntry(decision, BuildCandidateEvidence(symbol, role, scan!, lots, basis));
+            decision = conditioned.Decision;
+            original = conditioned.OriginalAction;
+            codes = conditioned.ReasonCodes.Concat(lots.Count > 0 ? ["CANDIDATE_SEPARATE_POSITION"] : []).Concat(codes).ToList();
+        }
+        return CurrentWatchlistRow(decision, symbol, CandidateSource, role, scan!, assessment, nowUtc, codes, original,
+            OwnershipOf(lots, basis.GrandTotal, basis.Valuation), basis.Valuation.Status, null, null);
+    }
+
+    private static PortfolioEvidence BuildCandidateEvidence(
+        string symbol, string role, RsiScanResult scan, IReadOnlyList<PortfolioSummaryDto> lots, FinalActionPortfolioBasis basis)
+    {
+        var exposure = CandidateExposureFor(symbol, role, scan.Sector, basis);
+        var owned = lots.Count > 0;
+        var (_, _, sectorOver) = SectorExposure(symbol, exposure.Sector, basis.Summaries, basis.StockTotal, basis.SectorTargets,
+            basis.Valuation.Reliable, basis.Valuation);
+        var evidence = new PortfolioEvidence(
+            null, null, scan.TradingDate, scan.ScannedAt, exposure.PositionSizePct, exposure.PositionLimitPct, sectorOver,
+            scan.PriceStructure?.HasHardStructuralNegative == true, "Watchlist",
+            SectorPct: exposure.SectorPct, SectorTargetPct: exposure.SectorTargetPct,
+            SectorKnown: exposure.SectorKnown, Valuation: basis.Valuation)
+        {
+            AllocationDenominatorAvailable = basis.GrandTotal > 0,
+        };
+        // A candidate on an already-held symbol gets the same reversal safeguard an ADD to that symbol gets.
+        return owned ? evidence with { TargetRole = role, Reversal = FinalActionEngine.ReversalConfirmation(ToInput(scan)) } : evidence;
     }
 
     private async Task<List<PortfolioSummaryDto>> LoadSummariesAsync(string userId, CancellationToken ct)
@@ -805,6 +858,22 @@ public sealed class FinalActionService(
         var sector = SymbolSector(lots, fallbackSector);
         var (sectorPct, target, _) = SectorExposure(symbol, sector, basis.Summaries, basis.StockTotal, basis.SectorTargets, reliable, basis.Valuation);
         return new PortfolioExposure(owned, reliable, positionSize, ambiguous ? null : limit is null ? null : Dbl(limit.TargetPct), ambiguous,
+            !string.IsNullOrEmpty(sector), sector, sectorPct, target is null ? null : Dbl(target.TargetPct));
+    }
+
+    /// <summary>
+    /// Portfolio Fit input for a Candidate Action in <paramref name="role"/>: the symbol's combined exposure over every account and
+    /// role against the candidate role's own position limit, and the symbol's sector weight vs target. Same arithmetic as <see cref="ExposureFor"/>.
+    /// </summary>
+    internal static PortfolioExposure CandidateExposureFor(string symbol, string role, string? fallbackSector, FinalActionPortfolioBasis basis)
+    {
+        var reliable = basis.Valuation.Reliable;
+        var lots = basis.OpenHoldings.Where(h => string.Equals(h.Item.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+        double? positionSize = lots.Count == 0 ? 0d : reliable && basis.GrandTotal > 0 ? Dbl(lots.Sum(l => MarketValue(l, basis.Valuation))) / basis.GrandTotal * 100 : null;
+        var limit = basis.PositionLimits.FirstOrDefault(l => string.Equals(l.Role, role, StringComparison.OrdinalIgnoreCase));
+        var sector = SymbolSector(lots, fallbackSector);
+        var (sectorPct, target, _) = SectorExposure(symbol, sector, basis.Summaries, basis.StockTotal, basis.SectorTargets, reliable, basis.Valuation);
+        return new PortfolioExposure(lots.Count > 0, reliable, positionSize, limit is null ? null : Dbl(limit.TargetPct), false,
             !string.IsNullOrEmpty(sector), sector, sectorPct, target is null ? null : Dbl(target.TargetPct));
     }
 

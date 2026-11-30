@@ -39,6 +39,7 @@ import { SectorHeatBadgeComponent } from './cells/sector-heat-badge.component';
 import {
   companyNameForDisplay,
   EMPTY_MANUAL_R,
+  fitFor,
   fitReasonLabel,
   ManualRValues,
   manualRewardRisk as calculateManualRewardRisk,
@@ -102,6 +103,12 @@ export class OpportunityDetailsPanelComponent implements AfterViewInit {
   protected readonly r = computed(() => this.detail()?.row ?? this.row());
   protected readonly decisions = computed(() => this.detail()?.decisions ?? []);
   protected readonly multiple = computed(() => this.r()?.finalAction.kind === 'Multiple');
+  protected readonly candidates = computed(() => {
+    const c = this.r()?.candidateActions;
+    if (!c) return [];
+    return this.perspective() === 'Swing' ? [c.swing, c.strategic] : [c.strategic, c.swing];
+  });
+  protected readonly fit = (row: OpportunityRow) => fitFor(row, this.perspective());
   protected readonly setup = computed(() => this.detail()?.setup ?? null);
   protected readonly scores = computed<ScoreResult[]>(() => {
     const d = this.detail();

@@ -101,7 +101,7 @@
       @if (snap.portfolioChangedSinceEvaluation) {
         <span class="status-chip info" data-testid="portfolio-changed">
           <mat-icon aria-hidden="true">sync_problem</mat-icon> Portfolio changed since evaluation.
-          Refresh to update fit and Final Action.
+          Refresh to update fit and Holding Action.
         </span>
       }
       @if (snap.lastAttempt?.status === 'Failed') {
@@ -306,7 +306,21 @@
       </mat-form-field>
 
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Final Action</mat-label>
+        <mat-label>Candidate Action</mat-label>
+        <mat-select
+          multiple
+          data-testid="candidate-action-filter"
+          [value]="view().candidateActionLabels"
+          (selectionChange)="update({ candidateActionLabels: $event.value })"
+        >
+          @for (a of candidateActionOptions(); track a) {
+            <mat-option [value]="a">{{ a }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic">
+        <mat-label>Holding Action</mat-label>
         <mat-select
           multiple
           [value]="view().finalActionLabels"

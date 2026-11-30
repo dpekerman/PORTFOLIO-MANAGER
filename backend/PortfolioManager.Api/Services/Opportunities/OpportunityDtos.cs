@@ -66,6 +66,25 @@ public sealed record OpportunityFinalActionDto(
     int DecisionCount,
     IReadOnlyList<string> DistinctLabels);
 
+/// <summary>
+/// #25 Candidate Action for one evaluation role (Swing or Strategic): the Watchlist entry decision for a potential new, separate
+/// position, with Portfolio Fit for that role. Read-only; independent of the Watchlist role and of any existing holding's role.
+/// </summary>
+public sealed record OpportunityCandidateDto(
+    string Role,
+    string Label,
+    string? FinalActionId,
+    string? Category,
+    string? FinalActionClass,
+    bool IsActionable,
+    string? EvaluationState,
+    string? EvidenceHealth,
+    string? Reason,
+    IReadOnlyList<string> ReasonCodes,
+    OpportunityFitDto Fit);
+
+public sealed record OpportunityCandidateActionsDto(OpportunityCandidateDto Swing, OpportunityCandidateDto Strategic);
+
 public sealed record OpportunityIndicatorsDto(
     decimal? Price,
     decimal? ChangePct,
@@ -124,7 +143,9 @@ public sealed record OpportunityRowDto(
     string? InstrumentType = null,
     SetupQualityResult? SetupQuality = null,
     SetupQualityResult? StrategicSetupQuality = null,
-    FibonacciSwingEvidence? FibonacciSwing = null);
+    FibonacciSwingEvidence? FibonacciSwing = null,
+    /// <summary>Null on snapshots stored before #25: the grid shows "Not evaluated — refresh".</summary>
+    OpportunityCandidateActionsDto? CandidateActions = null);
 
 /// <summary>"Your saved risk plan" — display only, never scored, in the trading-security currency.</summary>
 public sealed record SavedRiskPlanDto(

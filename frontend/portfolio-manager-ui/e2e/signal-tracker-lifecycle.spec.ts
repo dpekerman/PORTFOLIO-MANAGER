@@ -145,7 +145,7 @@ test.describe('PM-015 Signal Tracker lifecycle view', () => {
     const dialog = page.getByRole('dialog');
     const section = dialog.getByTestId('lifecycle-evidence');
     await expect(section).toContainText('Lifecycle & current evidence');
-    await expect(section).toContainText('Active');
+    await expect(section).toContainText('Revalidation Required');
     await expect(section).toContainText('Awaiting Data');
     await expect(section).toContainText('Stale');
     await expect(section).toContainText('Not currently actionable');

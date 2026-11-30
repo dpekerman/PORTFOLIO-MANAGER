@@ -383,6 +383,9 @@ public sealed class OpportunityService(
                 SetupQuality = SetupQualityCalculator.Evaluate(p.Scan, structuralHistory, p.ExpectedSession, DateTime.UtcNow,
                     classificationApproved: true),
                 StrategicSetupQuality = SetupQualityCalculator.EvaluateStrategic(p.Scan, structuralHistory, p.ExpectedSession, DateTime.UtcNow),
+                CandidateActions = new OpportunityCandidateActionsDto(
+                    BuildCandidate(p, "Swing", valueByTicker, basis, nowUtc),
+                    BuildCandidate(p, "Strategic", valueByTicker, basis, nowUtc)),
             };
             var evidence = BuildEvidence(p, valueOrigins, basis, evaluation, decisions);
             records.Add(new OpportunityDetailDto(0, row, swing, strategic, sector, setup, decisions,
@@ -392,6 +395,25 @@ public sealed class OpportunityService(
         var counts = new OpportunityUniverseCountsDto(
             members.Values.Count(m => m.Watchlist), members.Values.Count(m => m.Portfolio), members.Values.Count(m => m.Tsx60), members.Count);
         return (new OpportunitySnapshotPayload(counts, basis.PortfolioUpdatedAt, records), evaluation, warnings);
+    }
+
+    /// <summary>
+    /// #25: Candidate Action + role-specific Portfolio Fit for one evaluation role. Uses the scan and portfolio basis this refresh already
+    /// holds (no extra market-data calls); independent of the Watchlist role and of the roles of any existing holding.
+    /// </summary>
+    private static OpportunityCandidateDto BuildCandidate(
+        RowPlan p, string role, IReadOnlyDictionary<string, ValueScreenerResult> valueByTicker, FinalActionPortfolioBasis basis, DateTime nowUtc)
+    {
+        var decision = FinalActionService.EvaluateCandidate(p.Member.Symbol, role, p.Scan, valueByTicker, basis, nowUtc);
+        var exposure = FinalActionService.CandidateExposureFor(p.Member.Symbol, role, p.Classification.Sector ?? p.Scan?.Sector, basis);
+        var fit = PortfolioFitCalculator.Evaluate(new FitInput(exposure.Owned, exposure.AllocationReliable, exposure.PositionSizePct,
+            exposure.PositionLimitPct, exposure.RolePolicyAmbiguous, exposure.SectorKnown, exposure.SectorPct, exposure.SectorTargetPct));
+        var fitDto = new OpportunityFitDto(fit.Status.ToString(), fit.ReasonCodes, fit.WeightPct, fit.PositionLimitPct, fit.PositionHeadroomPct,
+            fit.SectorWeightPct, fit.SectorTargetPct, fit.SectorHeadroomPct);
+        // Missing or unreliable allocation evidence must never read as an actionable entry.
+        var actionable = decision.IsActionable && fit.Status != FitStatus.Unavailable;
+        return new OpportunityCandidateDto(role, decision.FinalAction, decision.FinalActionId, decision.Category, decision.FinalActionClass,
+            actionable, decision.EvaluationState, decision.EvidenceHealth, decision.Reason, decision.ReasonCodes ?? [], fitDto);
     }
 
     private sealed record RowPlan(

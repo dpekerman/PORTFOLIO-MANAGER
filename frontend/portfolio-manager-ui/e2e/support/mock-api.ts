@@ -84,12 +84,19 @@ function filterSignalRows(q: URLSearchParams) {
   );
 }
 
+/** Sorts by the label the grid shows, like the real endpoint: unconfirmed Active rows are Revalidation Required. */
+function lifecycleLabel(r: Record<string, unknown>): string {
+  const status = String(r['status'] ?? 'Active');
+  if (status === 'Active' && r['effectiveState'] && r['isActionable'] === false) return 'Revalidation Required';
+  return status === 'Superseded' ? 'Invalidated' : status;
+}
+
 /** Server-side sort; the default is Signal Date descending with a stable id tie-break, like the real endpoint. */
 function sortSignalRows<T extends Record<string, unknown> & { id: number }>(rows: T[], q: URLSearchParams): T[] {
   const sortBy = q.get('sortBy') ?? 'signalDate';
   const dir = q.get('sortDir') === 'asc' ? 1 : -1;
   const key = (r: T): string | number =>
-    sortBy === 'lifecycleStatus' ? String(r['status'] ?? 'Active')
+    sortBy === 'lifecycleStatus' ? lifecycleLabel(r)
       : sortBy === 'symbol' ? String(r['symbol'])
       : sortBy === 'myAction' ? String(r['myAction'])
       : String(r['signalDate']);

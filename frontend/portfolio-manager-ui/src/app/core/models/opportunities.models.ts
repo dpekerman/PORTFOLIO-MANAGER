@@ -113,6 +113,29 @@ export interface OpportunityFinalAction {
   distinctLabels: string[];
 }
 
+/**
+ * Candidate Action for one evaluation role: the entry decision for a potential new, separate position (never a change to an
+ * existing holding), with Portfolio Fit for that role. Read-only and independent of the Watchlist role and held roles.
+ */
+export interface OpportunityCandidate {
+  role: 'Swing' | 'Strategic';
+  label: string;
+  finalActionId: string | null;
+  category: string | null;
+  finalActionClass: string | null;
+  isActionable: boolean;
+  evaluationState: string | null;
+  evidenceHealth: string | null;
+  reason: string | null;
+  reasonCodes: string[];
+  fit: OpportunityFit;
+}
+
+export interface OpportunityCandidateActions {
+  swing: OpportunityCandidate;
+  strategic: OpportunityCandidate;
+}
+
 export interface OpportunityIndicators {
   price: number | null;
   changePct: number | null;
@@ -150,6 +173,8 @@ export interface OpportunityRow {
   setupQuality?: SetupQuality | null;
   /** Strategic perspective: grade of the confirmed-structure setup (support as invalidation, resistance as target). */
   strategicSetupQuality?: SetupQuality | null;
+  /** Absent on snapshots stored before #25: the grid shows "Not evaluated — refresh". */
+  candidateActions?: OpportunityCandidateActions | null;
   symbol: string;
   companyName: string;
   analysisTicker: string | null;
