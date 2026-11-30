@@ -1040,6 +1040,20 @@ export interface AwaitingDataRetryResultDto {
   message: string;
 }
 
+/** A per-symbol market-data problem logged by automation (SymbolDataIssueService). */
+export interface SymbolDataIssue {
+  id: number;
+  symbol: string;
+  source: string;
+  reason: string;
+  tradingDate: string | null;
+  firstSeenUtc: string;
+  lastSeenUtc: string;
+  occurrenceCount: number;
+  resolvedAtUtc: string | null;
+  dismissedAtUtc: string | null;
+}
+
 /** Result of "Backup Now" (see DatabaseBackupService — backend). */
 export interface DatabaseBackupResultDto {
   ran: boolean;

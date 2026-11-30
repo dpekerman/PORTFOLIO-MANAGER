@@ -52,4 +52,16 @@ public sealed class OpportunityRefreshSchedulerTests
         Assert.False(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-16", "19:00")));
         Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-17", "18:10")));
     }
+
+    [Fact]
+    public void Catches_up_a_missed_session_after_the_machine_was_asleep()
+    {
+        var cfg = Config();
+        cfg.RecordRun("2026-11-16", "Succeeded", null);
+        // Tuesday's 18:05 run was missed; Wednesday morning must scan Tuesday's session, then still run Wednesday evening.
+        Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-18", "09:00")));
+        cfg.RecordRun("2026-11-17", "Succeeded", null);
+        Assert.False(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-18", "09:00")));
+        Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-18", "18:10")));
+    }
 }

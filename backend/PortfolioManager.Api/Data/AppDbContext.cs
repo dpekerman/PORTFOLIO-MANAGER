@@ -58,6 +58,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<SectorBenchmarkMapping> SectorBenchmarkMappings => Set<SectorBenchmarkMapping>();
     public DbSet<OpportunitySnapshot> OpportunitySnapshots => Set<OpportunitySnapshot>();
     public DbSet<OpportunityRefreshState> OpportunityRefreshStates => Set<OpportunityRefreshState>();
+    public DbSet<SymbolDataIssue> SymbolDataIssues => Set<SymbolDataIssue>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -662,6 +663,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(e => e.UserId).HasMaxLength(450);
             entity.Property(e => e.LastAttemptStatus).HasMaxLength(20);
             entity.Property(e => e.ErrorSummary).HasMaxLength(1000);
+        });
+        modelBuilder.Entity<SymbolDataIssue>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(32);
+            entity.Property(e => e.Source).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Reason).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.TradingDate).HasMaxLength(10);
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.Source }).IsUnique();
         });
         // SQL Server datetime2 has no timezone marker. Timestamp properties in this app are written
         // with DateTime.UtcNow; stamp Kind=Utc on read so JSON emits a trailing "Z" for Angular.

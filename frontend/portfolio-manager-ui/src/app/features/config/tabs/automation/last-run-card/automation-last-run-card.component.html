@@ -81,15 +81,25 @@
         </span>
       </div>
       @if (run.errorMessage) {
-        <div class="automation-step automation-step--error">
-          <mat-icon class="automation-step-icon">error_outline</mat-icon>
-          <span>Error @ {{ run.errorStep }}: {{ run.errorMessage }}</span>
+        <div
+          class="automation-step"
+          [class.automation-step--error]="run.errorStep !== 'FinalActionPartial'"
+          [class.automation-step--warn]="run.errorStep === 'FinalActionPartial'"
+        >
+          <mat-icon class="automation-step-icon">{{
+            run.errorStep === 'FinalActionPartial' ? 'hourglass_top' : 'error_outline'
+          }}</mat-icon>
+          @if (run.errorStep === 'FinalActionPartial') {
+            <span>Some symbols are awaiting market data (see below): {{ run.errorMessage }}</span>
+          } @else {
+            <span>Error @ {{ run.errorStep }}: {{ run.errorMessage }}</span>
+          }
         </div>
       }
     </div>
 
     @if (automationState.awaitingData(); as awaiting) {
-      @if (awaiting.symbols.length > 0) {
+      @if (visibleAwaiting().length > 0) {
         <div class="awaiting-data">
           <div class="awaiting-data__title">
             <mat-icon>hourglass_top</mat-icon>
@@ -97,8 +107,21 @@
             <span>— not evaluated, previous recommendations kept</span>
           </div>
           <div class="awaiting-data__symbols">
-            @for (symbol of awaiting.symbols; track symbol) {
-              <span class="awaiting-data__chip">{{ symbol }}</span>
+            @for (symbol of visibleAwaiting(); track symbol) {
+              <span class="awaiting-data__chip" [matTooltip]="issueReason(symbol)">
+                {{ symbol }}
+                @if (issueId(symbol) !== null) {
+                  <button
+                    type="button"
+                    class="awaiting-data__dismiss"
+                    (click)="dismiss(symbol)"
+                    [attr.aria-label]="'Do not display ' + symbol + ' again'"
+                    matTooltip="Do not display again (shown again if it recovers and fails later)"
+                  >
+                    <mat-icon>visibility_off</mat-icon>
+                  </button>
+                }
+              </span>
             }
           </div>
           <div class="awaiting-data__actions">
@@ -128,6 +151,44 @@
           </div>
         </div>
       }
+    }
+    @if (issues.dismissed().length > 0) {
+      <div class="awaiting-data">
+        <div class="awaiting-data__title">
+          <mat-icon>visibility_off</mat-icon>
+          <strong>Hidden data issues</strong>
+          <span>— logged, not shown as warnings until the symbol recovers</span>
+          <button mat-button type="button" (click)="issues.toggleShowDismissed()">
+            {{ issues.showDismissed() ? 'Hide' : 'Show' }} ({{ issues.dismissed().length }})
+          </button>
+          @if (visibleAwaiting().length === 0 && (automationState.awaitingData()?.symbols?.length ?? 0) > 0) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="automationState.retryAwaitingData()"
+              [disabled]="!automationState.awaitingData()?.canRetry || automationState.retryingAwaitingData()"
+              matTooltip="Re-evaluates the run so hidden symbols stop marking it as partial"
+            >
+              <mat-icon [class.spinning]="automationState.retryingAwaitingData()">{{
+                automationState.retryingAwaitingData() ? 'sync' : 'refresh'
+              }}</mat-icon>
+              {{ automationState.retryingAwaitingData() ? 'Retrying…' : 'Retry awaiting data' }}
+            </button>
+          }
+        </div>
+        @if (issues.showDismissed()) {
+          @for (issue of issues.dismissed(); track issue.id) {
+            <div class="awaiting-data__actions">
+              <span class="awaiting-data__chip">{{ issue.symbol }}</span>
+              <span class="eod-toggle-hint"
+                >{{ issue.reason }} · seen {{ issue.occurrenceCount }}× · last
+                {{ issue.lastSeenUtc | date: 'MMM d, h:mm a' }}</span
+              >
+              <button mat-button type="button" (click)="issues.restore(issue.id)">Show again</button>
+            </div>
+          }
+        }
+      </div>
     }
     @if (automationState.awaitingRetryResult(); as retry) {
       <div class="eod-toggle-hint" role="status">{{ retry.message }}</div>

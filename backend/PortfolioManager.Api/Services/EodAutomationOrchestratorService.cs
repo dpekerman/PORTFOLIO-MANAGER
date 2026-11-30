@@ -36,6 +36,7 @@ public sealed class EodAutomationOrchestratorService(
     ValueScreenerPersistenceService valueScreenerPersistence,
     IHostApplicationLifetime appLifetime,
     ISignalsAuditService signalsAudit,
+    ISymbolDataIssueService symbolIssues,
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
     ILogger<EodAutomationOrchestratorService> logger) : IEodAutomationOrchestratorService
 {
@@ -233,13 +234,15 @@ public sealed class EodAutomationOrchestratorService(
         {
             var snapshot = await finalActions.ComputeAsync(ownerId, fresh: true, ct);
             var published = await finalActions.PublishPortfolioActionsAsync(ownerId, snapshot, ct);
-            var awaiting = snapshot.Meta?.UnknownSymbols.OrderBy(s => s, StringComparer.Ordinal).ToList() ?? [];
-            if (awaiting.Count > 0)
+            var awaiting = AwaitingDataRetryService.AwaitingSymbols(snapshot);
+            var muted = await RecordSymbolIssuesAsync(ownerId, snapshot, ct);
+            if (awaiting.Any(s => !muted.Contains(s)))
             {
                 // Independently valid symbols were published; the rest keep their previous record and timestamp. The run is
-                // reported as PartialSuccess with the affected symbols, never as a clean success.
+                // reported as PartialSuccess with the affected symbols, never as a clean success. Symbols the user chose to
+                // stop being warned about stay in the issue log but do not make the run partial.
                 log.ErrorStep = PartialEvaluationStep;
-                log.ErrorMessage = AwaitingDataRetryService.BuildPartialMessage(snapshot, published);
+                log.ErrorMessage = AwaitingDataRetryService.BuildPartialMessage(snapshot, published, muted);
                 logger.LogWarning("[EodAutomation] Partial evaluation: {Count} symbol(s) awaiting data: {Symbols}.", awaiting.Count, log.ErrorMessage);
             }
             logger.LogInformation("[EodAutomation] Final Action: {Watchlist} watchlist and {Portfolio} portfolio decisions; {Published} published to Action Center.",
@@ -266,6 +269,19 @@ public sealed class EodAutomationOrchestratorService(
             logger.LogError(ex, "[EodAutomation] Signals Audit capture failed; EOD run continues.");
             try { await signalsAudit.RecordEvaluationFailureAsync(ownerId, CancellationToken.None); }
             catch (Exception markEx) { logger.LogWarning(markEx, "[EodAutomation] Could not record the failed evaluation."); }
+        }
+    }
+
+    private async Task<IReadOnlySet<string>> RecordSymbolIssuesAsync(string ownerId, PortfolioManager.Api.Services.FinalAction.FinalActionSnapshotDto snapshot, CancellationToken ct)
+    {
+        try
+        {
+            return await symbolIssues.SyncAsync(ownerId, "FinalAction", AwaitingDataRetryService.BuildIssueInputs(snapshot), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "[EodAutomation] Could not record symbol data issues; continuing.");
+            return new HashSet<string>();
         }
     }
 

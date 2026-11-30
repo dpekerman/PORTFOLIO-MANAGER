@@ -129,6 +129,31 @@ export class AutomationHistoryCardComponent implements OnInit {
     );
   }
 
+  /** Why a run has no Trading Opportunities scan: not applicable, not due yet, aged out, or genuinely missed. */
+  protected missingScanLabel(run: { tradingDate: string; overallStatus: string }): {
+    label: string;
+    tip: string;
+  } {
+    if (run.overallStatus === 'SkippedNonTradingDay') {
+      return { label: 'Not scheduled', tip: 'Not a trading day — no scan expected.' };
+    }
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+    if (run.tradingDate >= today) {
+      return { label: 'Pending', tip: 'The scan runs after the session completes (6:05 PM ET).' };
+    }
+    const kept = this.opportunityScans
+      .history()
+      .map((s) => s.dataAsOfSession)
+      .filter((d): d is string => !!d);
+    if (kept.length > 0 && run.tradingDate < kept.reduce((a, b) => (a < b ? a : b))) {
+      return { label: 'Not kept', tip: 'Only the most recent scans are retained.' };
+    }
+    return {
+      label: 'Missed',
+      tip: 'No scan was recorded for this session. It is caught up automatically when the API next runs, or use Run Trading Opportunities Scan.',
+    };
+  }
+
   protected onSortChange(sort: Sort): void {
     this.sortCol.set(sort.active || 'actualStartUtc');
     this.sortDir.set((sort.direction as 'asc' | 'desc') || 'desc');

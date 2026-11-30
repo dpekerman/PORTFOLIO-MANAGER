@@ -37,6 +37,7 @@ public sealed class AwaitingDataRetryService(
     AppDbContext db,
     IFinalActionService finalActions,
     ISignalsAuditService signalsAudit,
+    ISymbolDataIssueService symbolIssues,
     IAutomationRunCoordinator coordinator,
     ILogger<AwaitingDataRetryService> logger) : IAwaitingDataRetryService
 {
@@ -51,15 +52,13 @@ public sealed class AwaitingDataRetryService(
         @"\G(?:, )?(?<sym>[A-Za-z0-9.^=\-]+)(?: \(analysis:[^)]*\))?(?: \[[^\]]*\])?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    public static string BuildPartialMessage(FinalActionSnapshotDto snapshot, int published)
+    public static string BuildPartialMessage(FinalActionSnapshotDto snapshot, int published, IReadOnlySet<string>? muted = null)
     {
-        var awaiting = snapshot.Meta?.UnknownSymbols.OrderBy(s => s, StringComparer.Ordinal).ToList() ?? [];
+        var awaiting = AwaitingSymbols(snapshot).Where(s => muted is null || !muted.Contains(s)).ToList();
         var detail = string.Join(", ", awaiting.Select(s =>
         {
-            var row = snapshot.Portfolio.Concat(snapshot.Watchlist)
-                .FirstOrDefault(r => string.Equals(r.Symbol, s, StringComparison.OrdinalIgnoreCase)
-                    && r.EvaluationState == nameof(EffectiveState.AwaitingData));
-            var why = row is null ? "" : $" [{row.EvidenceHealth}{(row.ReasonCodes is { Count: > 0 } c ? ": " + string.Join("/", c) : "")}]";
+            var row = AwaitingRow(snapshot, s);
+            var why = row is null ? "" : $" [{Reason(row)}]";
             var bar = row?.RejectedBar;
             var analysis = bar is null ? "" : $" (analysis: {bar.AnalysisTicker}, session: {bar.TradingDate:yyyy-MM-dd}; recovery unverified)";
             return s + analysis + why;
@@ -67,6 +66,25 @@ public sealed class AwaitingDataRetryService(
         var message = $"{published} holding(s) published; {Marker}{detail}";
         return message.Length <= 2000 ? message : message[..2000];
     }
+
+    public static List<string> AwaitingSymbols(FinalActionSnapshotDto snapshot) =>
+        snapshot.Meta?.UnknownSymbols.OrderBy(s => s, StringComparer.Ordinal).ToList() ?? [];
+
+    private static FinalActionResultDto? AwaitingRow(FinalActionSnapshotDto snapshot, string symbol) =>
+        snapshot.Portfolio.Concat(snapshot.Watchlist)
+            .FirstOrDefault(r => string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase)
+                && r.EvaluationState == nameof(EffectiveState.AwaitingData));
+
+    private static string Reason(FinalActionResultDto row) =>
+        $"{row.EvidenceHealth}{(row.ReasonCodes is { Count: > 0 } c ? ": " + string.Join("/", c) : "")}";
+
+    /// <summary>The symbols a pass left "Awaiting Data", with the reason, for the per-symbol issue log.</summary>
+    public static IReadOnlyList<SymbolIssueInput> BuildIssueInputs(FinalActionSnapshotDto snapshot) =>
+        AwaitingSymbols(snapshot).Select(s =>
+        {
+            var row = AwaitingRow(snapshot, s);
+            return new SymbolIssueInput(s, row is null ? "Awaiting data" : Reason(row), row?.RejectedBar?.TradingDate.ToString("yyyy-MM-dd"));
+        }).ToList();
 
     /// <summary>Symbols named in a FinalActionPartial error message. Tolerates the 2000-character truncation.</summary>
     public static IReadOnlyList<string> ParseSymbols(string? errorMessage)
@@ -140,7 +158,8 @@ public sealed class AwaitingDataRetryService(
             var startUtc = DateTime.UtcNow;
             var snapshot = await finalActions.ComputeAsync(ownerId, fresh: true, ct);
             var published = await finalActions.PublishPortfolioActionsAsync(ownerId, snapshot, ct);
-            var stillAwaiting = snapshot.Meta?.UnknownSymbols.OrderBy(s => s, StringComparer.Ordinal).ToList() ?? [];
+            var stillAwaiting = AwaitingSymbols(snapshot);
+            var muted = await symbolIssues.SyncAsync(ownerId, "FinalAction", BuildIssueInputs(snapshot), ct);
 
             // Symbol-level problems (still awaiting) never make the pass incomplete: SignalsAudit already leaves exactly those
             // securities unconfirmed and lets every successfully evaluated one confirm or invalidate.
@@ -156,7 +175,7 @@ public sealed class AwaitingDataRetryService(
                 logger.LogError(ex, "[AwaitingDataRetry] Signals Audit capture failed; the retry result is still recorded.");
             }
 
-            var resolved = stillAwaiting.Count == 0;
+            var resolved = stillAwaiting.All(muted.Contains);
             db.AutomationRunLogs.Add(new AutomationRunLog
             {
                 RunId = Guid.NewGuid(),
@@ -179,7 +198,7 @@ public sealed class AwaitingDataRetryService(
                 ValueScreenerStatus = last.ValueScreenerStatus,
                 ValueScreenerLastRunAtUtc = last.ValueScreenerLastRunAtUtc,
                 ErrorStep = resolved ? null : EodAutomationOrchestratorService.PartialEvaluationStep,
-                ErrorMessage = resolved ? null : BuildPartialMessage(snapshot, published),
+                ErrorMessage = resolved ? null : BuildPartialMessage(snapshot, published, muted),
                 OwnerUserId = ownerId,
                 MachineName = Environment.MachineName,
             });
@@ -187,8 +206,8 @@ public sealed class AwaitingDataRetryService(
 
             return resolved
                 ? new AwaitingDataRetryResultDto("Resolved", published, [], $"All symbols evaluated; {published} holding(s) published.")
-                : new AwaitingDataRetryResultDto("StillAwaiting", published, stillAwaiting,
-                    $"Still awaiting data: {string.Join(", ", stillAwaiting)}. Their previous recommendations are unchanged.");
+                : new AwaitingDataRetryResultDto("StillAwaiting", published, stillAwaiting.Where(s => !muted.Contains(s)).ToList(),
+                    $"Still awaiting data: {string.Join(", ", stillAwaiting.Where(s => !muted.Contains(s)))}. Their previous recommendations are unchanged.");
         }
         finally
         {

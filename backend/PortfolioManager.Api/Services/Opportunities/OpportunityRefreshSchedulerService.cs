@@ -34,6 +34,10 @@ public sealed class OpportunityRefreshSchedulerService(
         if (!cfg.Enabled || !TimeOnly.TryParseExact(cfg.TimeEt, "HH:mm", out var at)) return false;
         var nowEt = TradingCalendar.TorontoNow(utcNow);
         var today = DateOnly.FromDateTime(nowEt);
+        // The PC may have been asleep at the scheduled time: catch up the latest completed session as soon as it is seen missed.
+        var completed = TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx);
+        if (completed < today && cfg.Days.Contains(completed.DayOfWeek) && DateOnly.TryParseExact(cfg.LastRunDateEt, "yyyy-MM-dd", out var lastRun) && lastRun < completed)
+            return true;
         if (!cfg.Days.Contains(today.DayOfWeek) || !TradingCalendar.IsTradingDay(today, MarketExchange.Tsx)) return false;
         if (TimeOnly.FromDateTime(nowEt) < at) return false;
         if (cfg.LastRunDateEt == today.ToString("yyyy-MM-dd")) return false;
@@ -43,7 +47,8 @@ public sealed class OpportunityRefreshSchedulerService(
     private async Task RunIfDueAsync(DateTime utcNow, CancellationToken ct)
     {
         if (!IsDue(config, utcNow)) return;
-        var dateEt = DateOnly.FromDateTime(TradingCalendar.TorontoNow(utcNow)).ToString("yyyy-MM-dd");
+        // Recorded as the session being scanned, so a catch-up of an earlier session never blocks today's run.
+        var dateEt = TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx).ToString("yyyy-MM-dd");
         logger.LogInformation("[OpportunityScheduler] Scheduled Trading Opportunities refresh firing for {Date}.", dateEt);
 
         using var scope = scopeFactory.CreateScope();
