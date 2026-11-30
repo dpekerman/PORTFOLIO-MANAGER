@@ -367,6 +367,12 @@
 .automation-step--error .automation-step-icon {
   color: #f44336;
 }
+.automation-step--warn {
+  color: #ed6c02;
+}
+.automation-step--warn .automation-step-icon {
+  color: #ed6c02;
+}
 
 .automation-history {
   border: 1px solid var(--border-color);
@@ -421,6 +427,11 @@
 
 .automation-history-error {
   color: #f44336;
+  font-size: 0.72rem;
+  white-space: normal;
+}
+.automation-history-warn {
+  color: #ed6c02;
   font-size: 0.72rem;
   white-space: normal;
 }
