@@ -28,8 +28,12 @@ import {
   candidateFor,
   columnValue,
   companyNameForDisplay,
+  evaluateIntraday,
   fitFor,
   fitReasonLabel,
+  intradayDetailLines,
+  IntradayContext,
+  IntradayResult,
   ManualRValues,
   manualRewardRisk,
   manualRScenarioKey,
@@ -129,6 +133,7 @@ export class OpportunitiesGridComponent {
   readonly perspective = input.required<ScorePerspective>();
   readonly sort = input.required<OpportunitySort>();
   readonly manualRByScenario = input<Readonly<Record<string, ManualRValues>>>({});
+  readonly intraday = input<IntradayContext | null>(null);
   readonly selectedSymbol = input<string | null>(null);
   readonly emptyMessage = input('No securities match the current filters.');
   readonly emptyActionLabel = input<string | null>(null);
@@ -295,6 +300,14 @@ export class OpportunitiesGridComponent {
       return 'This snapshot has no Candidate Action. Refresh to evaluate every security for Swing and Strategic.';
     }
     return `${c.role} candidate (a new, separate position): ${c.reason ?? c.label}`;
+  }
+
+  protected intradayResult(row: OpportunityRow): IntradayResult {
+    return evaluateIntraday(row, this.perspective(), this.intraday() ?? { quotes: new Map(), nowMs: 0 });
+  }
+
+  protected intradayTooltip(row: OpportunityRow): string {
+    return intradayDetailLines(this.intradayResult(row), (value) => this.demo.maskValue(value)).join(' · ');
   }
 
   protected finalActionLabel(row: OpportunityRow): string {

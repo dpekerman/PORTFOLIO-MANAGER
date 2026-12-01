@@ -80,6 +80,8 @@ export interface StockQuote {
   marketState: string;
   timestamp: number;
   sourcePriceTimestamp?: number | null;
+  /** Trading currency of the listing as reported by the provider (ISO code). */
+  currency?: string | null;
   week52High: number;
   week52Low: number;
   targetMeanPrice: number;

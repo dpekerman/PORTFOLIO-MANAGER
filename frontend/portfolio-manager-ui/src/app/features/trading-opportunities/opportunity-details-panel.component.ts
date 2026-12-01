@@ -41,6 +41,8 @@ import {
   EMPTY_MANUAL_R,
   fitFor,
   fitReasonLabel,
+  intradayDetailLines,
+  IntradayResult,
   ManualRValues,
   manualRewardRisk as calculateManualRewardRisk,
   reasonLabel,
@@ -94,6 +96,7 @@ export class OpportunityDetailsPanelComponent implements AfterViewInit {
   readonly error = input<string | null>(null);
   readonly perspective = input<ScorePerspective>('Swing');
   readonly config = input<OpportunityConfig | null>(null);
+  readonly intraday = input<Record<ScorePerspective, IntradayResult> | null>(null);
   readonly fullscreen = input(false);
   readonly closed = output<void>();
 
@@ -109,6 +112,17 @@ export class OpportunityDetailsPanelComponent implements AfterViewInit {
     return this.perspective() === 'Swing' ? [c.swing, c.strategic] : [c.strategic, c.swing];
   });
   protected readonly fit = (row: OpportunityRow) => fitFor(row, this.perspective());
+  protected readonly intradayRoles = computed(() => {
+    const result = this.intraday();
+    if (!result) return [];
+    const order: ScorePerspective[] =
+      this.perspective() === 'Swing' ? ['Swing', 'Strategic'] : ['Strategic', 'Swing'];
+    return order.map((role) => ({
+      role,
+      result: result[role],
+      lines: intradayDetailLines(result[role], (value) => this.demo.maskValue(value)),
+    }));
+  });
   protected readonly setup = computed(() => this.detail()?.setup ?? null);
   protected readonly scores = computed<ScoreResult[]>(() => {
     const d = this.detail();

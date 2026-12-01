@@ -14,6 +14,8 @@ import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { EMPTY, catchError, exhaustMap, filter, pipe, switchMap, tap } from 'rxjs';
 import {
   FitStatus,
+  INTRADAY_STATUSES,
+  IntradayStatus,
   OpportunityConfig,
   OpportunityDetail,
   OpportunitySnapshot,
@@ -67,6 +69,7 @@ export interface OpportunityView {
   fit: FitStatus[];
   finalActionLabels: string[];
   candidateActionLabels: string[];
+  intradayStatuses: IntradayStatus[];
   ownership: OwnershipFilter;
   sources: string[];
   heat: SectorHeatDirection[];
@@ -93,6 +96,7 @@ export const DEFAULT_OPPORTUNITY_VIEW: OpportunityView = {
   fit: [],
   finalActionLabels: [],
   candidateActionLabels: [],
+  intradayStatuses: [],
   ownership: 'all',
   sources: [],
   heat: [],
@@ -159,6 +163,9 @@ export function normaliseView(
       ? value.setupQuality.filter((quality) =>
           ['Good', 'Caution', 'Poor', 'Unavailable'].includes(quality),
         )
+      : [],
+    intradayStatuses: Array.isArray(value.intradayStatuses)
+      ? value.intradayStatuses.filter((status) => INTRADAY_STATUSES.includes(status))
       : [],
     perspective,
     sort,

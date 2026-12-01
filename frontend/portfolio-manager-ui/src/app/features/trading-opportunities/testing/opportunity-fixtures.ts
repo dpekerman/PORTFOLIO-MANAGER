@@ -51,14 +51,17 @@ export function scoreSummary(
 
 /** Candidate Action for both roles; `fit` is the Portfolio Fit status for that role. */
 export function candidateActions(
-  swing: { label: string; fit?: FitStatus },
-  strategic: { label: string; fit?: FitStatus },
+  swing: { label: string; fit?: FitStatus; category?: string },
+  strategic: { label: string; fit?: FitStatus; category?: string },
 ): OpportunityCandidateActions {
-  const build = (role: 'Swing' | 'Strategic', c: { label: string; fit?: FitStatus }): OpportunityCandidate => ({
+  const build = (
+    role: 'Swing' | 'Strategic',
+    c: { label: string; fit?: FitStatus; category?: string },
+  ): OpportunityCandidate => ({
     role,
     label: c.label,
     finalActionId: null,
-    category: 'Entry',
+    category: c.category ?? 'Entry',
     finalActionClass: 'ma-buy',
     isActionable: true,
     evaluationState: 'CurrentValid',
