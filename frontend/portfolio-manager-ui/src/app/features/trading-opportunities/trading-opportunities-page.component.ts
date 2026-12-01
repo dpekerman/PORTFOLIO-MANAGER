@@ -4,6 +4,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   inject,
   signal,
@@ -27,6 +28,7 @@ import { map } from 'rxjs';
 import * as XLSX from 'xlsx';
 import {
   FitStatus,
+  INTRADAY_STATUSES,
   RiskCategory,
   ScorePerspective,
   SectorHeatDirection,
@@ -40,17 +42,22 @@ import {
   OwnershipFilter,
   ScoreFilter,
 } from '../../core/store/opportunities.store';
+import { PortfolioStore } from '../../core/store/portfolio.store';
+import { WatchlistStore } from '../../core/store/watchlist.store';
 import { GridColumnButtonComponent } from '../../shared/column-config-dialog/grid-column-btn.component';
 import { downloadTextFile } from '../swing-trading/swing-trading-logic';
 import { torontoDateString, txRowsToCsv, txSheet } from '../transactions/transactions-logic';
 import { OpportunitiesGridComponent, OPPORTUNITIES_GRID_ID } from './opportunities-grid.component';
 import {
+  buildIntradayQuotes,
   candidateActionLabel,
+  evaluateIntraday,
   exclusionSummary,
   EMPTY_MANUAL_R,
   exportNotes,
   filterRows,
   finalActionFilterLabel,
+  IntradayContext,
   ManualRValues,
   manualRScenarioKey,
   opportunityExportColumns,
@@ -112,6 +119,25 @@ export class TradingOpportunitiesPageComponent {
   protected readonly includeAccounts = signal(false);
   protected readonly manualRScenarios = signal<Record<string, ManualRValues>>({});
   protected readonly view = this.store.view;
+  private readonly portfolio = inject(PortfolioStore);
+  private readonly watchlist = inject(WatchlistStore);
+  private readonly nowMs = signal(Date.now());
+
+  /** Latest refreshed quotes from the existing app refresh (no extra market-data calls); ageing re-evaluates every minute. */
+  protected readonly intraday = computed<IntradayContext>(() => ({
+    quotes: buildIntradayQuotes([...this.portfolio.summaries(), ...this.watchlist.items()]),
+    nowMs: this.nowMs(),
+  }));
+  protected readonly intradayOptions = INTRADAY_STATUSES;
+  protected readonly selectedIntraday = computed(() => {
+    const row = this.store.selectedRow();
+    if (!row) return null;
+    const ctx = this.intraday();
+    return {
+      Swing: evaluateIntraday(row, 'Swing', ctx),
+      Strategic: evaluateIntraday(row, 'Strategic', ctx),
+    };
+  });
   private readonly visibleColumns = computed(() =>
     this.gridColumns.getResponsiveColumnKeys(OPPORTUNITIES_GRID_ID, this.view().perspective)(),
   );
@@ -130,6 +156,7 @@ export class TradingOpportunitiesPageComponent {
       search: this.store.search(),
       reasonFilter: this.store.reasonFilter(),
       config: this.store.config(),
+      intraday: this.intraday(),
     };
   });
 
@@ -146,6 +173,7 @@ export class TradingOpportunitiesPageComponent {
       this.store.view().sort,
       this.store.view().perspective,
       this.manualRScenarios(),
+      this.intraday(),
     ),
   );
   protected readonly summary = computed(() =>
@@ -265,6 +293,7 @@ export class TradingOpportunitiesPageComponent {
         v.fit.length +
         v.finalActionLabels.length +
         v.candidateActionLabels.length +
+        v.intradayStatuses.length +
         v.sources.length +
         v.heat.length >
         0 ||
@@ -280,6 +309,8 @@ export class TradingOpportunitiesPageComponent {
   });
 
   constructor() {
+    const tick = setInterval(() => this.nowMs.set(Date.now()), 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(tick));
     // `?symbol=` is the single source of the open panel, so deep links, reloads and the back button all agree.
     effect(() => {
       const symbol = this.querySymbol();
@@ -375,6 +406,7 @@ export class TradingOpportunitiesPageComponent {
       columns,
       this.manualRScenarios(),
       this.view().perspective,
+      this.intraday(),
     );
     const name = `trading-opportunities-${snapshot.snapshotId}-${torontoDateString()}`;
     if (format === 'csv') {

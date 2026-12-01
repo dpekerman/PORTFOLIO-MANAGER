@@ -320,6 +320,20 @@
       </mat-form-field>
 
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
+        <mat-label>Intraday Status</mat-label>
+        <mat-select
+          multiple
+          data-testid="intraday-status-filter"
+          [value]="view().intradayStatuses"
+          (selectionChange)="update({ intradayStatuses: $event.value })"
+        >
+          @for (s of intradayOptions; track s) {
+            <mat-option [value]="s">{{ s }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>Holding Action</mat-label>
         <mat-select
           multiple
@@ -469,6 +483,7 @@
         [perspective]="view().perspective"
         [sort]="view().sort"
         [manualRByScenario]="manualRScenarios()"
+        [intraday]="intraday()"
         [selectedSymbol]="store.selectedSymbol()"
         [emptyMessage]="emptyState().message"
         [emptyActionLabel]="emptyState().actionLabel"
@@ -491,6 +506,7 @@
             [loading]="store.detailLoading()"
             [error]="store.detailError()"
             [perspective]="view().perspective"
+            [intraday]="selectedIntraday()"
             [manualRValues]="selectedManualR()"
             [config]="store.config()"
             [fullscreen]="!sidePanel()"

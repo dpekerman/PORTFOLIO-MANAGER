@@ -1,6 +1,7 @@
 // PM-029 Trading Opportunities — pure view logic (no Angular, no state). Thresholds always come from the published
 // backend config; nothing here hard-codes a score boundary or a prototype value.
 import {
+  IntradayStatus,
   OpportunityCandidate,
   OpportunityConfig,
   OpportunityFit,
@@ -10,12 +11,18 @@ import {
   ScorePerspective,
   SetupQuality,
 } from '../../core/models/opportunities.models';
+import { StockQuote } from '../../core/models/portfolio.models';
 import {
   OpportunitySort,
   OpportunityView,
   ScoreFilter,
 } from '../../core/store/opportunities.store';
-import { ExportCell, TxExportColumn, TxExportKind } from '../transactions/transactions-logic';
+import {
+  ExportCell,
+  torontoDateString,
+  TxExportColumn,
+  TxExportKind,
+} from '../transactions/transactions-logic';
 
 export interface ManualRValues {
   entry: number | null;
@@ -254,6 +261,214 @@ function matchesReasonFilter(codes: readonly string[], filter: string): boolean 
     : primaryReasonCode(codes) === filter;
 }
 
+// ── #29 Intraday execution status ───────────────────────────────────────────
+// Read-only overlay: compares the latest refreshed listing price with the levels already stored in the EOD snapshot. It never
+// re-runs Final Action, never creates a recommendation and never invents a missing level.
+
+/** Latest successfully refreshed listing quote (already fetched by the app refresh; no extra market-data call). */
+export interface IntradayQuote {
+  price: number;
+  fetchedAtMs: number | null;
+  priceTimeMs: number | null;
+  currency: string | null;
+}
+
+export type IntradayQuotes = ReadonlyMap<string, IntradayQuote>;
+
+export interface IntradayContext {
+  quotes: IntradayQuotes;
+  nowMs: number;
+}
+
+export const QUOTE_MAX_AGE_MS = 30 * 60 * 1000;
+const NO_INTRADAY: IntradayContext = { quotes: new Map(), nowMs: 0 };
+
+export interface IntradayResult {
+  status: IntradayStatus;
+  /** Price-free explanation; numbers travel in the fields below so demo mode can mask them. */
+  reason: string;
+  price: number | null;
+  currency: string | null;
+  quoteAtMs: number | null;
+  level: number | null;
+  levelLabel: string | null;
+  distanceAtr: number | null;
+  evaluationSession: string | null;
+}
+
+const INTRADAY_RANK: Record<IntradayStatus, number> = { Valid: 1, Blocked: 2, Unverified: 3, 'N/A': 4 };
+
+/** EOD evidence problems that make the stored levels unsafe to compare against a live price. */
+const UNVERIFIED_EOD_CODES = new Set([
+  'NoScan',
+  'StaleScan',
+  'SetupTimestampUnverified',
+  'SetupCurrencyUnverified',
+  'StructuralHistoryUnavailable',
+  'StructuralCurrencyMismatch',
+  'OriginalOhlcUnverified',
+]);
+
+function positiveOrNull(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function secondsToMs(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 1000 : null;
+}
+
+export function intradayQuoteFrom(quote: StockQuote | null | undefined): IntradayQuote | null {
+  const price = positiveOrNull(quote?.currentPrice);
+  if (!quote || price === null) return null;
+  return {
+    price,
+    fetchedAtMs: secondsToMs(quote.timestamp),
+    priceTimeMs: secondsToMs(quote.sourcePriceTimestamp),
+    currency: quote.currency?.trim().toUpperCase() || null,
+  };
+}
+
+/** Keeps the most recently fetched quote per symbol across the portfolio and watchlist summaries. */
+export function buildIntradayQuotes(
+  summaries: readonly { item: { symbol: string }; quote: StockQuote | null }[],
+): IntradayQuotes {
+  const quotes = new Map<string, IntradayQuote>();
+  for (const summary of summaries) {
+    const quote = intradayQuoteFrom(summary.quote);
+    if (!quote) continue;
+    const key = summary.item.symbol.toUpperCase();
+    const existing = quotes.get(key);
+    if (!existing || (quote.fetchedAtMs ?? 0) > (existing.fetchedAtMs ?? 0)) quotes.set(key, quote);
+  }
+  return quotes;
+}
+
+/**
+ * Intraday status of the EOD entry recommendation for one role. N/A unless the EOD Candidate Action is an entry; Unverified
+ * whenever the quote, a required level or the currency/price basis cannot be verified; Blocked when the price breaches a
+ * verified stop, support or Fibonacci swing low; otherwise Valid (not an order approval).
+ */
+export function evaluateIntraday(
+  row: OpportunityRow,
+  perspective: ScorePerspective,
+  ctx: IntradayContext,
+): IntradayResult {
+  const quote = ctx.quotes.get(row.symbol.toUpperCase()) ?? null;
+  const base: IntradayResult = {
+    status: 'Unverified',
+    reason: '',
+    price: quote?.price ?? null,
+    currency: quote?.currency ?? row.currency?.toUpperCase() ?? null,
+    quoteAtMs: quote?.fetchedAtMs ?? null,
+    level: null,
+    levelLabel: null,
+    distanceAtr: null,
+    evaluationSession: row.freshness.dataAsOfDate ?? row.freshness.expectedSession ?? null,
+  };
+  const done = (
+    status: IntradayStatus,
+    reason: string,
+    extra: Partial<IntradayResult> = {},
+  ): IntradayResult => ({ ...base, status, reason, ...extra });
+
+  const candidate = candidateFor(row, perspective);
+  if (!candidate) return done('N/A', 'Candidate Action is not evaluated; refresh the analysis.');
+  if (candidate.category !== 'Entry')
+    return done('N/A', `${candidate.label} is not an entry recommendation.`);
+
+  if (!quote) return done('Unverified', 'No refreshed quote is available for this listing.');
+  if (quote.fetchedAtMs === null) return done('Unverified', 'The quote has no refresh timestamp.');
+  if (ctx.nowMs - quote.fetchedAtMs > QUOTE_MAX_AGE_MS)
+    return done('Unverified', 'The quote is stale (older than 30 minutes).');
+  const priceMs = quote.priceTimeMs ?? quote.fetchedAtMs;
+  if (base.evaluationSession && torontoDateString(new Date(priceMs)) < base.evaluationSession)
+    return done('Unverified', 'The quote is older than the EOD evaluation session.');
+
+  const quality = setupQualityFor(row, perspective);
+  if (!quality) return done('Unverified', 'EOD setup levels are unavailable.');
+  const unverified = quality.reasonCodes.find((code) => UNVERIFIED_EOD_CODES.has(code));
+  if (unverified)
+    return done('Unverified', `EOD setup evidence is not verified: ${reasonLabel(unverified)}.`);
+  const stop = perspective === 'Swing' ? positiveOrNull(quality.proposedStop) : null;
+  const support = positiveOrNull(quality.support);
+  if (perspective === 'Swing' && stop === null)
+    return done('Unverified', 'The EOD stop is missing.');
+  if (support === null) return done('Unverified', 'Verified EOD support is missing.');
+
+  const levelCurrency = quality.currency?.toUpperCase() ?? null;
+  const quoteCurrency = base.currency;
+  if (!levelCurrency || !quoteCurrency)
+    return done('Unverified', 'The quote or level currency is not verified.');
+  if (levelCurrency !== quoteCurrency) {
+    return done(
+      'Unverified',
+      row.usesUnderlying
+        ? `The ${quoteCurrency} listing price cannot be compared with ${levelCurrency} levels of the underlying ${row.analysisTicker ?? 'security'}.`
+        : `The quote currency (${quoteCurrency}) differs from the level currency (${levelCurrency}).`,
+    );
+  }
+
+  const fib = listingFibonacci(row.symbol, row.fibonacciSwing, levelCurrency);
+  const price = quote.price;
+  const levels = [
+    stop === null ? null : { label: 'EOD stop', value: stop, hit: price <= stop },
+    { label: 'Verified support', value: support, hit: price < support },
+    fib ? { label: 'Fibonacci swing low', value: fib.swingLow, hit: price < fib.swingLow } : null,
+  ].filter((l): l is { label: string; value: number; hit: boolean } => l !== null);
+  const atr = positiveOrNull(quality.atr);
+  const withLevel = (l: { label: string; value: number }): Partial<IntradayResult> => ({
+    level: l.value,
+    levelLabel: l.label,
+    distanceAtr: atr === null ? null : (price - l.value) / atr,
+  });
+  const breached = levels.find((l) => l.hit);
+  if (breached) {
+    return done('Blocked', `Price breached the ${breached.label.toLowerCase()}.`, withLevel(breached));
+  }
+  const nearest = levels.reduce((a, b) => (b.value > a.value ? b : a));
+  return done(
+    'Valid',
+    'No violation of the EOD entry setup detected. This is not an order approval.',
+    withLevel(nearest),
+  );
+}
+
+export function intradayStatusFor(
+  row: OpportunityRow,
+  perspective: ScorePerspective,
+  ctx?: IntradayContext | null,
+): IntradayStatus {
+  return evaluateIntraday(row, perspective, ctx ?? NO_INTRADAY).status;
+}
+
+const QUOTE_TIME = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Toronto',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+export function intradayQuoteTime(ms: number | null): string {
+  return ms === null ? 'unavailable' : `${QUOTE_TIME.format(new Date(ms))} ET`;
+}
+
+/** Tooltip / details lines. `mask` is the demo-mode value mask so prices are never shown raw. */
+export function intradayDetailLines(
+  result: IntradayResult,
+  mask: (value: number) => number = (value) => value,
+): string[] {
+  const money = (value: number) => `${result.currency ?? ''} ${mask(value).toFixed(2)}`.trim();
+  const lines = [result.reason];
+  if (result.price !== null) lines.push(`Latest price: ${money(result.price)}`);
+  lines.push(`Intraday quote time: ${intradayQuoteTime(result.quoteAtMs)}`);
+  if (result.level !== null && result.levelLabel) {
+    const atr =
+      result.distanceAtr === null ? '' : ` (${result.distanceAtr.toFixed(1)} ATR from price)`;
+    lines.push(`${result.levelLabel}: ${money(result.level)}${atr}`);
+  }
+  lines.push(`EOD evaluation session: ${result.evaluationSession ?? 'unavailable'}`);
+  return lines;
+}
+
 // ── Filtering ───────────────────────────────────────────────────────────────
 
 export interface OpportunityFilterInput {
@@ -261,6 +476,7 @@ export interface OpportunityFilterInput {
   search: string;
   reasonFilter: string | null;
   config: OpportunityConfig | null;
+  intraday?: IntradayContext | null;
 }
 
 /** Candidate Action shown for snapshots stored before #25: never an invented recommendation. */
@@ -303,6 +519,7 @@ export function passesAttributeFilters(
   row: OpportunityRow,
   view: OpportunityView,
   search: string,
+  intraday?: IntradayContext | null,
 ): boolean {
   const q = search.trim().toLowerCase();
   if (q) {
@@ -337,6 +554,11 @@ export function passesAttributeFilters(
   if (
     view.candidateActionLabels.length &&
     !view.candidateActionLabels.includes(candidateActionLabel(row, view.perspective))
+  )
+    return false;
+  if (
+    view.intradayStatuses?.length &&
+    !view.intradayStatuses.includes(intradayStatusFor(row, view.perspective, intraday))
   )
     return false;
   if (
@@ -378,7 +600,7 @@ export function filterRows(
   input: OpportunityFilterInput,
 ): OpportunityRow[] {
   return rows.filter((row) => {
-    if (!passesAttributeFilters(row, input.view, input.search)) return false;
+    if (!passesAttributeFilters(row, input.view, input.search, input.intraday)) return false;
     if (input.reasonFilter) {
       const s = activeScore(row, input.view.perspective);
       return isUnscorable(s) && matchesReasonFilter(s.reasonCodes, input.reasonFilter);
@@ -416,7 +638,7 @@ export function exclusionSummary(
   };
   const byReason = new Map<string, number>();
   for (const row of rows) {
-    if (!passesAttributeFilters(row, input.view, input.search)) {
+    if (!passesAttributeFilters(row, input.view, input.search, input.intraday)) {
       summary.filteredOut++;
       continue;
     }
@@ -537,6 +759,7 @@ export function columnValue(
   key: string,
   perspective: ScorePerspective,
   manualR?: ManualRValues | null,
+  intraday?: IntradayContext | null,
 ): string | number | null {
   switch (key) {
     case 'symbol':
@@ -561,6 +784,8 @@ export function columnValue(
       return FIT_ORDER[fitFor(row, perspective).status] ?? null;
     case 'candidateAction':
       return candidateFor(row, perspective)?.label ?? null;
+    case 'intradayStatus':
+      return INTRADAY_RANK[intradayStatusFor(row, perspective, intraday)];
     case 'finalAction':
       return !row.owned || row.finalAction.kind === 'None' ? null : finalActionFilterLabel(row);
     case 'heldRole':
@@ -652,6 +877,7 @@ export function sortRows(
   sort: OpportunitySort,
   perspective: ScorePerspective,
   manualRByScenario: Readonly<Record<string, ManualRValues>> = {},
+  intraday?: IntradayContext | null,
 ): OpportunityRow[] {
   const copy = [...rows];
   if (!sort.direction) return copy;
@@ -662,12 +888,14 @@ export function sortRows(
       sort.active,
       perspective,
       manualRByScenario[manualRScenarioKey(a.symbol, perspective)],
+      intraday,
     );
     const vb = columnValue(
       b,
       sort.active,
       perspective,
       manualRByScenario[manualRScenarioKey(b.symbol, perspective)],
+      intraday,
     );
     if (va === null && vb === null) return a.symbol.localeCompare(b.symbol);
     if (va === null) return 1;
@@ -690,6 +918,7 @@ interface OpportunityExportColumn extends TxExportColumn {
     row: OpportunityRow,
     manualRByScenario: Readonly<Record<string, ManualRValues>>,
     perspective: ScorePerspective,
+    intraday?: IntradayContext | null,
   ) => ExportCell;
 }
 
@@ -900,6 +1129,51 @@ const EXPORT_COLUMNS: readonly OpportunityExportColumn[] = [
     'candidateAction',
   ),
   xcol(
+    'Intraday Status',
+    'text',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).status,
+    'intradayStatus',
+  ),
+  xcol(
+    'Intraday Reason',
+    'text',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).reason,
+    'intradayStatus',
+  ),
+  xcol(
+    'Intraday Price',
+    'money',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).price,
+    'intradayStatus',
+  ),
+  xcol(
+    'Intraday Quote Time (ET)',
+    'text',
+    (r, _s, p, i) => {
+      const at = evaluateIntraday(r, p, i ?? NO_INTRADAY).quoteAtMs;
+      return at === null ? null : intradayQuoteTime(at);
+    },
+    'intradayStatus',
+  ),
+  xcol(
+    'Intraday Level',
+    'money',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).level,
+    'intradayStatus',
+  ),
+  xcol(
+    'Intraday Level Basis',
+    'text',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).levelLabel,
+    'intradayStatus',
+  ),
+  xcol(
+    'EOD Evaluation Session',
+    'date',
+    (r, _s, p, i) => evaluateIntraday(r, p, i ?? NO_INTRADAY).evaluationSession,
+    'intradayStatus',
+  ),
+  xcol(
     'Holding Action',
     'text',
     (r) => (r.owned && r.finalAction.kind === 'None' ? null : finalActionFilterLabel(r)),
@@ -972,8 +1246,9 @@ export function opportunityExportRows(
   columns: readonly OpportunityExportColumn[],
   manualRByScenario: Readonly<Record<string, ManualRValues>> = {},
   perspective: ScorePerspective = 'Swing',
+  intraday?: IntradayContext | null,
 ): ExportCell[][] {
-  return rows.map((r) => columns.map((c) => c.value(r, manualRByScenario, perspective)));
+  return rows.map((r) => columns.map((c) => c.value(r, manualRByScenario, perspective, intraday)));
 }
 
 /** Provenance sheet: snapshot id, scoring version, timestamps and the score disclaimer travel with every export. */

@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import { OpportunityRow } from '../../core/models/opportunities.models';
+import { StockQuote } from '../../core/models/portfolio.models';
+import { DEFAULT_OPPORTUNITY_VIEW } from '../../core/store/opportunities.store';
+import {
+  buildIntradayQuotes,
+  candidateActionLabel,
+  columnValue,
+  evaluateIntraday,
+  filterRows,
+  IntradayContext,
+  intradayDetailLines,
+  opportunityExportColumns,
+  opportunityExportRows,
+  sortRows,
+} from './opportunities-logic';
+import {
+  candidateActions,
+  opportunityRow,
+  scoreSummary,
+  setupQualityFixture,
+} from './testing/opportunity-fixtures';
+
+// 2026-11-16 10:00 ET; the EOD fixtures were evaluated on the 2026-11-13 session.
+const NOW = Date.parse('2026-11-16T15:00:00Z');
+const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+function quote(symbol: string, price: number, over: Partial<StockQuote> = {}): StockQuote {
+  return {
+    symbol,
+    currentPrice: price,
+    timestamp: sec('2026-11-16T14:55:00Z'),
+    sourcePriceTimestamp: sec('2026-11-16T14:54:00Z'),
+    currency: 'CAD',
+    ...over,
+  } as StockQuote;
+}
+
+function ctx(...quotes: StockQuote[]): IntradayContext {
+  return {
+    quotes: buildIntradayQuotes(quotes.map((q) => ({ item: { symbol: q.symbol }, quote: q }))),
+    nowMs: NOW,
+  };
+}
+
+function row(symbol = 'AAA', partial: Partial<OpportunityRow> = {}): OpportunityRow {
+  return opportunityRow(symbol, {
+    candidateActions: candidateActions({ label: 'ENTRY CANDIDATE' }, { label: 'STARTER ENTRY' }),
+    setupQuality: setupQualityFixture({ currency: 'CAD', proposedStop: 95, support: 94 }),
+    strategicSetupQuality: setupQualityFixture({ currency: 'CAD', support: 90, proposedStop: null }),
+    ...partial,
+  });
+}
+
+describe('Intraday Status (#29)', () => {
+  it('is Valid with a fresh quote and an intact verified setup', () => {
+    const r = evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 100)));
+    expect(r.status).toBe('Valid');
+    expect(r.level).toBe(95);
+    expect(r.evaluationSession).toBe('2026-11-13');
+    expect(r.reason).toContain('not an order approval');
+  });
+
+  it('is Blocked when the price breaches a verified stop or support', () => {
+    expect(evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 95))).status).toBe('Blocked');
+    const belowSupport = row('AAA', {
+      setupQuality: setupQualityFixture({ currency: 'CAD', proposedStop: 90, support: 94 }),
+    });
+    const r = evaluateIntraday(belowSupport, 'Swing', ctx(quote('AAA', 93)));
+    expect(r.status).toBe('Blocked');
+    expect(r.levelLabel).toBe('Verified support');
+  });
+
+  it('is Unverified when a required stop, support or EOD evidence is missing', () => {
+    const noStop = row('AAA', {
+      setupQuality: setupQualityFixture({ currency: 'CAD', proposedStop: null }),
+    });
+    const noSupport = row('AAA', {
+      setupQuality: setupQualityFixture({ currency: 'CAD', support: null }),
+    });
+    const unverifiedEvidence = row('AAA', {
+      setupQuality: setupQualityFixture({ currency: 'CAD', reasonCodes: ['OriginalOhlcUnverified'] }),
+    });
+    for (const r of [noStop, noSupport, unverifiedEvidence])
+      expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 50))).status).toBe('Unverified');
+    expect(
+      evaluateIntraday(row('AAA', { strategicSetupQuality: null }), 'Strategic', ctx(quote('AAA', 50)))
+        .status,
+    ).toBe('Unverified');
+  });
+
+  it('is Unverified for a missing, aged or pre-session quote', () => {
+    expect(evaluateIntraday(row(), 'Swing', ctx()).status).toBe('Unverified');
+    const aged = quote('AAA', 100, { timestamp: sec('2026-11-16T14:00:00Z') });
+    expect(evaluateIntraday(row(), 'Swing', ctx(aged)).reason).toContain('stale');
+    const oldSession = quote('AAA', 100, { sourcePriceTimestamp: sec('2026-11-12T21:00:00Z') });
+    expect(evaluateIntraday(row(), 'Swing', ctx(oldSession)).reason).toContain('older than the EOD');
+    expect(evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 0))).status).toBe('Unverified');
+  });
+
+  it('is N/A when the Candidate Action is not an entry recommendation', () => {
+    const watch = row('AAA', {
+      candidateActions: candidateActions(
+        { label: 'WAIT FOR PULLBACK', category: 'Advisory' },
+        { label: 'AVOID', category: 'Advisory' },
+      ),
+    });
+    expect(evaluateIntraday(watch, 'Swing', ctx(quote('AAA', 10))).status).toBe('N/A');
+    expect(evaluateIntraday(watch, 'Strategic', ctx(quote('AAA', 10))).status).toBe('N/A');
+    expect(evaluateIntraday(row('AAA', { candidateActions: null }), 'Swing', ctx()).status).toBe('N/A');
+  });
+
+  it('differs between Swing and Strategic for the same ticker', () => {
+    const c = ctx(quote('AAA', 92));
+    const r = row();
+    expect(evaluateIntraday(r, 'Swing', c).status).toBe('Blocked');
+    expect(evaluateIntraday(r, 'Strategic', c).status).toBe('Valid');
+  });
+
+  it('follows a price refresh without touching the EOD recommendation', () => {
+    const r = row();
+    const before = JSON.stringify(r);
+    expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 101))).status).toBe('Valid');
+    expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 90))).status).toBe('Blocked');
+    expect(candidateActionLabel(r, 'Swing')).toBe('ENTRY CANDIDATE');
+    expect(JSON.stringify(r)).toBe(before);
+  });
+
+  it('never compares a CDR listing price with underlying-currency levels', () => {
+    const cdr = row('NVDA.TO', {
+      usesUnderlying: true,
+      analysisTicker: 'NVDA',
+      currency: 'CAD',
+      setupQuality: setupQualityFixture({ currency: 'USD', proposedStop: 95, support: 94 }),
+    });
+    const r = evaluateIntraday(cdr, 'Swing', ctx(quote('NVDA.TO', 30)));
+    expect(r.status).toBe('Unverified');
+    expect(r.reason).toContain('CAD listing price cannot be compared with USD levels');
+    const cadLevels = row('NVDA.TO', {
+      usesUnderlying: true,
+      currency: 'CAD',
+      setupQuality: setupQualityFixture({ currency: 'CAD', proposedStop: 25, support: 24 }),
+    });
+    expect(evaluateIntraday(cadLevels, 'Swing', ctx(quote('NVDA.TO', 30))).status).toBe('Valid');
+    expect(evaluateIntraday(cadLevels, 'Swing', ctx(quote('NVDA.TO', 30, { currency: 'USD' }))).status).toBe(
+      'Unverified',
+    );
+  });
+
+  it('masks prices in details through the supplied mask', () => {
+    const r = evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 100)));
+    const text = intradayDetailLines(r, () => 1).join(' | ');
+    expect(text).toContain('Latest price: CAD 1.00');
+    expect(text).toContain('Intraday quote time:');
+    expect(text).toContain('EOD evaluation session: 2026-11-13');
+  });
+
+  it('sorts, filters and exports Intraday Status per tab', () => {
+    const valid = row('VAL', { swing: scoreSummary({ score: 80 }) });
+    const blocked = row('BLK');
+    const na = row('NAA', {
+      candidateActions: candidateActions({ label: 'WATCH', category: 'Advisory' }, { label: 'WATCH', category: 'Advisory' }),
+    });
+    const c = ctx(quote('VAL', 101), quote('BLK', 90), quote('NAA', 100));
+    const all = [na, blocked, valid];
+
+    expect(columnValue(valid, 'intradayStatus', 'Swing', null, c)).toBeLessThan(
+      columnValue(blocked, 'intradayStatus', 'Swing', null, c) as number,
+    );
+    const sorted = sortRows(all, { active: 'intradayStatus', direction: 'asc' }, 'Swing', {}, c);
+    expect(sorted.map((r) => r.symbol)).toEqual(['VAL', 'BLK', 'NAA']);
+
+    const view = { ...DEFAULT_OPPORTUNITY_VIEW, scoreFilter: 'all' as const, intradayStatuses: ['Blocked' as const] };
+    const filtered = filterRows(all, { view, search: '', reasonFilter: null, config: null, intraday: c });
+    expect(filtered.map((r) => r.symbol)).toEqual(['BLK']);
+
+    const columns = opportunityExportColumns({ visibleOnly: false, visibleKeys: [], includeAccounts: false });
+    const headers = columns.map((h) => h.header);
+    const exported = opportunityExportRows(sorted, columns, {}, 'Swing', c);
+    expect(exported.map((r) => r[headers.indexOf('Intraday Status')])).toEqual(['Valid', 'Blocked', 'N/A']);
+    expect(exported[0][headers.indexOf('EOD Evaluation Session')]).toBe('2026-11-13');
+    const hidden = opportunityExportColumns({ visibleOnly: true, visibleKeys: ['symbol'], includeAccounts: false });
+    expect(hidden.map((h) => h.header)).not.toContain('Intraday Status');
+  });
+});
