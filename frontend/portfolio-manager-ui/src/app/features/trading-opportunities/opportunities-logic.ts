@@ -11,7 +11,7 @@ import {
   ScorePerspective,
   SetupQuality,
 } from '../../core/models/opportunities.models';
-import { StockQuote } from '../../core/models/portfolio.models';
+import { FinalActionResult, SharedTechnicalFacts, StockQuote } from '../../core/models/portfolio.models';
 import {
   OpportunitySort,
   OpportunityView,
@@ -275,13 +275,37 @@ export interface IntradayQuote {
 
 export type IntradayQuotes = ReadonlyMap<string, IntradayQuote>;
 
+/**
+ * Live technical facts already computed for the symbol (shared technical facts + the backend Final Action's technical
+ * classifications). The Final Action label itself is deliberately not carried: it is role-specific to the Watchlist.
+ */
+export interface IntradayLiveEvidence {
+  trendSetup: string | null;
+  momentumShift: string | null;
+  momentumState: string | null;
+  gapStatus: string | null;
+  maStructure: string | null;
+  buyScore: number | null;
+  keyLevelRole: string | null;
+  keyLevelState: string | null;
+  hasHardStructuralNegative: boolean;
+  evidenceHealth: FinalActionResult['evidenceHealth'];
+  analysisTicker: string | null;
+  analysisCurrency: string | null;
+}
+
+export type IntradayLiveEvidenceMap = ReadonlyMap<string, IntradayLiveEvidence>;
+
 export interface IntradayContext {
   quotes: IntradayQuotes;
   nowMs: number;
+  live: IntradayLiveEvidenceMap;
 }
 
 export const QUOTE_MAX_AGE_MS = 30 * 60 * 1000;
-const NO_INTRADAY: IntradayContext = { quotes: new Map(), nowMs: 0 };
+/** Same minimum Buy Score the Final Action engine requires for any entry decision. */
+const ENTRY_MIN_BUY_SCORE = 4;
+export const NO_INTRADAY: IntradayContext = { quotes: new Map(), nowMs: 0, live: new Map() };
 
 export interface IntradayResult {
   status: IntradayStatus;
@@ -294,9 +318,16 @@ export interface IntradayResult {
   levelLabel: string | null;
   distanceAtr: number | null;
   evaluationSession: string | null;
+  eodAction: string | null;
 }
 
-const INTRADAY_RANK: Record<IntradayStatus, number> = { Valid: 1, Blocked: 2, Unverified: 3, 'N/A': 4 };
+const INTRADAY_RANK: Record<IntradayStatus, number> = {
+  'Entry Intact': 1,
+  Degraded: 2,
+  Blocked: 3,
+  Unverified: 4,
+  'N/A': 5,
+};
 
 /** EOD evidence problems that make the stored levels unsafe to compare against a live price. */
 const UNVERIFIED_EOD_CODES = new Set([
@@ -343,10 +374,81 @@ export function buildIntradayQuotes(
   return quotes;
 }
 
+/** Joins the symbol's live technical facts with the technical classifications of its backend Final Action result. */
+export function buildIntradayEvidence(
+  summaries: readonly {
+    item: { symbol: string };
+    technicalFacts?: SharedTechnicalFacts | null;
+  }[],
+  decisions: ReadonlyMap<string, FinalActionResult>,
+): IntradayLiveEvidenceMap {
+  const evidence = new Map<string, IntradayLiveEvidence>();
+  for (const summary of summaries) {
+    const key = summary.item.symbol.toUpperCase();
+    if (evidence.has(key)) continue;
+    const facts = summary.technicalFacts ?? null;
+    const decision = decisions.get(key) ?? null;
+    if (!facts && !decision) continue;
+    const structure = facts?.priceStructure ?? null;
+    evidence.set(key, {
+      trendSetup: decision?.trendSetup || null,
+      momentumShift: decision?.momentumShift || null,
+      momentumState: facts?.momentumState ?? null,
+      gapStatus: decision?.gapStatus || null,
+      maStructure: facts?.maStructure ?? null,
+      buyScore: facts?.buyScore ?? null,
+      keyLevelRole: structure?.keyLevelRole ?? null,
+      keyLevelState: structure?.keyLevelState ?? null,
+      hasHardStructuralNegative: decision?.hasHardStructuralNegative === true,
+      evidenceHealth: decision?.evidenceHealth ?? null,
+      analysisTicker: facts?.analysisTicker ?? decision?.analysisTicker ?? null,
+      analysisCurrency: facts?.analysisCurrency ?? decision?.analysisCurrency ?? null,
+    });
+  }
+  return evidence;
+}
+
+const MOMENTUM_WEAK = ['Declining', 'Warning', 'Breakdown', 'Active Sell Trigger', 'Bearish Shift'];
+const RESISTANCE_STATES = ['RESISTANCE_TEST', 'APPROACHING_RESISTANCE', 'BREAKOUT_WATCH'];
+
+/** Whether the live evidence is complete enough to judge the entry; null when it is. */
+function liveEvidenceGap(live: IntradayLiveEvidence | null): string | null {
+  if (!live) return 'No live technical evidence is available for this symbol.';
+  if (live.evidenceHealth && live.evidenceHealth !== 'Fresh')
+    return `Live technical evidence is ${live.evidenceHealth.toLowerCase()}.`;
+  if (!live.trendSetup || !live.momentumShift || !live.gapStatus)
+    return 'Live trend, momentum or gap evidence is unavailable.';
+  if (live.buyScore === null) return 'The live Buy Score is unavailable.';
+  return null;
+}
+
 /**
- * Intraday status of the EOD entry recommendation for one role. N/A unless the EOD Candidate Action is an entry; Unverified
- * whenever the quote, a required level or the currency/price basis cannot be verified; Blocked when the price breaches a
- * verified stop, support or Fibonacci swing low; otherwise Valid (not an order approval).
+ * Technical reasons (the same facts the live Final Action rules use) why yesterday's entry is no longer attractive.
+ * Never produces an action; it only explains a downgrade.
+ */
+function liveWarnings(live: IntradayLiveEvidence): string[] {
+  const warnings: string[] = [];
+  const momentum = live.momentumState ?? live.momentumShift ?? '';
+  if (live.hasHardStructuralNegative) warnings.push('active structural damage');
+  if (live.trendSetup === 'Constructive Extended' || live.momentumShift === 'Warning — Overbought Run')
+    warnings.push('price is extended (chase risk)');
+  else if (live.gapStatus === 'Gap Up - Strong' || live.gapStatus === 'Gap Up - Weak')
+    warnings.push('price gapped up and is holding (chase risk)');
+  if (live.gapStatus === 'Gap Up - Failed') warnings.push('the gap-up failed');
+  if (live.keyLevelRole === 'RESISTANCE' && RESISTANCE_STATES.includes(live.keyLevelState ?? ''))
+    warnings.push('price is at active resistance without a confirmed breakout');
+  if (MOMENTUM_WEAK.some((s) => momentum.includes(s))) warnings.push(`momentum is ${momentum}`);
+  if (live.maStructure === '200 > 50 > P') warnings.push('the moving-average stack is severely bearish');
+  if (live.buyScore !== null && live.buyScore < ENTRY_MIN_BUY_SCORE)
+    warnings.push(`the live Buy Score is ${live.buyScore}/5, below the ${ENTRY_MIN_BUY_SCORE}/5 an entry needs`);
+  return warnings;
+}
+
+/**
+ * Intraday status of the EOD entry recommendation for one role. N/A unless the EOD Candidate Action is an entry.
+ * Precedence: Blocked (verified stop, support or Fibonacci swing low breached) → Unverified (quote, level, currency or live
+ * evidence cannot be verified) → Degraded (live technical warning) → Entry Intact. Never an order approval, and it never
+ * changes the EOD Candidate Action.
  */
 export function evaluateIntraday(
   row: OpportunityRow,
@@ -364,6 +466,7 @@ export function evaluateIntraday(
     levelLabel: null,
     distanceAtr: null,
     evaluationSession: row.freshness.dataAsOfDate ?? row.freshness.expectedSession ?? null,
+    eodAction: candidateFor(row, perspective)?.label ?? null,
   };
   const done = (
     status: IntradayStatus,
@@ -426,9 +529,24 @@ export function evaluateIntraday(
     return done('Blocked', `Price breached the ${breached.label.toLowerCase()}.`, withLevel(breached));
   }
   const nearest = levels.reduce((a, b) => (b.value > a.value ? b : a));
+
+  const live = ctx.live.get(row.symbol.toUpperCase()) ?? null;
+  const gap = liveEvidenceGap(live);
+  if (gap || !live) return done('Unverified', gap ?? '', withLevel(nearest));
+  const basis = row.usesUnderlying
+    ? ` (underlying ${live.analysisTicker ?? row.analysisTicker ?? 'security'}${live.analysisCurrency ? `, ${live.analysisCurrency}` : ''})`
+    : '';
+  const warnings = liveWarnings(live);
+  if (warnings.length) {
+    return done(
+      'Degraded',
+      `The EOD entry setup is intact but live technical evidence${basis} no longer supports a new entry: ${warnings.join('; ')}.`,
+      withLevel(nearest),
+    );
+  }
   return done(
-    'Valid',
-    'No violation of the EOD entry setup detected. This is not an order approval.',
+    'Entry Intact',
+    'No violation of the EOD entry setup and no live technical warning detected. This is not an order approval.',
     withLevel(nearest),
   );
 }
@@ -458,6 +576,7 @@ export function intradayDetailLines(
 ): string[] {
   const money = (value: number) => `${result.currency ?? ''} ${mask(value).toFixed(2)}`.trim();
   const lines = [result.reason];
+  if (result.eodAction) lines.push(`EOD Candidate Action: ${result.eodAction}`);
   if (result.price !== null) lines.push(`Latest price: ${money(result.price)}`);
   lines.push(`Intraday quote time: ${intradayQuoteTime(result.quoteAtMs)}`);
   if (result.level !== null && result.levelLabel) {

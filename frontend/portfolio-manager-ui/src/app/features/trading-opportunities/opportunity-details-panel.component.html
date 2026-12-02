@@ -93,7 +93,7 @@
 
     @if (intradayRoles().length) {
       <div class="fa-block" data-testid="details-intraday">
-        <div class="fa-label">Intraday Status — is yesterday's entry setup still intact? (read-only)</div>
+        <div class="fa-label">Intraday Status — is yesterday's entry still worth considering? (read-only)</div>
         @for (i of intradayRoles(); track i.role) {
           <div class="candidate-line" [attr.data-testid]="'intraday-' + i.role.toLowerCase()">
             <span class="decision-src">{{ i.role }}</span>
@@ -111,7 +111,7 @@
         }
         <p class="fa-reason">
           EOD recommendation is from the evaluation session shown; the price is the latest refreshed
-          quote. Intraday Status can validate or block an entry setup but never changes the
+          quote and the live technical evidence. Intraday Status can degrade or block an entry setup but never changes the
           recommendation.
         </p>
       </div>
