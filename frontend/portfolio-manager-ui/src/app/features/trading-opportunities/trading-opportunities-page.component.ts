@@ -111,6 +111,16 @@ export class TradingOpportunitiesPageComponent {
       .pipe(map((s) => s.matches)),
     { initialValue: true },
   );
+  private readonly queryTicker = toSignal(
+    this.route.queryParamMap.pipe(map((p) => p.get('ticker'))),
+    { initialValue: null },
+  );
+
+  /** Arriving from the Watchlist link: the ticker in the search box is listed even if its score is below the saved threshold. */
+  private readonly focusedOnLinkedTicker = computed(() => {
+    const ticker = this.queryTicker();
+    return !!ticker && this.store.search().trim().toLowerCase() === ticker.trim().toLowerCase();
+  });
   private readonly querySymbol = toSignal(
     this.route.queryParamMap.pipe(map((p) => p.get('symbol'))),
     {
@@ -162,7 +172,10 @@ export class TradingOpportunitiesPageComponent {
   private readonly filterInput = computed(() => {
     const view = this.store.view();
     return {
-      view: this.showingAllBecauseNothingScored() ? { ...view, scoreFilter: 'all' as const } : view,
+      view:
+        this.showingAllBecauseNothingScored() || this.focusedOnLinkedTicker()
+          ? { ...view, scoreFilter: 'all' as const }
+          : view,
       search: this.store.search(),
       reasonFilter: this.store.reasonFilter(),
       config: this.store.config(),
@@ -320,7 +333,15 @@ export class TradingOpportunitiesPageComponent {
 
   constructor() {
     const tick = setInterval(() => this.nowMs.set(Date.now()), 60_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(tick));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(tick);
+      if (this.queryTicker()) this.store.setSearch('');
+    });
+    // `?ticker=` (Watchlist quick link) seeds the existing search filter; it lives in the store, so Swing/Strategic switches keep it.
+    effect(() => {
+      const ticker = this.queryTicker();
+      if (ticker) untracked(() => this.store.setSearch(ticker.trim()));
+    });
     // `?symbol=` is the single source of the open panel, so deep links, reloads and the back button all agree.
     effect(() => {
       const symbol = this.querySymbol();

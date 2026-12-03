@@ -510,7 +510,7 @@ public static class FinalActionEngine
         "TIGHT_RISING_WEDGE_BREAKDOWN",
     ];
 
-    private static bool IsHardNegative(FinalActionPriceStructure? structure)
+    internal static bool IsHardNegative(FinalActionPriceStructure? structure)
     {
         var levelState = structure?.KeyLevelState ?? "NONE";
         var patternState = structure?.PrimaryPatternState ?? "NONE";
@@ -521,7 +521,7 @@ public static class FinalActionEngine
             || (patternState == "BREAKDOWN" && patternType.Contains("WEDGE", StringComparison.Ordinal));
     }
 
-    private static bool IsStructureConfirmed(FinalActionPriceStructure? structure) =>
+    internal static bool IsStructureConfirmed(FinalActionPriceStructure? structure) =>
         (structure?.KeyLevelState ?? "NONE") is "BREAKOUT_CONFIRMED" or "SUPPORT_RECLAIM" or "BOUNCE_CONFIRMED"
         || (structure?.PrimaryPatternState ?? "NONE") == "BREAKOUT";
 

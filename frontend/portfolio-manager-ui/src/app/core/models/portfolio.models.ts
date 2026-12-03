@@ -1514,6 +1514,27 @@ export type SignalLinkKind = 'None' | 'ManualConfirmed' | 'TransactionVerified' 
 
 // -- Final Action (canonical backend engine) ---------------------------------
 
+export type TechnicalStatusKey =
+  | 'DataUnavailable'
+  | 'BearishTrendDamage'
+  | 'ExtendedPullback'
+  | 'BullishConfirmation'
+  | 'ReversalDeveloping'
+  | 'NeutralConsolidating';
+
+/** Role-neutral technical read computed by the backend (#27). Never a trade recommendation. */
+export interface TechnicalStatusResult {
+  status: TechnicalStatusKey;
+  label: string;
+  /** Precedence rank, 1 (Data Unavailable) to 6 (Neutral). */
+  priority: number;
+  reason: string;
+  indicators: string[];
+  dataSession: string | null;
+  freshness: string;
+  conflicts: string[];
+}
+
 export interface FinalActionResult {
   symbol: string;
   source: 'Watchlist' | 'Portfolio';
@@ -1615,6 +1636,8 @@ export interface FinalActionSnapshot {
   watchlist: FinalActionResult[];
   portfolio: FinalActionResult[];
   computedAtUtc: string;
+  /** Role-neutral Technical Status per watchlist symbol (upper-case ticker). Served beside, never inside, the Final Action results. */
+  technicalStatuses?: Record<string, TechnicalStatusResult>;
 }
 
 export interface FinalActionCatalogItem {

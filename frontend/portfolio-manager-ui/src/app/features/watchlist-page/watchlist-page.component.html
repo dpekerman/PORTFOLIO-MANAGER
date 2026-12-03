@@ -121,7 +121,7 @@
   } @else if (watchlist.items().length > 0) {
     <!-- ── Tier filter tabs ────────────────────────────────────────────── -->
     <details class="app-filter-panel">
-      <summary>Filters <span class="app-filter-state">{{ tierFilter() }}@if (filterText() || filterTrendSetup() || filterFinalAction() || filterFavorites()) { / Active }</span></summary>
+      <summary>Filters <span class="app-filter-state">{{ tierFilter() }}@if (filterText() || filterTrendSetup() || filterTechnicalStatus() || filterFavorites()) { / Active }</span></summary>
     <div class="tier-filter-bar">
       <mat-button-toggle-group
         [value]="tierFilter()"
@@ -183,25 +183,25 @@
           subscriptSizing="dynamic"
           class="grid-filter-field grid-filter-select"
         >
-          <mat-label>Final Action</mat-label>
+          <mat-label>Technical Status</mat-label>
           <mat-select
-            [ngModel]="filterFinalAction()"
-            (ngModelChange)="filterFinalAction.set($event)"
+            [ngModel]="filterTechnicalStatus()"
+            (ngModelChange)="filterTechnicalStatus.set($event)"
           >
-            <mat-option value="">All actions</mat-option>
-            @for (fa of finalActionOptions(); track fa) {
-              <mat-option [value]="fa">{{ fa }}</mat-option>
+            <mat-option value="">All statuses</mat-option>
+            @for (opt of technicalStatusOptions(); track opt.value) {
+              <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
             }
           </mat-select>
         </mat-form-field>
-        @if (filterText() || filterTrendSetup() || filterFinalAction() || filterFavorites()) {
+        @if (filterText() || filterTrendSetup() || filterTechnicalStatus() || filterFavorites()) {
           <button
             mat-icon-button
             matTooltip="Clear all filters"
             (click)="
               filterText.set('');
               filterTrendSetup.set('');
-              filterFinalAction.set('');
+              filterTechnicalStatus.set('');
               filterFavorites.set(false)
             "
           >
@@ -259,6 +259,26 @@
                 <col [style.width]="colWidthStyle(col)" />
               }
             </colgroup>
+
+            <!-- Quick link: far-left, evaluates the ticker in Trading Opportunities -->
+            <ng-container matColumnDef="tradingLink" sticky>
+              <th mat-header-cell *matHeaderCellDef class="wl-sticky-col wl-link-col">
+                <span class="cdk-visually-hidden">Evaluate in Trading Opportunities</span>
+              </th>
+              <td mat-cell *matCellDef="let w" class="wl-sticky-col wl-link-col">
+                <button
+                  mat-icon-button
+                  type="button"
+                  class="wl-link-btn"
+                  matTooltip="Evaluate in Trading Opportunities"
+                  [attr.aria-label]="'Evaluate ' + w.item.symbol + ' in Trading Opportunities'"
+                  data-testid="wl-trading-link"
+                  (click)="openInTradingOpportunities(w.item.symbol); $event.stopPropagation()"
+                >
+                  <mat-icon>local_fire_department</mat-icon>
+                </button>
+              </td>
+            </ng-container>
 
             <!-- Symbol -->
             <ng-container matColumnDef="symbol" sticky>
@@ -328,28 +348,18 @@
               </td>
             </ng-container>
 
-            <!-- Role -->
-            <ng-container matColumnDef="role">
+            <!-- Monitoring tier (Investment Role is no longer a Watchlist column; the stored role is kept internally) -->
+            <ng-container matColumnDef="tier">
               <th mat-header-cell *matHeaderCellDef mat-sort-header class="resizable-th">
-                ROLE
+                TIER
                 <div
                   class="col-resize-handle"
-                  (mousedown)="startResize($event, 'role')"
+                  (mousedown)="startResize($event, 'tier')"
                   (click)="$event.stopPropagation()"
                 ></div>
               </th>
               <td mat-cell *matCellDef="let w">
                 <div class="role-tier-cell">
-                  <mat-select
-                    [value]="w.item.role || '—'"
-                    (selectionChange)="updateRole(w, $event.value)"
-                    class="role-select"
-                    [class]="roleClass(w.item.role || '—')"
-                  >
-                    @for (r of roles; track r) {
-                      <mat-option [value]="r">{{ r }}</mat-option>
-                    }
-                  </mat-select>
                   <mat-select
                     [value]="w.item.watchlistTier || 'Strategic'"
                     (selectionChange)="updateTier(w, $event.value)"
@@ -900,37 +910,39 @@
               </td>
             </ng-container>
 
-            <!-- Final Action -->
-            <ng-container matColumnDef="finalAction">
+            <!-- Technical Status (role-neutral, computed by the backend) -->
+            <ng-container matColumnDef="technicalStatus">
               <th
                 mat-header-cell
                 *matHeaderCellDef
                 mat-sort-header
-                matTooltip="Role-adjusted recommendation"
+                matTooltip="Role-neutral technical read of the latest EOD evidence. Not a buy/sell recommendation."
                 class="resizable-th"
               >
-                FINAL ACTION
+                TECHNICAL STATUS
                 <div
                   class="col-resize-handle"
-                  (mousedown)="startResize($event, 'finalAction')"
+                  (mousedown)="startResize($event, 'technicalStatus')"
                   (click)="$event.stopPropagation()"
                 ></div>
               </th>
               <td mat-cell *matCellDef="let w">
-                @if (decisionForSymbol(w.item.symbol, w.item.role); as dec) {
-                  <app-final-action-badge
-                    [label]="dec.finalAction"
-                    [bucket]="dec.finalActionClass"
-                    [tooltip]="dec.hoverDescription"
-                    [ariaLabel]="'Final Action details for ' + w.item.symbol + ': ' + dec.finalAction"
-                    (activated)="openFinalActionDetails(w.item.symbol)"
-                  />
+                @if (technicalStatusFor(w.item.symbol); as ts) {
+                  <span
+                    [class]="'wl-ts ' + technicalStatusClass(ts.status)"
+                    tabindex="0"
+                    role="note"
+                    data-testid="wl-technical-status"
+                    [matTooltip]="technicalStatusTooltip(ts)"
+                    [attr.aria-label]="technicalStatusTooltip(ts)"
+                    >{{ ts.label }}</span
+                  >
                 } @else if (rsiLoading() || finalActionsUiState() === 'loading') {
                   <span class="wl-cell-shimmer wl-cell-shimmer--wide" data-testid="fa-loading"></span>
                 } @else if (finalActionsUiState() === 'error') {
-                  <span class="wl-fa-state wl-fa-error" data-testid="fa-error" matTooltip="Final Actions could not be loaded (API error). No decision is shown, and nothing here is a Hold or a trade recommendation.">API error</span>
+                  <span class="wl-fa-state wl-fa-error" data-testid="fa-error" matTooltip="Technical evidence could not be loaded (API error). Nothing here is a Hold or a trade recommendation.">API error</span>
                 } @else {
-                  <span class="wl-fa-state" data-testid="fa-not-evaluated" matTooltip="The evaluation returned no result for this symbol. This is not a Hold and not a trade recommendation.">Not evaluated</span>
+                  <span class="wl-fa-state" data-testid="fa-not-evaluated" matTooltip="The evaluation returned no result for this symbol.">Not evaluated</span>
                 }
               </td>
             </ng-container>
