@@ -171,10 +171,10 @@
         @if (intradayResult(row); as intraday) {
           <span
             class="chip"
-            [class.chip-low]="intraday.status === 'Valid'"
+            [class.chip-low]="intraday.status === 'Entry Intact'"
+            [class.chip-medium]="intraday.status === 'Degraded'"
             [class.chip-high]="intraday.status === 'Blocked'"
-            [class.chip-medium]="intraday.status === 'Unverified'"
-            [class.chip-na]="intraday.status === 'N/A'"
+            [class.chip-na]="intraday.status === 'Unverified' || intraday.status === 'N/A'"
             [matTooltip]="intradayTooltip(row)"
             [attr.aria-label]="'Intraday status for ' + row.symbol + ': ' + intraday.status + '. ' + intraday.reason"
             data-testid="intraday-status"

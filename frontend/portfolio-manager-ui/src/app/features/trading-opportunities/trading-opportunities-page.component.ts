@@ -43,12 +43,14 @@ import {
   ScoreFilter,
 } from '../../core/store/opportunities.store';
 import { PortfolioStore } from '../../core/store/portfolio.store';
+import { FinalActionStore } from '../../core/store/final-action.store';
 import { WatchlistStore } from '../../core/store/watchlist.store';
 import { GridColumnButtonComponent } from '../../shared/column-config-dialog/grid-column-btn.component';
 import { downloadTextFile } from '../swing-trading/swing-trading-logic';
 import { torontoDateString, txRowsToCsv, txSheet } from '../transactions/transactions-logic';
 import { OpportunitiesGridComponent, OPPORTUNITIES_GRID_ID } from './opportunities-grid.component';
 import {
+  buildIntradayEvidence,
   buildIntradayQuotes,
   candidateActionLabel,
   evaluateIntraday,
@@ -121,13 +123,21 @@ export class TradingOpportunitiesPageComponent {
   protected readonly view = this.store.view;
   private readonly portfolio = inject(PortfolioStore);
   private readonly watchlist = inject(WatchlistStore);
+  private readonly finalActions = inject(FinalActionStore);
   private readonly nowMs = signal(Date.now());
 
   /** Latest refreshed quotes from the existing app refresh (no extra market-data calls); ageing re-evaluates every minute. */
-  protected readonly intraday = computed<IntradayContext>(() => ({
-    quotes: buildIntradayQuotes([...this.portfolio.summaries(), ...this.watchlist.items()]),
-    nowMs: this.nowMs(),
-  }));
+  protected readonly intraday = computed<IntradayContext>(() => {
+    const summaries = [...this.portfolio.summaries(), ...this.watchlist.items()];
+    return {
+      quotes: buildIntradayQuotes(summaries),
+      live: buildIntradayEvidence(
+        [...this.watchlist.items(), ...this.portfolio.summaries()],
+        this.finalActions.watchlistBySymbol(),
+      ),
+      nowMs: this.nowMs(),
+    };
+  });
   protected readonly intradayOptions = INTRADAY_STATUSES;
   protected readonly selectedIntraday = computed(() => {
     const row = this.store.selectedRow();

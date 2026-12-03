@@ -3,6 +3,7 @@ import { OpportunityRow } from '../../core/models/opportunities.models';
 import { StockQuote } from '../../core/models/portfolio.models';
 import { DEFAULT_OPPORTUNITY_VIEW } from '../../core/store/opportunities.store';
 import {
+  buildIntradayEvidence,
   buildIntradayQuotes,
   candidateActionLabel,
   columnValue,
@@ -10,6 +11,7 @@ import {
   filterRows,
   IntradayContext,
   intradayDetailLines,
+  IntradayLiveEvidence,
   opportunityExportColumns,
   opportunityExportRows,
   sortRows,
@@ -36,9 +38,34 @@ function quote(symbol: string, price: number, over: Partial<StockQuote> = {}): S
   } as StockQuote;
 }
 
+function liveEvidence(over: Partial<IntradayLiveEvidence> = {}): IntradayLiveEvidence {
+  return {
+    trendSetup: 'Quality Trend Entry',
+    momentumShift: 'Uptrend',
+    momentumState: null,
+    gapStatus: 'No Gap',
+    maStructure: 'P > 50 > 200',
+    buyScore: 4,
+    keyLevelRole: 'SUPPORT',
+    keyLevelState: 'SUPPORT_TEST',
+    hasHardStructuralNegative: false,
+    evidenceHealth: 'Fresh',
+    analysisTicker: null,
+    analysisCurrency: null,
+    ...over,
+  };
+}
+
 function ctx(...quotes: StockQuote[]): IntradayContext {
+  return ctxLive(quotes, liveEvidence());
+}
+
+function ctxLive(quotes: StockQuote[], evidence: IntradayLiveEvidence | null): IntradayContext {
   return {
     quotes: buildIntradayQuotes(quotes.map((q) => ({ item: { symbol: q.symbol }, quote: q }))),
+    live: new Map(
+      evidence ? quotes.map((q) => [q.symbol.toUpperCase(), evidence] as const) : [],
+    ),
     nowMs: NOW,
   };
 }
@@ -53,12 +80,64 @@ function row(symbol = 'AAA', partial: Partial<OpportunityRow> = {}): Opportunity
 }
 
 describe('Intraday Status (#29)', () => {
-  it('is Valid with a fresh quote and an intact verified setup', () => {
+  it('is Entry Intact with a fresh quote, an intact verified setup and no live warning', () => {
     const r = evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 100)));
-    expect(r.status).toBe('Valid');
+    expect(r.status).toBe('Entry Intact');
+    expect(r.eodAction).toBe('ENTRY CANDIDATE');
     expect(r.level).toBe(95);
     expect(r.evaluationSession).toBe('2026-11-13');
     expect(r.reason).toContain('not an order approval');
+  });
+
+  it('is Degraded (HON-style) when support is intact but live evidence shows the entry is no longer attractive', () => {
+    const hon = row('HON', { candidateActions: candidateActions({ label: 'STARTER ENTRY' }, { label: 'STARTER ENTRY' }) });
+    const q = quote('HON', 100);
+    const extended = evaluateIntraday(hon, 'Strategic', ctxLive([q], liveEvidence({ trendSetup: 'Constructive Extended' })));
+    expect(extended.status).toBe('Degraded');
+    expect(extended.reason).toContain('extended');
+    expect(extended.eodAction).toBe('STARTER ENTRY');
+    const lowScore = evaluateIntraday(hon, 'Strategic', ctxLive([q], liveEvidence({ buyScore: 3 })));
+    expect(lowScore.status).toBe('Degraded');
+    expect(lowScore.reason).toContain('Buy Score is 3/5');
+    for (const over of [
+      { gapStatus: 'Gap Up - Strong' },
+      { momentumShift: 'Warning — Overbought Run' },
+      { keyLevelRole: 'RESISTANCE', keyLevelState: 'RESISTANCE_TEST' },
+      { momentumState: 'Declining' },
+      { hasHardStructuralNegative: true },
+    ])
+      expect(evaluateIntraday(hon, 'Strategic', ctxLive([q], liveEvidence(over))).status).toBe('Degraded');
+  });
+
+  it('never lets a live warning hide a breach: Blocked outranks Unverified and Degraded', () => {
+    const q = quote('AAA', 90);
+    expect(evaluateIntraday(row(), 'Swing', ctxLive([q], liveEvidence({ buyScore: 1 }))).status).toBe('Blocked');
+    expect(evaluateIntraday(row(), 'Swing', ctxLive([q], null)).status).toBe('Blocked');
+  });
+
+  it('is Unverified when live technical evidence is missing, stale or incomplete', () => {
+    const q = quote('AAA', 100);
+    for (const evidence of [
+      null,
+      liveEvidence({ evidenceHealth: 'Stale' }),
+      liveEvidence({ buyScore: null }),
+      liveEvidence({ trendSetup: null }),
+    ])
+      expect(evaluateIntraday(row(), 'Swing', ctxLive([q], evidence)).status).toBe('Unverified');
+  });
+
+  it('builds live evidence from technical facts and the Final Action technical fields only', () => {
+    const decisions = new Map([
+      ['HON', { trendSetup: 'Constructive Extended', momentumShift: 'Uptrend', gapStatus: 'No Gap', hasHardStructuralNegative: false, evidenceHealth: 'Fresh', finalAction: 'WAIT FOR PULLBACK' } as never],
+    ]);
+    const evidence = buildIntradayEvidence(
+      [{ item: { symbol: 'hon' }, technicalFacts: { buyScore: 3, momentumState: null, maStructure: null, priceStructure: { keyLevelRole: 'SUPPORT', keyLevelState: 'SUPPORT_TEST' } } as never }],
+      decisions,
+    );
+    const hon = evidence.get('HON')!;
+    expect(hon.trendSetup).toBe('Constructive Extended');
+    expect(hon.buyScore).toBe(3);
+    expect(JSON.stringify(hon)).not.toContain('WAIT FOR PULLBACK');
   });
 
   it('is Blocked when the price breaches a verified stop or support', () => {
@@ -114,13 +193,13 @@ describe('Intraday Status (#29)', () => {
     const c = ctx(quote('AAA', 92));
     const r = row();
     expect(evaluateIntraday(r, 'Swing', c).status).toBe('Blocked');
-    expect(evaluateIntraday(r, 'Strategic', c).status).toBe('Valid');
+    expect(evaluateIntraday(r, 'Strategic', c).status).toBe('Entry Intact');
   });
 
   it('follows a price refresh without touching the EOD recommendation', () => {
     const r = row();
     const before = JSON.stringify(r);
-    expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 101))).status).toBe('Valid');
+    expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 101))).status).toBe('Entry Intact');
     expect(evaluateIntraday(r, 'Swing', ctx(quote('AAA', 90))).status).toBe('Blocked');
     expect(candidateActionLabel(r, 'Swing')).toBe('ENTRY CANDIDATE');
     expect(JSON.stringify(r)).toBe(before);
@@ -141,7 +220,12 @@ describe('Intraday Status (#29)', () => {
       currency: 'CAD',
       setupQuality: setupQualityFixture({ currency: 'CAD', proposedStop: 25, support: 24 }),
     });
-    expect(evaluateIntraday(cadLevels, 'Swing', ctx(quote('NVDA.TO', 30))).status).toBe('Valid');
+    expect(evaluateIntraday(cadLevels, 'Swing', ctx(quote('NVDA.TO', 30))).status).toBe('Entry Intact');
+    const usdEvidence = liveEvidence({ buyScore: 2, analysisTicker: 'NVDA', analysisCurrency: 'USD' });
+    const degraded = evaluateIntraday(cadLevels, 'Swing', ctxLive([quote('NVDA.TO', 30)], usdEvidence));
+    expect(degraded.status).toBe('Degraded');
+    expect(degraded.reason).toContain('underlying NVDA, USD');
+    expect(degraded.currency).toBe('CAD');
     expect(evaluateIntraday(cadLevels, 'Swing', ctx(quote('NVDA.TO', 30, { currency: 'USD' }))).status).toBe(
       'Unverified',
     );
@@ -177,7 +261,7 @@ describe('Intraday Status (#29)', () => {
     const columns = opportunityExportColumns({ visibleOnly: false, visibleKeys: [], includeAccounts: false });
     const headers = columns.map((h) => h.header);
     const exported = opportunityExportRows(sorted, columns, {}, 'Swing', c);
-    expect(exported.map((r) => r[headers.indexOf('Intraday Status')])).toEqual(['Valid', 'Blocked', 'N/A']);
+    expect(exported.map((r) => r[headers.indexOf('Intraday Status')])).toEqual(['Entry Intact', 'Blocked', 'N/A']);
     expect(exported[0][headers.indexOf('EOD Evaluation Session')]).toBe('2026-11-13');
     const hidden = opportunityExportColumns({ visibleOnly: true, visibleKeys: ['symbol'], includeAccounts: false });
     expect(hidden.map((h) => h.header)).not.toContain('Intraday Status');

@@ -29,6 +29,7 @@ import {
   columnValue,
   companyNameForDisplay,
   evaluateIntraday,
+  NO_INTRADAY,
   fitFor,
   fitReasonLabel,
   intradayDetailLines,
@@ -303,7 +304,7 @@ export class OpportunitiesGridComponent {
   }
 
   protected intradayResult(row: OpportunityRow): IntradayResult {
-    return evaluateIntraday(row, this.perspective(), this.intraday() ?? { quotes: new Map(), nowMs: 0 });
+    return evaluateIntraday(row, this.perspective(), this.intraday() ?? NO_INTRADAY);
   }
 
   protected intradayTooltip(row: OpportunityRow): string {

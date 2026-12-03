@@ -43,8 +43,14 @@ export type SetupKind = 'ValidCandidate' | 'NotActionable' | 'Unavailable';
 export type RiskCategory = 'Unavailable' | 'Low' | 'Medium' | 'High';
 export type FitStatus = 'Eligible' | 'Review' | 'NoAdd' | 'Unavailable';
 /** #29 Intraday execution status of the EOD entry setup (read-only; never a recommendation). */
-export type IntradayStatus = 'Valid' | 'Blocked' | 'Unverified' | 'N/A';
-export const INTRADAY_STATUSES: readonly IntradayStatus[] = ['Valid', 'Blocked', 'Unverified', 'N/A'];
+export type IntradayStatus = 'Entry Intact' | 'Degraded' | 'Blocked' | 'Unverified' | 'N/A';
+export const INTRADAY_STATUSES: readonly IntradayStatus[] = [
+  'Entry Intact',
+  'Degraded',
+  'Blocked',
+  'Unverified',
+  'N/A',
+];
 export type OpportunityRowStatus = 'Ok' | 'IdentityUnresolved' | 'NoScan' | 'StaleScan';
 export type FinalActionSummaryKind = 'Single' | 'Multiple' | 'None';
 
