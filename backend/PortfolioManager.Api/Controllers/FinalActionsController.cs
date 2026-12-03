@@ -14,9 +14,10 @@ public sealed class FinalActionsController(IFinalActionService service, ILogger<
     private string CurrentUserId() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
 
     /// <summary>Canonical Final Action for every watchlist symbol and open holding (cached ~10 min; ?fresh=true rescans).
-    /// Each evaluation also refreshes the portfolio actions the Dashboard Action Center reads.</summary>
+    /// Each evaluation also refreshes the portfolio actions the Dashboard Action Center reads. The role-neutral Technical Status
+    /// (#27) of each watchlist symbol travels beside the snapshot, never inside the Final Action results.</summary>
     [HttpGet]
-    public async Task<ActionResult<FinalActionSnapshotDto>> Get([FromQuery] bool fresh, CancellationToken ct)
+    public async Task<ActionResult<FinalActionSnapshotResponse>> Get([FromQuery] bool fresh, CancellationToken ct)
     {
         var userId = CurrentUserId();
         var snapshot = await service.ComputeAsync(userId, fresh, ct);
@@ -28,9 +29,20 @@ public sealed class FinalActionsController(IFinalActionService service, ILogger<
         {
             logger.LogWarning(ex, "[FinalActions] Publishing portfolio actions to the snapshot failed.");
         }
-        return Ok(snapshot);
+        var statuses = new Dictionary<string, TechnicalStatusDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in snapshot.Watchlist)
+            if (row.TechnicalStatus is { } status) statuses[row.Symbol] = status;
+        return Ok(new FinalActionSnapshotResponse(snapshot.Watchlist, snapshot.Portfolio, snapshot.ComputedAtUtc, snapshot.Meta, statuses));
     }
 
     [HttpGet("catalog")]
     public ActionResult<IReadOnlyList<FinalActionDefinition>> Catalog() => Ok(FinalActionCatalog.All);
 }
+
+/// <summary>The Final Action snapshot as served to the UI: unchanged results plus the role-neutral Technical Status per watchlist symbol.</summary>
+public sealed record FinalActionSnapshotResponse(
+    IReadOnlyList<FinalActionResultDto> Watchlist,
+    IReadOnlyList<FinalActionResultDto> Portfolio,
+    DateTime ComputedAtUtc,
+    FinalActionEvaluationMeta? Meta,
+    IReadOnlyDictionary<string, TechnicalStatusDto> TechnicalStatuses);

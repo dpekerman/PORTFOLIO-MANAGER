@@ -74,7 +74,10 @@ public sealed record FinalActionResultDto(
     RejectedMarketBar? RejectedBar = null,
     bool IntradayRangeReconstructed = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    FibonacciSwingEvidence? FibonacciSwing = null);
+    FibonacciSwingEvidence? FibonacciSwing = null,
+    /// <summary>#27 role-neutral technical read (Watchlist rows only). Never serialized with the result, so the Final Action contract and stored Signal Tracker records stay unchanged; the API serves it beside the snapshot.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore]
+    TechnicalStatusDto? TechnicalStatus = null);
 
 /// <summary>Ownership facts across all open lots and accounts of a symbol. Exposure is null when it cannot be verified.</summary>
 public sealed record FinalActionOwnership(
@@ -560,7 +563,8 @@ public sealed class FinalActionService(
             {
                 unknown.Add(item.Symbol);
                 rejectedBars.TryGetValue(item.Symbol, out var rejectedBar);
-                watchlist.Add(AwaitingWatchlistRow(item.Symbol, SignalSources.Watchlist, role, scan, assessment, rejectedBar, wlQuote, wlFetched));
+                watchlist.Add(AwaitingWatchlistRow(item.Symbol, SignalSources.Watchlist, role, scan, assessment, rejectedBar, wlQuote, wlFetched)
+                    with { TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment) });
                 continue;
             }
             var owned = openHoldings.Where(h => string.Equals(h.Item.Symbol, item.Symbol, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -611,7 +615,8 @@ public sealed class FinalActionService(
             }
             else if (owned.Count > 0) wlCodes = ["ALREADY_OWNED", .. wlCodes];
             watchlist.Add(CurrentWatchlistRow(decision, item.Symbol, SignalSources.Watchlist, role, scan!, assessment, nowUtc,
-                wlCodes, wlOriginal, OwnershipOf(owned, grandTotal, valuation), valuation.Status, wlQuote, wlFetched));
+                wlCodes, wlOriginal, OwnershipOf(owned, grandTotal, valuation), valuation.Status, wlQuote, wlFetched)
+                with { TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment) });
         }
 
         var portfolio = new List<FinalActionResultDto>();

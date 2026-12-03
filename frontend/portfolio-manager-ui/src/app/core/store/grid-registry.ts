@@ -449,7 +449,8 @@ export const GRID_REGISTRY: GridDef[] = [
       { key: 'symbol', label: 'Ticker', priority: 'primary' },
       { key: 'company', label: 'Description', priority: 'primary' },
       { key: 'currency', label: 'Currency' },
-      { key: 'role', label: 'Role' },
+      // Role is no longer a Watchlist column (technical monitoring is role-neutral); the monitoring tier keeps its place.
+      { key: 'tier', label: 'Tier', insertAfter: 'currency' },
       { key: 'earningsDate', label: 'Earnings Date' },
       { key: 'price', label: 'Last Price', priority: 'primary' },
       { key: 'change', label: 'Change $' },
@@ -469,7 +470,7 @@ export const GRID_REGISTRY: GridDef[] = [
       { key: 'priceStructure', label: 'Price Structure' },
       { key: 'buyScore', label: 'Buy Score' },
       { key: 'gapStatus', label: 'Gap Status' },
-      { key: 'finalAction', label: 'Final Action', priority: 'primary' },
+      { key: 'technicalStatus', label: 'Technical Status', insertAfter: 'gapStatus', priority: 'primary' },
       { key: 'technical', label: 'Technical' },
       { key: 'valueScore', label: 'Value Score' },
       { key: 'valueStatus', label: 'Value Status' },

@@ -3,7 +3,7 @@ import { tapResponse } from '@ngrx/operators';
 import { patchState, signalStore, withComputed, withHooks, withMethods, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { pipe, switchMap, tap } from 'rxjs';
-import { FinalActionResult } from '../models/portfolio.models';
+import { FinalActionResult, TechnicalStatusResult } from '../models/portfolio.models';
 import type {
   BaseAction,
   GapStatus,
@@ -22,10 +22,15 @@ import { WatchlistStore } from './watchlist.store';
 interface FinalActionState {
   watchlist: FinalActionResult[];
   portfolio: FinalActionResult[];
+  technicalStatuses: Record<string, TechnicalStatusResult>;
   computedAtUtc: string | null;
 }
 
 const SYMBOL_RELOAD_DEBOUNCE_MS = 1500;
+
+function upperCaseKeys(map: Record<string, TechnicalStatusResult> | undefined): Record<string, TechnicalStatusResult> {
+  return Object.fromEntries(Object.entries(map ?? {}).map(([symbol, status]) => [symbol.toUpperCase(), status]));
+}
 
 /** Adapts a backend result to the decision shape the grids and widgets already render. */
 export function toPageDecision(r: FinalActionResult): PageDecision {
@@ -55,7 +60,7 @@ export function toPageDecision(r: FinalActionResult): PageDecision {
  */
 export const FinalActionStore = signalStore(
   { providedIn: 'root' },
-  withState<FinalActionState>({ watchlist: [], portfolio: [], computedAtUtc: null }),
+  withState<FinalActionState>({ watchlist: [], portfolio: [], technicalStatuses: {}, computedAtUtc: null }),
   withRequestStatus(),
   withComputed(({ watchlist, portfolio, loading, error, computedAtUtc }) => ({
     /**
@@ -85,7 +90,12 @@ export const FinalActionStore = signalStore(
               next: (s) =>
                 patchState(
                   store,
-                  { watchlist: s.watchlist, portfolio: s.portfolio, computedAtUtc: s.computedAtUtc },
+                  {
+                    watchlist: s.watchlist,
+                    portfolio: s.portfolio,
+                    technicalStatuses: upperCaseKeys(s.technicalStatuses),
+                    computedAtUtc: s.computedAtUtc,
+                  },
                   setLoaded(),
                 ),
               error: () => patchState(store, setError('Failed to load Final Actions')),
@@ -119,6 +129,10 @@ export const FinalActionStore = signalStore(
           store.portfolioBySymbol().get(symbol.toUpperCase()) ??
           null
         );
+      },
+      /** The role-neutral technical status of a watchlist symbol, computed by the backend. */
+      technicalStatusForWatchlist(symbol: string): TechnicalStatusResult | null {
+        return store.technicalStatuses()[symbol.toUpperCase()] ?? null;
       },
       /** The watchlist evaluation of a symbol (never the holding's). */
       resultForWatchlist(symbol: string): FinalActionResult | null {
