@@ -15,6 +15,7 @@ import {
   normaliseViewPreferences,
 } from './opportunities.store';
 import { UserPreferencesStore } from './user-preferences.store';
+import { passesAttributeFilters } from '../../features/trading-opportunities/opportunities-logic';
 import {
   opportunityDetail,
   opportunityRow,
@@ -305,5 +306,22 @@ describe('OpportunitiesStore', () => {
     expect(profiled.profiles.Swing.scoreFilter).toBe('attractive');
     expect(profiled.profiles.Strategic.scoreFilter).toBe('all');
     expect(profiled.profiles.Strategic.industries).toEqual(['Banks']);
+  });
+
+  it('keeps the Watchlist-linked ticker search when switching between Swing and Strategic', () => {
+    const s = loaded();
+    s.setSearch('AAA.TO');
+    s.updateView({ perspective: 'Strategic' });
+    expect(s.search()).toBe('AAA.TO');
+    s.updateView({ perspective: 'Swing' });
+    expect(s.search()).toBe('AAA.TO');
+    for (const perspective of ['Swing', 'Strategic'] as const) {
+      const view = { ...s.view(), perspective };
+      const shown = s
+        .rows()
+        .filter((r) => passesAttributeFilters(r, view, s.search()))
+        .map((r) => r.symbol);
+      expect(shown).toEqual(['AAA.TO']);
+    }
   });
 });

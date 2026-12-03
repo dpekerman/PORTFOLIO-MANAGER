@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+﻿import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import type { FinalActionResult, OpenDecisionsResponse } from '../src/app/core/models/portfolio.models';
+import type { FinalActionResult, OpenDecisionsResponse, TechnicalStatusResult } from '../src/app/core/models/portfolio.models';
 import { openDecisionsResponse } from './fixtures/dashboard';
 import { signalState } from './fixtures/signals-audit';
 import { expectNoHorizontalPageOverflow, settle } from './support/overflow';
@@ -76,9 +76,25 @@ const awaiting = (symbol: string, source: 'Portfolio' | 'Watchlist', codes: stri
     dataAsOfDate: health === 'Stale' ? '2026-10-19' : null,
   });
 
-const snapshot = (portfolio: FinalActionResult[], watchlist: FinalActionResult[] = []) => ({
+const technicalStatus = (status: TechnicalStatusResult['status'], label: string, reason: string): TechnicalStatusResult => ({
+  status,
+  label,
+  priority: status === 'DataUnavailable' ? 1 : 6,
+  reason,
+  indicators: ['RSI 50.0'],
+  dataSession: EXPECTED,
+  freshness: status === 'DataUnavailable' ? 'Invalid' : 'Fresh',
+  conflicts: [],
+});
+
+const snapshot = (
+  portfolio: FinalActionResult[],
+  watchlist: FinalActionResult[] = [],
+  technicalStatuses: Record<string, TechnicalStatusResult> = {},
+) => ({
   portfolio,
   watchlist,
+  technicalStatuses,
   computedAtUtc: '2026-10-27T15:00:00Z',
 });
 
@@ -105,6 +121,10 @@ const portfolioScenario = () =>
         rejectedBar: { analysisTicker: 'BAM', tradingDate: '2026-11-13', open: 102, high: 101, low: 99, close: 100 } },
       fa('SHOP', 'Watchlist', { finalAction: 'WAIT FOR PULLBACK', finalActionId: 'WAIT FOR PULLBACK', momentumShift: 'Neutral', reasonCodes: [], originalAction: null, reason: null }),
     ],
+    {
+      'BAM.TO': technicalStatus('DataUnavailable', 'Data Unavailable', 'Technical evidence is invalid; no technical read is made.'),
+      SHOP: technicalStatus('NeutralConsolidating', 'Neutral / Consolidating', 'Reliable indicators show no stronger technical condition.'),
+    },
   );
 
 const FORBIDDEN = /\b(ENTRY CANDIDATE|STARTER ENTRY|ADD CANDIDATE|EXIT REVIEW|TRIM WATCH|Cut Loss|Take Profit)\b/;
@@ -207,22 +227,14 @@ test.describe('Awaiting Data — Portfolio', () => {
 });
 
 test.describe('Awaiting Data — Watchlist', () => {
-  test('Awaiting Data and canonical statuses coexist; missing results are Not evaluated; errors are labelled', async ({ page }) => {
+  test('Technical Status is role-neutral: unavailable evidence is Data Unavailable (never Neutral); missing results are Not evaluated', async ({ page }) => {
     await mockFinalActions(page, portfolioScenario);
     await page.goto('/watchlist');
-    await expect(page.getByRole('button', { name: 'Final Action details for BAM.TO: Awaiting Data' }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Final Action details for SHOP: WAIT FOR PULLBACK' }).first()).toBeVisible();
+    const statuses = page.locator('[data-testid="wl-technical-status"]:visible');
+    await expect(statuses.filter({ hasText: 'Data Unavailable' }).first()).toBeVisible();
+    await expect(statuses.filter({ hasText: 'Neutral / Consolidating' }).first()).toBeVisible();
     await expect(page.locator('[data-testid="fa-not-evaluated"]:visible').first()).toBeVisible();
-
-    await page.getByRole('button', { name: 'Final Action details for BAM.TO: Awaiting Data' }).first().click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('The price is missing or invalid');
-    await expect(dialog.locator('[data-testid="fad-action"]')).toContainText('Not actionable');
-    await expect(dialog.locator('[data-testid="fad-rejected-bar"]')).toContainText('BAM (2026-11-13)');
-    const box = await dialog.boundingBox();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: /Final Action details/ })).toHaveCount(0);
 
     await expectNoHorizontalPageOverflow(page);
   });

@@ -45,8 +45,11 @@ import { Router } from '@angular/router';
 import {
   TECHNICAL_STATUS_LABELS,
   technicalStatusClass,
+  filterByTechnicalStatus,
+  technicalStatusExportFields,
   technicalStatusSortValue,
   technicalStatusTooltip,
+  tradingOpportunitiesLink,
 } from './technical-status';
 import { ForwardDividendCellComponent } from '../../shared/forward-dividend-cell/forward-dividend-cell.component';
 import { compareMissingLast, forwardSortValue } from '../../core/forward-dividend.util';
@@ -360,7 +363,8 @@ export class WatchlistPageComponent {
 
   /** One-click hand-off from technical monitoring to strategy evaluation, filtered to the ticker. */
   protected openInTradingOpportunities(symbol: string): void {
-    void this.router.navigate(['/trading-opportunities'], { queryParams: { ticker: symbol } });
+    const link = tradingOpportunitiesLink(symbol);
+    void this.router.navigate(link.commands, link.extras);
   }
 
   protected valueDataForSymbol(symbol: string): {
@@ -667,9 +671,7 @@ export class WatchlistPageComponent {
     }
 
     if (filterTechnicalStatus) {
-      items = items.filter(
-        (w) => this.technicalStatusFor(w.item.symbol)?.status === filterTechnicalStatus,
-      );
+      items = filterByTechnicalStatus(items, filterTechnicalStatus, (s) => this.technicalStatusFor(s));
     }
 
     const col = this.sortCol();
@@ -979,8 +981,7 @@ export class WatchlistPageComponent {
         'Technical Trend Setup': dec?.trendSetup ?? '',
         'Technical Momentum Shift': dec?.momentumShift ?? '',
         'Price Structure': this.priceStructureLabel(w.item.symbol, w),
-        'Technical Status': this.technicalStatusFor(w.item.symbol)?.label ?? '',
-        'Technical Status Reason': this.technicalStatusFor(w.item.symbol)?.reason ?? '',
+        ...technicalStatusExportFields(this.technicalStatusFor(w.item.symbol)),
         'Base Action': dec?.baseAction ?? '',
         'Final Action': dec?.finalAction ?? '',
         'Decision Status': this.finalActions.resultForWatchlist(w.item.symbol)?.evaluationState ?? '',

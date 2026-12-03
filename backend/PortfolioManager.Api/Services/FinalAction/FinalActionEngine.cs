@@ -640,7 +640,7 @@ public static class FinalActionEngine
             resistance, hardNegative, declining, roleNeedsMoreConfirmation && finalAction == "BUY WATCH");
     }
 
-    private static string? DeriveMaStructure(FinalActionInput r)
+    internal static string? DeriveMaStructure(FinalActionInput r)
     {
         var price = r.CurrentPrice;
         var sma50 = r.Sma50;

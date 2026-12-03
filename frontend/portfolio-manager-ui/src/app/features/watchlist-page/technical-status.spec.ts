@@ -5,8 +5,11 @@ import { resolveKeys } from '../../core/store/grid-column.store';
 import {
   TECHNICAL_STATUS_LABELS,
   technicalStatusClass,
+  filterByTechnicalStatus,
+  technicalStatusExportFields,
   technicalStatusSortValue,
   technicalStatusTooltip,
+  tradingOpportunitiesLink,
 } from './technical-status';
 
 const sample: TechnicalStatusResult = {
@@ -34,6 +37,46 @@ describe('technical status presentation', () => {
     expect(technicalStatusClass('BearishTrendDamage')).toBe('wl-ts--bearish');
     expect(technicalStatusSortValue(sample)).toBe(5);
     expect(technicalStatusSortValue(null)).toBeGreaterThan(6);
+  });
+});
+
+describe('watchlist Technical Status grid behaviour (#27)', () => {
+  const status = (key: TechnicalStatusResult['status'], priority: number): TechnicalStatusResult => ({
+    ...sample, status: key, label: TECHNICAL_STATUS_LABELS[key], priority,
+  });
+  const byTicker: Record<string, TechnicalStatusResult> = {
+    AAA: status('BullishConfirmation', 4),
+    BBB: status('BearishTrendDamage', 2),
+    CCC: status('NeutralConsolidating', 6),
+  };
+  const rows = ['AAA', 'BBB', 'CCC', 'DDD'].map((symbol) => ({ item: { symbol } }));
+  const lookup = (symbol: string) => byTicker[symbol] ?? null;
+
+  it('links the far-left icon to Trading Opportunities filtered to that ticker', () => {
+    expect(tradingOpportunitiesLink('ELVA.TO')).toEqual({
+      commands: ['/trading-opportunities'],
+      extras: { queryParams: { ticker: 'ELVA.TO' } },
+    });
+  });
+
+  it('filters rows by status, and a blank filter keeps everything', () => {
+    expect(filterByTechnicalStatus(rows, 'BearishTrendDamage', lookup).map((r) => r.item.symbol)).toEqual(['BBB']);
+    expect(filterByTechnicalStatus(rows, '', lookup)).toHaveLength(4);
+  });
+
+  it('sorts by precedence rank with unevaluated rows last', () => {
+    const sorted = [...rows].sort(
+      (a, b) => technicalStatusSortValue(lookup(a.item.symbol)) - technicalStatusSortValue(lookup(b.item.symbol)),
+    );
+    expect(sorted.map((r) => r.item.symbol)).toEqual(['BBB', 'AAA', 'CCC', 'DDD']);
+  });
+
+  it('exports the status label and reason, blank when not evaluated', () => {
+    expect(technicalStatusExportFields(byTicker['AAA'])).toEqual({
+      'Technical Status': 'Bullish Confirmation',
+      'Technical Status Reason': sample.reason,
+    });
+    expect(technicalStatusExportFields(null)).toEqual({ 'Technical Status': '', 'Technical Status Reason': '' });
   });
 });
 

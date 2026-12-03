@@ -103,6 +103,52 @@ public sealed class Pm027TechnicalStatusTests
     }
 
     [Fact]
+    public void ElvaLike_WedgeBreakoutWithoutConfirmedClose_BelowBearishMaStack_IsBearish()
+    {
+        var scan = Neutral("ELVA.TO", s =>
+        {
+            s.Rsi = 45.69m; s.RsiSignal = 44m; s.CurrentPrice = 5.89m; s.DayHigh = 5.97m; s.DayLow = 5.66m;
+            s.Ema9Price = 5.59m; s.Ema10Price = 5.7m; s.Ema20Price = 5.93m; s.Sma50Price = 7.22m; s.Sma200 = 10.89m;
+            s.FibZone = "Deep Pullback";
+            s.PriceStructure = PriceStructureResult.None with
+            {
+                PrimaryPatternType = "FALLING_WEDGE", PrimaryPatternState = "BREAKOUT",
+                KeyLevelRole = "RESISTANCE", KeyLevelState = "RESISTANCE_TEST", BreakoutTriggerPrice = 6.0516m,
+            };
+        });
+        var status = TechnicalStatusClassifier.Classify(scan, Fresh());
+        Assert.Equal(TechnicalStatuses.BearishTrendDamage, status.Status);
+        Assert.Contains("200 > 50 > Price", status.Reason);
+        Assert.Contains(status.Conflicts, c => c.Contains("verified trigger"));
+    }
+
+    [Fact]
+    public void WedgeBreakoutPattern_NeedsACloseAboveItsVerifiedTrigger_AndNeverAssumesOne()
+    {
+        RsiScanResult Wedge(decimal? trigger, decimal close) => Neutral(tweak: s =>
+        {
+            s.CurrentPrice = close;
+            s.PriceStructure = PriceStructureResult.None with
+            {
+                PrimaryPatternType = "FALLING_WEDGE", PrimaryPatternState = "BREAKOUT", BreakoutTriggerPrice = trigger,
+            };
+        });
+        Assert.Equal(TechnicalStatuses.BullishConfirmation, Classify(Wedge(100m, 101m)));
+        Assert.NotEqual(TechnicalStatuses.BullishConfirmation, Classify(Wedge(100m, 99m)));
+        Assert.NotEqual(TechnicalStatuses.BullishConfirmation, Classify(Wedge(null, 101m)));
+        Assert.NotEqual(TechnicalStatuses.BullishConfirmation, Classify(Wedge(0m, 101m)));
+    }
+
+    [Fact]
+    public void BearishMaStack_OutranksExtension_ButNotMissingData()
+    {
+        void Stack(RsiScanResult s) { s.CurrentPrice = 50m; s.Sma50Price = 60m; s.Sma200 = 90m; s.Ema20Price = 55m; s.ChaseRisk = "Chase risk"; }
+        Assert.Equal(TechnicalStatuses.BearishTrendDamage, Classify(Neutral(tweak: Stack)));
+        var stale = new EvidenceAssessment(EvidenceHealth.Stale, [FinalActionStatusResolver.AwaitingStaleData], Session, Session.AddDays(-3));
+        Assert.Equal(TechnicalStatuses.DataUnavailable, TechnicalStatusClassifier.Classify(Neutral(tweak: Stack), stale).Status);
+    }
+
+    [Fact]
     public void ChaseRisk_IsExtended() =>
         Assert.Equal(TechnicalStatuses.ExtendedPullback, Classify(Neutral(tweak: s => s.ChaseRisk = "Chase risk")));
 

@@ -35,3 +35,21 @@ export function technicalStatusTooltip(ts: TechnicalStatusResult): string {
 export function technicalStatusSortValue(ts: TechnicalStatusResult | null): number {
   return ts?.priority ?? 99;
 }
+
+/** Router target of the far-left Watchlist link: Trading Opportunities filtered to the ticker. */
+export function tradingOpportunitiesLink(symbol: string): { commands: string[]; extras: { queryParams: { ticker: string } } } {
+  return { commands: ['/trading-opportunities'], extras: { queryParams: { ticker: symbol } } };
+}
+
+export function filterByTechnicalStatus<T extends { item: { symbol: string } }>(
+  items: readonly T[],
+  status: string,
+  lookup: (symbol: string) => TechnicalStatusResult | null,
+): T[] {
+  return status ? items.filter((w) => lookup(w.item.symbol)?.status === status) : [...items];
+}
+
+/** Export columns for the role-neutral status (the legacy Final Action columns stay beside them). */
+export function technicalStatusExportFields(ts: TechnicalStatusResult | null): Record<string, string> {
+  return { 'Technical Status': ts?.label ?? '', 'Technical Status Reason': ts?.reason ?? '' };
+}
