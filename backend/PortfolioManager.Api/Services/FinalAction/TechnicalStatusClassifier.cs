@@ -68,10 +68,16 @@ public static class TechnicalStatusClassifier
 
         var hardNegative = FinalActionEngine.IsHardNegative(ps);
         var trendDamage = input.FibZone == "Trend Damage";
+        var bearishMaStack = FinalActionEngine.DeriveMaStructure(input) == "200 > 50 > P";
         var fallingKnife = ts == "Waterfall / Falling Knife";
         var extended = input.ChaseRisk || ts is "Constructive Extended" or "Overbought-Weak" or "Overbought-Resetting"
             || ms == "Warning — Overbought Run";
-        var confirmed = FinalActionEngine.IsStructureConfirmed(ps);
+        // A key-level event is confirmed on its own; a bare BREAKOUT pattern also needs a close above its verified trigger.
+        var levelConfirmed = level is "BREAKOUT_CONFIRMED" or "SUPPORT_RECLAIM" or "BOUNCE_CONFIRMED";
+        var patternConfirmed = pattern == "BREAKOUT" && scan.PriceStructure?.BreakoutTriggerPrice is { } trigger
+            && trigger > 0m && scan.CurrentPrice > trigger;
+        var confirmed = levelConfirmed || patternConfirmed;
+        var unconfirmedBreakout = pattern == "BREAKOUT" && !confirmed;
         var supportTest = ps?.KeyLevelRole == "SUPPORT" && level is "SUPPORT_TEST" or "APPROACHING_SUPPORT";
         var compression = patternType.Contains("FALLING_WEDGE", StringComparison.Ordinal)
             && pattern is "DEVELOPING" or "TIGHTENING" or "NEAR_APEX";
@@ -98,11 +104,15 @@ public static class TechnicalStatusClassifier
         if (reversal && extended)
             conflicts.Add("Reversal signal present while price is extended.");
 
-        if (hardNegative || trendDamage || fallingKnife)
+        if (unconfirmedBreakout)
+            conflicts.Add("Breakout pattern detected, but no close above its verified trigger.");
+
+        if (hardNegative || trendDamage || fallingKnife || bearishMaStack)
         {
             var reason = fallingKnife ? "Waterfall / Falling Knife: selling is still active."
                 : trendDamage ? "Fibonacci Trend Damage: price is below the damage level."
-                : $"Structural breakdown ({(level != "NONE" ? level : $"{patternType}_{pattern}")}) is active.";
+                : hardNegative ? $"Structural breakdown ({(level != "NONE" ? level : $"{patternType}_{pattern}")}) is active."
+                : "Bearish moving-average stack (200 > 50 > Price): price is below both long-term averages.";
             return Build(TechnicalStatuses.BearishTrendDamage, 2, reason, indicators, session, freshness, conflicts);
         }
         if (extended)
