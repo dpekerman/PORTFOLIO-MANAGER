@@ -17,7 +17,7 @@ public interface IRsiScannerService
     /// PM-029: same analysis as <see cref="AnalyzeSymbolsAsync"/> but without staged-signal enrichment or AUTO mapping writes.
     /// Used for universe-only symbols that must not consult or touch the signal lifecycle.
     /// </summary>
-    Task<List<RsiScanResult>> AnalyzeSymbolsReadOnlyAsync(IEnumerable<string> symbols, decimal oversoldThreshold = 30m, decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default)
+    Task<List<RsiScanResult>> AnalyzeSymbolsReadOnlyAsync(IEnumerable<string> symbols, decimal oversoldThreshold = 30m, decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default, bool completedSessionsOnly = false)
         => AnalyzeSymbolsAsync(symbols, oversoldThreshold, overboughtThreshold, logicMode, userId, ct);
 
     /// <summary>PM-029: enriches from staged-signal state without persisting lifecycle changes or AUTO mappings.</summary>
@@ -155,16 +155,17 @@ public sealed class RsiScannerService : IRsiScannerService
         => AnalyzeCoreAsync(symbols, oversoldThreshold, overboughtThreshold, logicMode, userId, AnalysisMode.Persist, ct);
 
     public Task<List<RsiScanResult>> AnalyzeSymbolsReadOnlyAsync(
-        IEnumerable<string> symbols, decimal oversoldThreshold = 30m, decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default)
-        => AnalyzeCoreAsync(symbols, oversoldThreshold, overboughtThreshold, logicMode, userId, AnalysisMode.ReadOnly, ct);
+        IEnumerable<string> symbols, decimal oversoldThreshold = 30m, decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default, bool completedSessionsOnly = false)
+        => AnalyzeCoreAsync(symbols, oversoldThreshold, overboughtThreshold, logicMode, userId, AnalysisMode.ReadOnly, ct, completedSessionsOnly);
 
     public Task<List<RsiScanResult>> AnalyzeSymbolsPreviewAsync(
         IEnumerable<string> symbols, decimal oversoldThreshold = 30m, decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default)
         => AnalyzeCoreAsync(symbols, oversoldThreshold, overboughtThreshold, logicMode, userId, AnalysisMode.Preview, ct);
 
     private async Task<List<RsiScanResult>> AnalyzeCoreAsync(
-        IEnumerable<string> symbols, decimal oversoldThreshold, decimal overboughtThreshold, string logicMode, string? userId, AnalysisMode mode, CancellationToken ct)
+        IEnumerable<string> symbols, decimal oversoldThreshold, decimal overboughtThreshold, string logicMode,         string? userId, AnalysisMode mode, CancellationToken ct, bool completedSessionsOnly = false)
     {
+                completedSessionsOnly |= mode == AnalysisMode.Preview;
         var results = new List<RsiScanResult>();
         _rejections.Clear();
         _rejectedBars.Clear();
@@ -192,7 +193,8 @@ public sealed class RsiScannerService : IRsiScannerService
             var tasks = batch.Select(async symbols => new
             {
                 Symbols = symbols,
-                Result = await AnalyzeSymbolAsync(symbols[0].AnalysisTicker, oversoldThreshold, overboughtThreshold, logicMode, ct),
+                Result = await AnalyzeSymbolAsync(symbols[0].AnalysisTicker, oversoldThreshold, overboughtThreshold, logicMode, ct,
+                    completedSessionsOnly),
             }).ToArray();
             var batchResults = await Task.WhenAll(tasks);
             foreach (var scanned in batchResults.Where(item => item.Result is not null))
@@ -535,7 +537,11 @@ public sealed class RsiScannerService : IRsiScannerService
         return ReconstructSessionRange(chart, symbol, session, open, high, low, close, DateTime.UtcNow);
     }
 
-    internal async Task<RsiScanResult?> AnalyzeSymbolAsync(string symbol, decimal oversoldThreshold, decimal overboughtThreshold, string logicMode, CancellationToken ct)
+    /// <param name="completedSessionsOnly">
+    /// Drops a still-forming (or not yet evidence-graced) trailing daily bar so the scan describes the last completed session.
+    /// Used by the Opportunities preview, whose freshness rules compare the scan date with that session.
+    /// </param>
+    internal async Task<RsiScanResult?> AnalyzeSymbolAsync(string symbol, decimal oversoldThreshold, decimal overboughtThreshold, string logicMode, CancellationToken ct, bool completedSessionsOnly = false)
     {
         try
         {
@@ -574,6 +580,22 @@ public sealed class RsiScannerService : IRsiScannerService
                 lows.Add(barLow);
                 closes.Add(barClose);
                 volumes.Add(i < qd.Volume.Count ? qd.Volume[i] ?? 0L : 0L);
+            }
+
+            if (completedSessionsOnly)
+            {
+                var lastCompleted = TradingCalendar.LastCompletedSession(DateTime.UtcNow, TradingCalendar.ExchangeFor(symbol));
+                while (timestamps.Count > 0 &&
+                    TradingCalendar.TorontoDate(DateTimeOffset.FromUnixTimeSeconds(timestamps[^1]).UtcDateTime) > lastCompleted)
+                {
+                    var last = timestamps.Count - 1;
+                    timestamps.RemoveAt(last);
+                    opens.RemoveAt(last);
+                    highs.RemoveAt(last);
+                    lows.RemoveAt(last);
+                    closes.RemoveAt(last);
+                    volumes.RemoveAt(last);
+                }
             }
 
             if (closes.Count < 30)
