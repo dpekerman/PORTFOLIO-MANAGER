@@ -18,7 +18,7 @@ public sealed partial class SignalsAuditServiceTests
             Reads++;
             IReadOnlyList<WatchlistSummaryDto>? list = quotes
                 .Select((q, i) => new WatchlistSummaryDto(new WatchlistItemDto(i + 1, q.Symbol, "", DateTime.UtcNow), q.Quote)).ToList();
-            return Task.FromResult(list);
+            return Task.FromResult<IReadOnlyList<WatchlistSummaryDto>?>(list);
         }
     }
 
