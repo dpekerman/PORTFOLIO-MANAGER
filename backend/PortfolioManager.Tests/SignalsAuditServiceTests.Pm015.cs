@@ -225,7 +225,7 @@ public sealed partial class SignalsAuditServiceTests
         await h.Db.SaveChangesAsync();
 
         // The test double never caches a Final Action snapshot (like the app after a restart), so health is Unknown.
-        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items.Where(r => r.Symbol == "TRM"));
+        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal(SignalStatuses.Active, row.Status);
         Assert.Equal("Unknown", row.EvidenceHealth);
         Assert.Equal("PriorSessionValid", row.EffectiveState);

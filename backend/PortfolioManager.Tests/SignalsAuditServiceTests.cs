@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using PortfolioManager.Api.Data;
@@ -1425,7 +1425,7 @@ public sealed partial class SignalsAuditServiceTests
         var validated = ev.LastValidatedAtUtc;
         var calls = h.FinalActions.ComputeCalls;
 
-        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items.Where(r => r.Symbol == "TRM"));
+        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal(SignalStatuses.Active, row.Status);                    // lifecycle: still historically Active
         Assert.Equal("AwaitingData", row.EffectiveState);                   // effective: not currently valid
         Assert.False(row.IsActionable);
@@ -1450,7 +1450,7 @@ public sealed partial class SignalsAuditServiceTests
         h.Db.SignalAuditEvents.Single(e => e.Symbol == "TRM").Role = "Swing";
         await h.Db.SaveChangesAsync();
 
-        var open = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items.Where(r => r.Symbol == "TRM"));
+        var open = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal("PriorSessionValid", open.EffectiveState);
         Assert.True(open.IsActionable);
 
@@ -1458,7 +1458,7 @@ public sealed partial class SignalsAuditServiceTests
         h.FinalActions.ExtraWatchlist.Clear();
         h.FinalActions.ExtraWatchlist.Add(Result("TRM", "WAIT FOR PULLBACK", SignalSources.Portfolio, 60m));
         await h.EodAsync();
-        var closed = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items.Where(r => r.Symbol == "TRM"));
+        var closed = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal(SignalStatuses.Invalidated, closed.Status);
         Assert.Null(closed.EffectiveState);
         Assert.Null(closed.IsActionable);
@@ -1473,7 +1473,7 @@ public sealed partial class SignalsAuditServiceTests
         await h.EodAsync();
         await h.EodAsync(complete: false);                                    // a failed / incomplete pass
         var settings = await h.Service.GetSettingsAsync(User);
-        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items.Where(r => r.Symbol == "TRM"));
+        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal(SignalStatuses.Active, row.Status);
         Assert.False(row.IsActionable);
         Assert.Equal("HistoricalWarning", row.EffectiveState);

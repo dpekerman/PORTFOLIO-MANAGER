@@ -38,6 +38,7 @@ if (OperatingSystem.IsWindows())
         {
             builder.Logging.AddEventLog(settings =>
             {
+                if (!OperatingSystem.IsWindows()) return;
                 settings.SourceName = "PortfolioManagerApi";
                 settings.LogName = "Application";
             });
