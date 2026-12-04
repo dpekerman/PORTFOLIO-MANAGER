@@ -140,6 +140,17 @@ describe('Intraday Status (#29)', () => {
     expect(JSON.stringify(hon)).not.toContain('WAIT FOR PULLBACK');
   });
 
+  it('falls back to the Final Action Buy Score when the refreshed technical facts carry none', () => {
+    const decisions = new Map([
+      ['HON', { trendSetup: 'Uptrend', momentumShift: 'Uptrend', gapStatus: 'No Gap', diagnostics: { buyScore: 4 } } as never],
+    ]);
+    const evidence = buildIntradayEvidence(
+      [{ item: { symbol: 'hon' }, technicalFacts: { buyScore: null, momentumState: null, maStructure: null, priceStructure: null } as never }],
+      decisions,
+    );
+    expect(evidence.get('HON')!.buyScore).toBe(4);
+  });
+
   it('is Blocked when the price breaches a verified stop or support', () => {
     expect(evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 95))).status).toBe('Blocked');
     const belowSupport = row('AAA', {

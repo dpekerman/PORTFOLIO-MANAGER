@@ -396,7 +396,7 @@ export function buildIntradayEvidence(
       momentumState: facts?.momentumState ?? null,
       gapStatus: decision?.gapStatus || null,
       maStructure: facts?.maStructure ?? null,
-      buyScore: facts?.buyScore ?? null,
+      buyScore: facts?.buyScore ?? decision?.diagnostics?.buyScore ?? null,
       keyLevelRole: structure?.keyLevelRole ?? null,
       keyLevelState: structure?.keyLevelState ?? null,
       hasHardStructuralNegative: decision?.hasHardStructuralNegative === true,

@@ -281,7 +281,7 @@ public sealed class FinalActionService(
         {
             ScannerEvaluationMode.Persist => scanner.AnalyzeSymbolsAsync(batch, OversoldThreshold, OverboughtThreshold, LogicMode, userId, ct),
             ScannerEvaluationMode.Preview => scanner.AnalyzeSymbolsPreviewAsync(batch, OversoldThreshold, OverboughtThreshold, LogicMode, userId, ct),
-            _ => scanner.AnalyzeSymbolsReadOnlyAsync(batch, OversoldThreshold, OverboughtThreshold, LogicMode, userId, ct),
+            _ => scanner.AnalyzeSymbolsReadOnlyAsync(batch, OversoldThreshold, OverboughtThreshold, LogicMode, userId, ct, completedSessionsOnly: true),
         };
 
         var scans = new Dictionary<string, RsiScanResult>(StringComparer.OrdinalIgnoreCase);

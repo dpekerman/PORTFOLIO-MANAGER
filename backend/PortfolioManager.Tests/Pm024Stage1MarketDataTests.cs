@@ -59,12 +59,12 @@ public sealed class Pm024Stage1MarketDataTests
             Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
     }
 
-    private static Task<RsiScanResult?> ScanAsync(IReadOnlyList<Bar> bars)
+    private static Task<RsiScanResult?> ScanAsync(IReadOnlyList<Bar> bars, bool completedSessionsOnly = false)
     {
         var http = new HttpClient(new StaticHandler(ChartJson(bars))) { BaseAddress = new Uri("https://query1.finance.yahoo.com/") };
         var scanner = new RsiScannerService(http, NullLogger<RsiScannerService>.Instance, null!, new ScannerRuntimeConfig(), null!,
             new ChannelAnalysisService(), null!, null!);
-        return scanner.AnalyzeSymbolAsync("SYN", 30m, 75m, "Enhanced", CancellationToken.None);
+        return scanner.AnalyzeSymbolAsync("SYN", 30m, 75m, "Enhanced", CancellationToken.None, completedSessionsOnly);
     }
 
     private static readonly DateOnly Wed = new(2026, 11, 4);
@@ -103,6 +103,21 @@ public sealed class Pm024Stage1MarketDataTests
         var s = await ScanAsync(OpenSession());
         var gap = FinalActionEngine.CalcGapStatus((double)s!.OpenPrice, (double)s.PreviousClose, (double)s.CurrentPrice, (double)s.DayHigh, (double)s.DayLow);
         Assert.Equal("No Gap", gap.Status);                            // the 104-vs-100 "gap" belonged to the unfinished session
+    }
+
+    [Fact]
+    public async Task CompletedSessionsOnly_DropsTheInProgressBar_ButTheDefaultKeepsIt()
+    {
+        var completed = TradingCalendar.LastCompletedSession(DateTime.UtcNow, MarketExchange.Nyse);
+        var bars = Bars(260, completed);
+        bars.Add(bars[^1] with { Date = TradingCalendar.NextTradingDay(completed, MarketExchange.Nyse) });
+
+        var strict = await ScanAsync(bars, completedSessionsOnly: true);
+        Assert.Equal(completed, strict!.TradingDate);                   // matches the Opportunities expected session
+        Assert.Equal(bars[^2].C, strict.CurrentPrice);
+
+        var scanner = await ScanAsync(bars);
+        Assert.Equal(bars[^1].Date, scanner!.TradingDate);              // the Scanner page still sees the live bar
     }
 
     [Fact]

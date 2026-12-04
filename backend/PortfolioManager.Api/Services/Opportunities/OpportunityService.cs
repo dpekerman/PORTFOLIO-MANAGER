@@ -634,9 +634,17 @@ public sealed class OpportunityService(
                     return (s, (IReadOnlyList<MarketDailyClose>?)null);
                 }
             }));
-            foreach (var (s, bars) in fetched) result[s] = bars;
+            foreach (var (s, bars) in fetched) result[s] = DropUnfinishedSessions(s, bars);
         }
         return result;
+    }
+
+    /// <summary>The provider's daily chart includes the still-forming session; every freshness rule here expects the last completed one.</summary>
+    private static IReadOnlyList<MarketDailyClose>? DropUnfinishedSessions(string symbol, IReadOnlyList<MarketDailyClose>? bars)
+    {
+        if (bars is null) return null;
+        var lastCompleted = TradingCalendar.LastCompletedSession(DateTime.UtcNow, TradingCalendar.ExchangeFor(symbol));
+        return bars.Any(b => b.Date > lastCompleted) ? bars.Where(b => b.Date <= lastCompleted).ToList() : bars;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

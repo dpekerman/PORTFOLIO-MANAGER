@@ -36,7 +36,7 @@ public sealed class Pm029FinalActionGoldenTests
         }
 
         public Task<List<RsiScanResult>> AnalyzeSymbolsReadOnlyAsync(IEnumerable<string> symbols, decimal oversoldThreshold = 30m,
-            decimal overboughtThreshold = 75m, string logicMode = "Legacy", string? userId = null, CancellationToken ct = default)
+            decimal overboughtThreshold = 75m, string logicMode = "Legacy",             string? userId = null, CancellationToken ct = default, bool completedSessionsOnly = false)
         {
             ReadOnlyCalls++;
             var wanted = symbols.ToHashSet(StringComparer.OrdinalIgnoreCase);
