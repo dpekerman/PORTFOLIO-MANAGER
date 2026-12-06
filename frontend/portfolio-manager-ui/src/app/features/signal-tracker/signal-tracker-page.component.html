@@ -29,6 +29,7 @@
   @if (store.overview(); as s) {
     <section class="kpis" aria-label="Signal summary">
       <button type="button" class="kpi kpi-total" [class.kpi-active]="activeKpi() === 'total'" [class.kpi-dimmed]="activeKpi() !== null && activeKpi() !== 'total'" (click)="selectKpi('total')"><span class="kpi-value">{{ s.total }}</span><span class="kpi-label">Total Signals</span></button>
+      <button type="button" class="kpi kpi-technical" data-testid="kpi-technical" [class.kpi-partial]="s.partial" [class.kpi-active]="activeKpi() === 'technical'" [class.kpi-dimmed]="activeKpi() !== null && activeKpi() !== 'technical'" (click)="selectKpi('technical')" matTooltip="Technical Events confirmed by the latest end-of-day evaluation (objective market events, not recommendations). Events awaiting revalidation are not counted."><span class="kpi-value">{{ s.openTechnicalEvents ?? 0 }}</span><span class="kpi-label">Technical Events</span></button>
       <button type="button" class="kpi kpi-priority" [class.kpi-partial]="s.partial" [class.kpi-active]="activeKpi() === 'priority'" [class.kpi-dimmed]="activeKpi() !== null && activeKpi() !== 'priority'" (click)="selectKpi('priority')" matTooltip="Open Priority Candidates only"><span class="kpi-value">{{ s.priorityCandidate }}</span><span class="kpi-label">Priority Candidate</span></button>
       <button type="button" class="kpi kpi-entry" [class.kpi-partial]="s.partial" [class.kpi-active]="activeKpi() === 'entry'" [class.kpi-dimmed]="activeKpi() !== null && activeKpi() !== 'entry'" (click)="selectKpi('entry')" matTooltip="Open Entry / Add recommendations only"><span class="kpi-value">{{ s.entryAdd }}</span><span class="kpi-label">Entry / Add</span></button>
       <button type="button" class="kpi kpi-trim" [class.kpi-partial]="s.partial" [class.kpi-active]="activeKpi() === 'trim'" [class.kpi-dimmed]="activeKpi() !== null && activeKpi() !== 'trim'" (click)="selectKpi('trim')" matTooltip="Open Trim / Exit recommendations only"><span class="kpi-value">{{ s.trimExit }}</span><span class="kpi-label">Trim / Exit</span></button>
@@ -55,6 +56,15 @@
           <mat-label>Ticker</mat-label>
           <input matInput autocomplete="off" [ngModel]="store.ticker()" (ngModelChange)="onTicker($event)" />
           <mat-icon matSuffix>search</mat-icon>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <mat-label>Category</mat-label>
+          <mat-select [value]="store.recordKind()" (selectionChange)="store.setFilters({ recordKind: $event.value })" data-testid="kind-filter">
+            @for (k of kinds; track k.value) {
+              <mat-option [value]="k.value">{{ k.label }}</mat-option>
+            }
+          </mat-select>
         </mat-form-field>
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -274,9 +284,11 @@
             <div class="type-cell">
             <span
               class="sig-type"
-              [class.sig-buy]="row.direction === 'Buy'"
-              [class.sig-sell]="row.direction === 'Sell'"
+              [class.sig-buy]="row.direction === 'Buy' && !isTechnicalEvent(row)"
+              [class.sig-sell]="row.direction === 'Sell' && !isTechnicalEvent(row)"
+              [class.sig-event]="isTechnicalEvent(row)"
             >{{ row.signalTypeLabel }}</span>
+            <span class="kind-badge" [class]="'kind-badge ' + kindView(row).cls" data-testid="kind-badge" [matTooltip]="kindView(row).tip">{{ kindView(row).short }}</span>
             </div>
           </td>
         </ng-container>
@@ -385,7 +397,7 @@
         <ng-container matColumnDef="myAction">
           <th mat-header-cell *matHeaderCellDef mat-sort-header>My Action</th>
           <td mat-cell *matCellDef="let row">
-            <span class="act" [class]="'act ' + actionClass(row.myAction)" [matTooltip]="linkLabel(row)">
+            <span class="act" [class]="'act ' + actionClass(row.myAction)" [matTooltip]="isTechnicalEvent(row) ? 'Not applicable: a Technical Event is an objective market event, not a recommendation to accept or reject.' : linkLabel(row)">
               {{ row.myAction }}
             </span>
           </td>
@@ -394,6 +406,7 @@
         <ng-container matColumnDef="rowActions">
           <th mat-header-cell *matHeaderCellDef>Record / Edit</th>
           <td mat-cell *matCellDef="let row">
+            @if (!isTechnicalEvent(row)) {
             <button
               mat-stroked-button
               type="button"
@@ -414,12 +427,13 @@
                 Dismiss
               </button>
             }
+            }
             <button
               mat-button
               type="button"
               class="position-btn action-btn"
               [attr.aria-label]="'Add position for ' + row.symbol"
-              matTooltip="Record a purchase you made in the portfolio. Nothing is saved until you submit."
+              matTooltip="Record a purchase you made in the portfolio. Nothing is saved until you submit. This does not turn a Technical Event into a recommendation."
               (click)="openAddPosition(row, $event)"
               (keydown.enter)="$event.stopPropagation()"
               (keydown.space)="$event.stopPropagation()"

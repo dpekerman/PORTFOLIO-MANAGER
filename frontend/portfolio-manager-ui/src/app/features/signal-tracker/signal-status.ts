@@ -1,4 +1,4 @@
-import { RecommendationStatus, SignalAuditRow, SignalStatusFilter } from '../../core/models/portfolio.models';
+import { RecommendationStatus, SignalAuditRow, SignalRecordKindFilter, SignalStatusFilter } from '../../core/models/portfolio.models';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
 
 /**
@@ -35,10 +35,54 @@ const REVALIDATION_REQUIRED: SignalStatusMeta = {
 };
 
 /** Lifecycle badge for a row: an Active recommendation without current confirmation is shown separately, never as Active. */
-export function signalLifecycleMeta(row: Pick<SignalAuditRow, 'status' | 'effectiveState' | 'isActionable'>): SignalStatusMeta {
+export function signalLifecycleMeta(row: Pick<SignalAuditRow, 'status' | 'effectiveState' | 'isActionable'> & { revalidationRequired?: boolean }): SignalStatusMeta {
   if ((row.status ?? 'Active') === 'Active' && row.effectiveState && row.isActionable === false) return REVALIDATION_REQUIRED;
+  // Technical events and legacy rows have no Final Action state: the server says when the latest EOD did not confirm them.
+  if ((row.status ?? 'Active') === 'Active' && row.revalidationRequired) return REVALIDATION_REQUIRED;
   return signalStatusMeta(row.status);
 }
+
+/** Category of a tracker row. A missing kind is Legacy: it is never inferred from the signal type, role or current state. */
+export type SignalKindView = { label: string; short: string; cls: string; tip: string };
+
+export function signalKindView(row: Pick<SignalAuditRow, 'recordKind'>): SignalKindView {
+  switch (row.recordKind) {
+    case 'TechnicalEvent':
+      return {
+        label: 'Technical Event',
+        short: 'Event',
+        cls: 'kind-event',
+        tip: 'An objective market event. It does not depend on your Investment Role or holdings and is not a recommendation.',
+      };
+    case 'Recommendation':
+      return {
+        label: 'Investment Recommendation',
+        short: 'Recommendation',
+        cls: 'kind-rec',
+        tip: 'A portfolio-aware recommendation from the FINAL ACTION engine.',
+      };
+    default:
+      return {
+        label: 'Legacy',
+        short: 'Legacy',
+        cls: 'kind-legacy',
+        tip: 'Recorded before technical events and recommendations were distinguished. Its category is not guessed.',
+      };
+  }
+}
+
+export function signalKindLabel(row: Pick<SignalAuditRow, 'recordKind'>): string {
+  return signalKindView(row).label;
+}
+
+export const isTechnicalEvent = (row: Pick<SignalAuditRow, 'recordKind'>): boolean => row.recordKind === 'TechnicalEvent';
+
+export const SIGNAL_KIND_FILTER_OPTIONS: { value: SignalRecordKindFilter; label: string }[] = [
+  { value: 'All', label: 'All' },
+  { value: 'TechnicalEvent', label: 'Technical Events' },
+  { value: 'Recommendation', label: 'Investment Recommendations' },
+  { value: 'Legacy', label: 'Legacy' },
+];
 
 /** Status filter options. "All" is a filter, not a lifecycle status. Values are exactly what the API accepts. */
 export const SIGNAL_STATUS_FILTER_OPTIONS: { value: SignalStatusFilter; label: string }[] = [

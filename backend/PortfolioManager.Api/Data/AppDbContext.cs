@@ -50,6 +50,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<AutomationNotificationRecord> AutomationNotificationRecords => Set<AutomationNotificationRecord>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<SignalAuditEvent> SignalAuditEvents => Set<SignalAuditEvent>();
+    public DbSet<TechnicalStatusHistory> TechnicalStatusHistories => Set<TechnicalStatusHistory>();
     public DbSet<TradeEpisode> TradeEpisodes => Set<TradeEpisode>();
     public DbSet<RiskPlan> RiskPlans => Set<RiskPlan>();
     public DbSet<BrokerStopRecord> BrokerStopRecords => Set<BrokerStopRecord>();
@@ -539,6 +540,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasIndex(e => new { e.UserId, e.Symbol, e.SignalType, e.Source }).IsUnique()
                 .HasFilter("[EpisodeEndedDate] IS NULL").HasDatabaseName("UX_SignalAuditEvents_OpenIdentity");
             entity.HasIndex(e => new { e.UserId, e.Status });
+            entity.Property(e => e.RecordKind).HasMaxLength(20);
+            entity.Property(e => e.ConfirmedSessionDate).HasColumnType("date");
+            entity.HasIndex(e => new { e.UserId, e.RecordKind, e.Status }).HasDatabaseName("IX_SignalAuditEvents_UserId_RecordKind_Status");
+        });
+
+        modelBuilder.Entity<TechnicalStatusHistory>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.AnalysisSymbol).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.SessionDate).HasColumnType("date");
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Price).HasColumnType("decimal(18,6)");
+            entity.Property(e => e.Reason).HasMaxLength(500);
+            entity.Property(e => e.CapturedAtUtc).HasColumnType("datetime2(3)");
+            // Deterministic identity: one observation per user, normalized symbol and completed session.
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.SessionDate }).IsUnique()
+                .HasDatabaseName("UX_TechnicalStatusHistory_UserSymbolSession");
         });
 
         modelBuilder.Entity<PortfolioItem>(entity =>

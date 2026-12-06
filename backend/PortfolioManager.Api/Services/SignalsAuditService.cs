@@ -58,7 +58,9 @@ public sealed record SignalsAuditQuery(
     bool IncludeUnaudited = false,
     string? Status = null,
     /// <summary>The page loads effectiveness separately; it sets this false so the summary skips that calculation.</summary>
-    bool IncludeEffectiveness = true);
+    bool IncludeEffectiveness = true,
+    /// <summary>All | TechnicalEvent | Recommendation | Legacy (rows with no recorded kind).</summary>
+    string? RecordKind = null);
 
 /// <summary>Per-pass context for the lifecycle-aware capture.</summary>
 public sealed record CaptureOptions(bool IsEodPass, bool EvaluationComplete = true, DateTime? RunStartedUtc = null);
@@ -277,9 +279,10 @@ public sealed class SignalsAuditService(
             var closed = 0;
 
             // â”€â”€ Priority Candidates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            // Priority Candidate capture is retired (#28): a score-based opportunity is not a recommendation. Only already-open
+            // historical episodes are reconciled below so they close or revalidate as before; none is ever created.
             var activePc = events.Where(e => e.SignalType == SignalTypeCatalog.PriorityCandidateKey && e.EpisodeEndedDate is null)
                 .ToDictionary(e => e.Symbol.ToUpperInvariant());
-            // Disabled policy: capture stops and open episodes close; history stays untouched.
             var qualifying = settings.PriorityEnabled
                 ? candidates.Where(s => s.TotalScore > settings.PriorityThreshold && s.CurrentPrice > 0m
                                         && eligible.Contains(s.Symbol.ToUpperInvariant()))
@@ -301,20 +304,6 @@ public sealed class SignalsAuditService(
             var pcBaseline = initializing
                 ? []
                 : settings.BaselineSymbols.Select(s => s.ToUpperInvariant()).Where(qualifying.ContainsKey).ToHashSet();
-            var facts = await LoadTechnicalFactsAsync(userId, ct);
-            foreach (var (symbol, score) in qualifying)
-            {
-                if (activePc.ContainsKey(symbol) || pcBaseline.Contains(symbol)) continue;
-                var fa = snapshot.Watchlist.FirstOrDefault(r => r.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase));
-                var ev = await NewEventAsync(userId, events, SignalTypeCatalog.PriorityCandidate, score.Symbol, today,
-                    score.CurrentPrice, score.AnalysisCurrency, score.HoldingRole, SignalSources.Watchlist,
-                    score.TotalScore, PriorityRuleVersion, BuildPriorityContext(score, facts.GetValueOrDefault(symbol), fa), ct,
-                    origin: eventOrigin);
-                db.SignalAuditEvents.Add(ev);
-                events.Add(ev);
-                created++;
-            }
-
             var prunedPcBaseline = pcBaseline.OrderBy(s => s).ToList();
 
             // â”€â”€ Final Actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -360,10 +349,12 @@ public sealed class SignalsAuditService(
 
                 var audited = enabledIds.Contains(r.FinalActionId);
                 var actionable = DecisionEligibility.IsActionable(r);
+                // Authoritative gate (#28): only an actionable decision may ever become a recommendation record, whatever the
+                // user's audited list says. The list only decides whether the record counts in performance analytics.
+                if (!actionable) continue;
                 var pair = Pair(r.Symbol, r.FinalActionId);
                 var suppressed = audited && faBaseline.Contains(pair);
                 var asAudited = audited && !suppressed;
-                if (!asAudited && !actionable) continue;
 
                 var origin = asAudited
                     ? eventOrigin
@@ -373,6 +364,7 @@ public sealed class SignalsAuditService(
                 var ev = await NewEventAsync(userId, events, type, r.Symbol, today, r.AnalysisPrice, r.AnalysisCurrency, r.Role,
                     r.Source, null, FinalActionRuleVersion, BuildFinalActionContext(r), ct, r.AnalysisTicker, origin);
                 ev.PerformanceAudited = asAudited;
+                ev.RecordKind = SignalRecordKinds.Recommendation;
                 if (passOk) ev.LastValidatedAtUtc = nowUtc;
                 db.SignalAuditEvents.Add(ev);
                 events.Add(ev);
@@ -754,7 +746,7 @@ public sealed class SignalsAuditService(
             case "lifecyclestatus":
             case "status":
                 // Sorts by the label the grid shows: Revalidation Required is its own group, legacy Superseded reads as Invalidated.
-                return By(e => e.Status == SignalStatuses.Active && e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix)
+                return By(e => e.Status == SignalStatuses.Active
                         && (e.LastValidatedAtUtc == null
                             || e.LastValidatedAtUtc < (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse))
                         ? "Revalidation Required"
@@ -780,7 +772,7 @@ public sealed class SignalsAuditService(
         // Initial-baseline records are not genuine transitions, so they stay out of effectiveness unless asked for.
         var statRows = (query.IncludeBaselineInStats || string.Equals(query.Origin, SignalOrigins.InitialBaseline, StringComparison.OrdinalIgnoreCase)
             ? rows
-            : rows.Where(r => r.Origin != SignalOrigins.InitialBaseline)).Where(r => r.PerformanceAudited).ToList();
+            : rows.Where(r => r.Origin != SignalOrigins.InitialBaseline)).Where(r => r.PerformanceAudited && r.RecordKind != SignalRecordKinds.TechnicalEvent).ToList();
         var effectiveness = !query.IncludeEffectiveness ? [] : statRows.GroupBy(r => r.SignalType).Select(g =>
         {
             var def = SignalTypeCatalog.Find(g.Key);
@@ -810,7 +802,10 @@ public sealed class SignalsAuditService(
             rows.Count(r => SignalMyActions.IsFollowed(r.MyAction)),
             open.Count(r => r.MyAction == SignalMyActions.Pending),
             effectiveness,
-            rows.Count, MaxEvaluatedRows, total > rows.Count);
+            rows.Count, MaxEvaluatedRows, total > rows.Count,
+            open.Count(r => r.RecordKind == SignalRecordKinds.TechnicalEvent && !r.RevalidationRequired),
+            open.Count(r => r.RecordKind == SignalRecordKinds.Recommendation),
+            open.Count(r => r.RecordKind is null));
     }
 
     private const int EffectivenessBatchSize = 1000;
@@ -831,6 +826,8 @@ public sealed class SignalsAuditService(
         }
     }
 
+    private static string KindKey(string? kind) => kind ?? SignalRecordKinds.Legacy;
+
     private sealed class EffectivenessAccumulator
     {
         public int Eligible, Overlapping, N5, N20, N1M, Favourable, Actioned;
@@ -846,10 +843,11 @@ public sealed class SignalsAuditService(
     {
         var all = await db.SignalAuditEvents.AsNoTracking()
             .Where(e => e.UserId == userId && e.PerformanceAudited)
-            .Select(e => new { e.Id, e.Symbol, e.Direction, e.SignalDate })
+            .Select(e => new { e.Id, e.Symbol, e.Direction, e.SignalDate, Kind = e.RecordKind ?? "" })
             .ToListAsync(ct);
         var overlapping = new HashSet<long>();
-        foreach (var group in all.GroupBy(e => (Symbol: e.Symbol.ToUpperInvariant(), e.Direction)))
+        // Technical Events and recommendations never overlap each other: each kind is compared only with its own history.
+        foreach (var group in all.GroupBy(e => (Symbol: e.Symbol.ToUpperInvariant(), e.Direction, e.Kind)))
         {
             var ordered = group.OrderBy(e => e.SignalDate).ThenBy(e => e.Id).ToList();
             var exchange = TradingCalendar.ExchangeFor(group.Key.Symbol);
@@ -880,10 +878,16 @@ public sealed class SignalsAuditService(
         if (!string.IsNullOrWhiteSpace(query.Source) && !query.Source.Equals("All", StringComparison.OrdinalIgnoreCase))
             cohort = cohort.Where(e => e.Source == query.Source);
         if (query.Role is { Length: > 0 }) cohort = cohort.Where(e => e.Role != null && query.Role.Contains(e.Role));
+        if (!string.IsNullOrWhiteSpace(query.RecordKind) && !query.RecordKind.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            if (query.RecordKind.Equals(SignalRecordKinds.Legacy, StringComparison.OrdinalIgnoreCase)) cohort = cohort.Where(e => e.RecordKind == null);
+            else if (query.RecordKind is SignalRecordKinds.TechnicalEvent or SignalRecordKinds.Recommendation) cohort = cohort.Where(e => e.RecordKind == query.RecordKind);
+            else throw new ArgumentException("RecordKind must be All, TechnicalEvent, Recommendation or Legacy.");
+        }
 
         var overlapIds = await OverlappingEventIdsAsync(userId, ct);
         var series = new Dictionary<string, IReadOnlyList<MarketDailyClose>?>();
-        var byType = new Dictionary<string, EffectivenessAccumulator>();
+        var byType = new Dictionary<(string Kind, string Type), EffectivenessAccumulator>();
         long lastId = 0;
         int cohortEvents = 0, withPrice = 0, noPrice = 0, overlapping = 0, batches = 0;
         var complete = true;
@@ -915,7 +919,8 @@ public sealed class SignalsAuditService(
                 cohortEvents++;
                 if (r.Return5D.Status == SignalReturnCalculator.NotAvailable) noPrice++; else withPrice++;
 
-                var acc = byType.TryGetValue(e.SignalType, out var existing) ? existing : byType[e.SignalType] = new();
+                var acc = byType.TryGetValue((KindKey(e.RecordKind), e.SignalType), out var existing)
+                    ? existing : byType[(KindKey(e.RecordKind), e.SignalType)] = new();
                 acc.Eligible++;
                 if (overlapIds.Contains(e.Id)) { acc.Overlapping++; overlapping++; }
                 if (SignalMyActions.IsFollowed(e.MyAction)) acc.Actioned++;
@@ -923,7 +928,9 @@ public sealed class SignalsAuditService(
                 if (r.Return20D.Pct is { } p20)
                 {
                     acc.N20++; acc.Sum20 += p20;
-                    var direction = SignalTypeCatalog.Find(e.SignalType)?.Direction ?? SignalDirections.Neutral;
+                    // Technical Events have no defined success criteria (#28): raw returns only, never a favourability result.
+                    var direction = SignalRecordKinds.IsTechnical(e.RecordKind) ? SignalDirections.Neutral
+                        : SignalTypeCatalog.Find(e.SignalType)?.Direction ?? SignalDirections.Neutral;
                     if (direction == SignalDirections.Buy ? p20 > 0m : direction == SignalDirections.Sell && p20 < 0m) acc.Favourable++;
                 }
                 if (r.Return1M.Pct is { } p1) { acc.N1M++; acc.Sum1M += p1; }
@@ -935,20 +942,20 @@ public sealed class SignalsAuditService(
 
         var rows = byType.Select(kv =>
         {
-            var def = SignalTypeCatalog.Find(kv.Key);
-            var direction = def?.Direction ?? SignalDirections.Neutral;
+            var def = SignalTypeCatalog.Find(kv.Key.Type);
+            var direction = kv.Key.Kind == SignalRecordKinds.TechnicalEvent ? SignalDirections.Neutral : def?.Direction ?? SignalDirections.Neutral;
             var sign = direction == SignalDirections.Buy ? 1 : direction == SignalDirections.Sell ? -1 : 0;
             var a = kv.Value;
             var raw5 = Mean(a.Sum5, a.N5);
             var raw20 = Mean(a.Sum20, a.N20);
             var raw1 = Mean(a.Sum1M, a.N1M);
             return new SignalEffectivenessResultRowDto(
-                kv.Key, def?.Label ?? kv.Key, direction, sign != 0, a.Eligible, a.Overlapping,
+                kv.Key.Type, def?.Label ?? kv.Key.Type, direction, sign != 0, a.Eligible, a.Overlapping,
                 a.N5, raw5, Signed(raw5, sign), a.N20, raw20, Signed(raw20, sign), a.N1M, raw1, Signed(raw1, sign),
                 sign == 0 ? 0 : a.N20,
                 sign == 0 || a.N20 == 0 ? null : Math.Round(a.Favourable * 100m / a.N20, 1),
-                a.Actioned);
-        }).OrderBy(r => r.Label, StringComparer.Ordinal).ThenBy(r => r.SignalType, StringComparer.Ordinal).ToList();
+                a.Actioned, kv.Key.Kind);
+        }).OrderBy(r => r.RecordKind, StringComparer.Ordinal).ThenBy(r => r.Label, StringComparer.Ordinal).ThenBy(r => r.SignalType, StringComparer.Ordinal).ToList();
 
         string? note = null;
         if (!complete)
@@ -993,6 +1000,8 @@ public sealed class SignalsAuditService(
     {
         var ev = await db.SignalAuditEvents.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId, ct);
         if (ev is null) return null;
+        // A Technical Event is an objective market event, not an order intent: it has no transaction to link.
+        if (SignalRecordKinds.IsTechnical(ev.RecordKind)) return [];
 
         var wantType = ev.Direction == SignalDirections.Sell ? "CLOSE" : "OPEN";
         var from = ev.SignalDate.AddDays(-1).ToDateTime(TimeOnly.MinValue);
@@ -1030,6 +1039,8 @@ public sealed class SignalsAuditService(
 
         var ev = await db.SignalAuditEvents.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId, ct);
         if (ev is null) return null;
+        if (SignalRecordKinds.IsTechnical(ev.RecordKind))
+            throw new ArgumentException("My Action does not apply to a Technical Event.");
 
         int? link = null;
         if (SignalMyActions.IsFollowed(request.MyAction) && request.LinkedTransactionId is int txId)
@@ -1062,6 +1073,8 @@ public sealed class SignalsAuditService(
         if (note is { Length: > MaxNoteLength }) throw new ArgumentException($"Note cannot exceed {MaxNoteLength} characters.");
         var ev = await db.SignalAuditEvents.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId, ct);
         if (ev is null) return null;
+        if (SignalRecordKinds.IsTechnical(ev.RecordKind))
+            throw new ArgumentException("A Technical Event cannot be dismissed; it closes only when its technical condition ends.");
         if (!RecommendationLifecycle.TryTransition(ev, SignalStatuses.Dismissed, string.IsNullOrWhiteSpace(note) ? "Dismissed by investor" : note.Trim(),
                 TorontoToday(), DateTime.UtcNow))
             throw new ArgumentException($"Only an Active recommendation can be dismissed (current status: {ev.Status}).");
@@ -1097,19 +1110,19 @@ public sealed class SignalsAuditService(
         var statusFilter = q.Status ?? "";
         if (statusFilter.Equals("Active", StringComparison.OrdinalIgnoreCase) || statusFilter.Equals("RevalidationRequired", StringComparison.OrdinalIgnoreCase))
         {
-            // Active = recommendations the latest completed session confirmed; the rest of the open set is Revalidation Required.
+            // Active = open rows the latest completed session confirmed (recommendations, technical events and legacy rows alike);
+            // the rest of the open set is Revalidation Required.
             var c = await ConfirmationAsync(userId, ct);
-            var prefix = SignalTypeCatalog.FinalActionPrefix;
             if (statusFilter.Equals("Active", StringComparison.OrdinalIgnoreCase))
                 query = query.Where(e => e.Status == SignalStatuses.Active
-                    && (!e.SignalType.StartsWith(prefix)
-                        || (e.LastValidatedAtUtc != null
-                            && e.LastValidatedAtUtc >= (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse))));
+                    && e.LastValidatedAtUtc != null
+                    && e.LastValidatedAtUtc >= (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse));
             else
-                query = query.Where(e => e.Status == SignalStatuses.Active && e.SignalType.StartsWith(prefix)
+                query = query.Where(e => e.Status == SignalStatuses.Active
                     && (e.LastValidatedAtUtc == null
                         || e.LastValidatedAtUtc < (e.Symbol.EndsWith(".TO") || e.Symbol.EndsWith(".V") || e.Symbol.EndsWith(".CN") ? c.Tsx : c.Nyse)));
-        }        else if (statusFilter.Equals("Open", StringComparison.OrdinalIgnoreCase))
+        }
+        else if (statusFilter.Equals("Open", StringComparison.OrdinalIgnoreCase))
             query = query.Where(e => e.Status == SignalStatuses.Active);
         else if (statusFilter.Equals("Closed", StringComparison.OrdinalIgnoreCase))
             query = query.Where(e => e.Status != SignalStatuses.Active);
@@ -1124,6 +1137,13 @@ public sealed class SignalsAuditService(
             query = query.Where(e => e.Symbol.ToUpper().Contains(t));
         }
         if (q.SignalType is { Length: > 0 }) query = query.Where(e => q.SignalType.Contains(e.SignalType));
+        if (!string.IsNullOrWhiteSpace(q.RecordKind) && !q.RecordKind.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            if (q.RecordKind.Equals(SignalRecordKinds.Legacy, StringComparison.OrdinalIgnoreCase)) query = query.Where(e => e.RecordKind == null);
+            else if (q.RecordKind.Equals(SignalRecordKinds.TechnicalEvent, StringComparison.OrdinalIgnoreCase)) query = query.Where(e => e.RecordKind == SignalRecordKinds.TechnicalEvent);
+            else if (q.RecordKind.Equals(SignalRecordKinds.Recommendation, StringComparison.OrdinalIgnoreCase)) query = query.Where(e => e.RecordKind == SignalRecordKinds.Recommendation);
+            else throw new ArgumentException("RecordKind must be All, TechnicalEvent, Recommendation or Legacy.");
+        }
         if (!string.IsNullOrWhiteSpace(q.Source) && !q.Source.Equals("All", StringComparison.OrdinalIgnoreCase))
             query = query.Where(e => e.Source == q.Source);
         if (q.Role is { Length: > 0 }) query = query.Where(e => e.Role != null && q.Role.Contains(e.Role));
@@ -1157,6 +1177,9 @@ public sealed class SignalsAuditService(
             ? await EvaluationStatusReader.ReadAsync(db, userId, nowUtc, ct)
             : EvaluationStatus.Unknown;
         var cachedSnapshot = finalActions.TryGetCached(userId);
+        // Rows with no Final Action state (technical events, legacy rows) are confirmed only by their stored EOD validation.
+        var confirmation = events.Any(e => e.Status == SignalStatuses.Active && !e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix, StringComparison.Ordinal))
+            ? await ConfirmationAsync(userId, ct) : null;
         var quotes = await LoadCachedQuotesAsync(userId, ct);
         var linkIds = events.Where(e => e.LinkedTransactionId is not null).Select(e => e.LinkedTransactionId!.Value).Distinct().ToList();
         var linkedTx = linkIds.Count == 0
@@ -1198,7 +1221,11 @@ public sealed class SignalsAuditService(
                 effective?.Status.State.ToString(), effective?.Status.IsActionable, effective?.EvidenceHealth,
                 effective?.DataAsOf?.ToString("yyyy-MM-dd"), effective?.Codes, e.StatusChangedAtUtc,
                 current.Price, current.Currency, current.AsOfUtc, current.Source, current.Status,
-                referencePrice > 0m ? referencePrice : null, currency, e.AnalysisSymbol);
+                referencePrice > 0m ? referencePrice : null, currency, e.AnalysisSymbol,
+                e.RecordKind, e.ConfirmedSessionDate?.ToString("yyyy-MM-dd"),
+                stored is null && confirmation is { } c && e.Status == SignalStatuses.Active
+                    && (e.LastValidatedAtUtc is null
+                        || e.LastValidatedAtUtc < (TradingCalendar.ExchangeFor(e.Symbol) == MarketExchange.Tsx ? c.Tsx : c.Nyse)));
         }).ToList();
     }
 

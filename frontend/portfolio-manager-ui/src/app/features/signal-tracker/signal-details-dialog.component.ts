@@ -8,7 +8,7 @@ import { SignalHorizon } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { SignalsAuditStore } from '../../core/store/signals-audit.store';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
-import { signalEvidenceSummary, signalEvidenceWarning, signalLifecycleMeta } from './signal-status';
+import { isTechnicalEvent, signalEvidenceSummary, signalEvidenceWarning, signalKindView, signalLifecycleMeta } from './signal-status';
 
 export interface SignalDetailsDialogData {
   id: number;
@@ -99,6 +99,12 @@ export class SignalDetailsDialogComponent {
   protected readonly evidenceSummary = signalEvidenceSummary;
   protected readonly evidenceWarning = signalEvidenceWarning;
   protected readonly stateLabel = stateLabel;
+  protected readonly kindView = signalKindView;
+  protected readonly isTechnical = isTechnicalEvent;
+
+  protected listText(value: unknown): string {
+    return Array.isArray(value) && value.length > 0 ? value.join('; ') : 'None';
+  }
 
   protected reasons(codes: string[] | null | undefined): string {
     return (codes ?? []).map(describeReasonCode).join('; ') || 'None';

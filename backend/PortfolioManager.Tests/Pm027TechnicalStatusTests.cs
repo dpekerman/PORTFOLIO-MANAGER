@@ -214,4 +214,40 @@ public sealed class Pm027TechnicalStatusTests
         Assert.Equal(roles["SWING.TO"], rows.Single(r => r.Symbol == "SWING.TO").Role);
         Assert.All(rows, r => Assert.False(string.IsNullOrEmpty(r.FinalAction)));
     }
+
+    [Fact]
+    public async Task PortfolioRows_CarryTheSameRoleNeutralTechnicalStatus_AsTheWatchlist_ForAnyHoldingRole()
+    {
+        var expected = TradingCalendar.LastCompletedSession(DateTime.UtcNow, TradingCalendar.ExchangeFor("HELDA.TO", null));
+        RsiScanResult Scan(string symbol) => Neutral(symbol, s =>
+        {
+            s.TradingDate = expected;
+            s.PriceStructure = Structure("RESISTANCE", "BREAKOUT_CONFIRMED");
+        });
+        PortfolioSummaryDto Held(int id, string symbol, string role) => new(
+            new PortfolioItemDto(id, symbol, symbol, 10m, 50m, "", "", false, false, null, DateTime.UtcNow.AddDays(-30),
+                "OPEN", "TFSA_D_TD", DateTime.UtcNow.AddDays(-30), null, null, role, null, null, null),
+            new StockQuote { Symbol = symbol, CurrentPrice = 100m },
+            PriceStructureResult.None);
+
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.WatchlistItems.Add(new WatchlistItem { UserId = "u", Symbol = "WATCH.TO", Role = "Core" });
+        var held = new[] { Held(1, "HELDA.TO", "Core"), Held(2, "HELDB.TO", "Speculative") };
+        db.PortfolioSnapshots.Add(new PortfolioSnapshot { UserId = "u", SnapshotJson = JsonSerializer.Serialize(held, new JsonSerializerOptions(JsonSerializerDefaults.Web)) });
+        await db.SaveChangesAsync();
+        var service = new FinalActionService(db, new FakeScanner(new[] { "WATCH.TO", "HELDA.TO", "HELDB.TO" }.Select(Scan).ToArray()),
+            new PortfolioSnapshotService(db, NullLogger<PortfolioSnapshotService>.Instance),
+            new MemoryCache(new MemoryCacheOptions()), NullLogger<FinalActionService>.Instance);
+
+        var snapshot = (await service.EvaluateAsync("u", fresh: true)).Snapshot;
+
+        Assert.Equal(2, snapshot.Portfolio.Count);
+        var watch = snapshot.Watchlist.Single().TechnicalStatus!;
+        Assert.All(snapshot.Portfolio, r =>
+        {
+            Assert.Equal(watch.Status, r.TechnicalStatus?.Status);
+            Assert.Equal(watch.Reason, r.TechnicalStatus!.Reason);
+            Assert.Equal(watch.DataSession, r.TechnicalStatus.DataSession);
+        });
+    }
 }

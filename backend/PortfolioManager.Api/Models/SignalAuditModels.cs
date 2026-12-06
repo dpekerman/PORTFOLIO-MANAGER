@@ -60,6 +60,43 @@ public class SignalAuditEvent
     public DateTime? LastValidatedAtUtc { get; set; }
     /// <summary>Counts in performance analytics only. Never affects Action Center eligibility.</summary>
     public bool PerformanceAudited { get; set; } = true;
+
+    /// <summary>TechnicalEvent | Recommendation (see <see cref="SignalRecordKinds"/>). Null = Legacy / unclassified: never inferred.</summary>
+    public string? RecordKind { get; set; }
+    /// <summary>Completed market session in which a Technical Event was confirmed. Null for recommendations and legacy rows; never back-filled.</summary>
+    public DateOnly? ConfirmedSessionDate { get; set; }
+}
+
+/// <summary>What a tracker row represents. Distinct from <see cref="SignalCategories"/>, which classifies the action (Entry / TrimExit / Advisory).</summary>
+public static class SignalRecordKinds
+{
+    public const string TechnicalEvent = "TechnicalEvent";
+    public const string Recommendation = "Recommendation";
+    /// <summary>Query-only value selecting rows whose kind is null.</summary>
+    public const string Legacy = "Legacy";
+
+    public static bool IsTechnical(string? kind) => kind == TechnicalEvent;
+}
+
+/// <summary>
+/// One role-neutral technical observation of a symbol for one completed market session (one row per user, symbol, session).
+/// Holds no portfolio, role or allocation information, so a symbol in several app contexts has a single history.
+/// </summary>
+public class TechnicalStatusHistory
+{
+    public long Id { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    /// <summary>Normalized (upper-case) trading ticker.</summary>
+    public string Symbol { get; set; } = string.Empty;
+    public string AnalysisSymbol { get; set; } = string.Empty;
+    /// <summary>The completed EOD session the evidence belongs to.</summary>
+    public DateOnly SessionDate { get; set; }
+    /// <summary>A <c>TechnicalStatuses</c> value; never DataUnavailable (those observations are not recorded).</summary>
+    public string Status { get; set; } = string.Empty;
+    public decimal? Price { get; set; }
+    public string? Reason { get; set; }
+    public string? IndicatorsJson { get; set; }
+    public DateTime CapturedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
 public static class SignalStatuses
@@ -136,6 +173,8 @@ public static class SignalSources
 {
     public const string Portfolio = "Portfolio";
     public const string Watchlist = "Watchlist";
+    /// <summary>Role-neutral source of Technical Events: independent of holding status and Investment Role.</summary>
+    public const string TechnicalAnalysis = "TechnicalAnalysis";
 }
 
 public static class SignalMyActions
@@ -144,6 +183,8 @@ public static class SignalMyActions
     public const string Actioned = "Actioned";
     public const string Partial = "Partial";
     public const string NotActioned = "Not Actioned";
+    /// <summary>Technical Events are objective market events: the investor does not accept or reject them.</summary>
+    public const string NotApplicable = "N/A";
 
     public static readonly IReadOnlyList<string> All = [Pending, Actioned, Partial, NotActioned];
 
@@ -169,8 +210,8 @@ public sealed record SignalTypeDefinition(string Key, string Label, string Categ
 
 /// <summary>
 /// Single backend catalog of auditable signal types. Category/direction metadata lives here so
-/// dashboard analytics never infer meaning from names. Final Action types are added here when
-/// Final Action capture ships (the Final Action engine currently runs only in the Angular app).
+/// dashboard analytics never infer meaning from names. Final Action types resolve through
+/// <see cref="Services.FinalAction.FinalActionCatalog"/> (<c>FA:</c> prefix); Technical Events use <c>TE:</c>.
 /// </summary>
 public static class SignalTypeCatalog
 {
@@ -179,7 +220,22 @@ public static class SignalTypeCatalog
     public static readonly SignalTypeDefinition PriorityCandidate = new(
         PriorityCandidateKey, "Priority Candidate", SignalCategories.Entry, SignalDirections.Buy);
 
-    public static IReadOnlyList<SignalTypeDefinition> All { get; } = [PriorityCandidate];
+    /// <summary>Prefix of Technical Event signal types: <c>TE:&lt;key&gt;</c>.</summary>
+    public const string TechnicalEventPrefix = "TE:";
+    public const string BullishConfirmationKey = TechnicalEventPrefix + "BULLISH_CONFIRMATION";
+    public const string BearishTrendDamageKey = TechnicalEventPrefix + "BEARISH_TREND_DAMAGE";
+
+    // Direction describes the objective technical direction. It is never an order intent and is not used to score success.
+    public static readonly SignalTypeDefinition BullishConfirmation = new(
+        BullishConfirmationKey, "Bullish Confirmation", SignalCategories.Advisory, SignalDirections.Buy);
+    public static readonly SignalTypeDefinition BearishTrendDamage = new(
+        BearishTrendDamageKey, "Bearish / Trend Damage", SignalCategories.Advisory, SignalDirections.Sell);
+
+    public static IReadOnlyList<SignalTypeDefinition> TechnicalEvents { get; } = [BullishConfirmation, BearishTrendDamage];
+
+    public static bool IsTechnicalEvent(string key) => key.StartsWith(TechnicalEventPrefix, StringComparison.Ordinal);
+
+    public static IReadOnlyList<SignalTypeDefinition> All { get; } = [PriorityCandidate, BullishConfirmation, BearishTrendDamage];
 
     /// <summary>Prefix of Final Action signal types: <c>FA:&lt;canonical action id&gt;</c>.</summary>
     public const string FinalActionPrefix = "FA:";
@@ -325,7 +381,12 @@ public sealed record SignalAuditRowDto(
     string CurrentPriceStatus = "Unavailable",
     decimal? PerformanceReferencePrice = null,
     string? PerformanceCurrency = null,
-    string? AnalysisSymbol = null);
+    string? AnalysisSymbol = null,
+    /// <summary>TechnicalEvent | Recommendation; null = Legacy / unclassified.</summary>
+    string? RecordKind = null,
+    string? ConfirmedSessionDate = null,
+    /// <summary>Active but not confirmed by the latest completed EOD evaluation (technical events and legacy rows; recommendations use EffectiveState).</summary>
+    bool RevalidationRequired = false);
 
 public sealed record SignalAuditPagedResponse(
     IReadOnlyList<SignalAuditRowDto> Items,
@@ -364,7 +425,11 @@ public sealed record SignalAuditSummaryDto(
     /// <summary>KPIs and effectiveness are computed over the newest Evaluated rows; Total is the exact matching count.</summary>
     int Evaluated = 0,
     int EvaluationLimit = 5000,
-    bool Partial = false);
+    bool Partial = false,
+    /// <summary>Open rows per record kind (technical events are objective market events, not recommendations).</summary>
+    int OpenTechnicalEvents = 0,
+    int OpenRecommendations = 0,
+    int OpenLegacy = 0);
 
 /// <summary>Query for the historical effectiveness view. Deliberately has no ticker, date, status or My Action filter.</summary>
 public sealed record SignalEffectivenessQuery(
@@ -372,7 +437,8 @@ public sealed record SignalEffectivenessQuery(
     string[]? SignalType = null,
     string? Source = null,
     string[]? Role = null,
-    bool IncludeBaselineInStats = false);
+    bool IncludeBaselineInStats = false,
+    string? RecordKind = null);
 
 /// <summary>
 /// One signal type in the effectiveness table. Raw returns are the stock's price change after the signal; the
@@ -397,7 +463,9 @@ public sealed record SignalEffectivenessResultRowDto(
     decimal? AdjustedAvg1M,
     int FavourableObservations,
     decimal? FavourablePct,
-    int ActionedCount);
+    int ActionedCount,
+    /// <summary>TechnicalEvent | Recommendation | Legacy. Kinds are aggregated separately and never blended.</summary>
+    string RecordKind = "Legacy");
 
 /// <summary>How complete the statistics are. Incomplete price coverage is reported, never hidden.</summary>
 public sealed record SignalEffectivenessCoverageDto(

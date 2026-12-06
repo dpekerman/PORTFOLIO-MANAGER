@@ -36,6 +36,7 @@ public sealed class EodAutomationOrchestratorService(
     ValueScreenerPersistenceService valueScreenerPersistence,
     IHostApplicationLifetime appLifetime,
     ISignalsAuditService signalsAudit,
+    ITechnicalEventProducer technicalEvents,
     ISymbolDataIssueService symbolIssues,
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
     ILogger<EodAutomationOrchestratorService> logger) : IEodAutomationOrchestratorService
@@ -252,13 +253,16 @@ public sealed class EodAutomationOrchestratorService(
             if (!complete)
                 logger.LogWarning("[EodAutomation] Evaluation incomplete (refresh {Refresh}, RSI {Rsi}); existing recommendations are preserved, none will be closed.",
                     log.RefreshStatus, log.RsiStatus);
-            var result = await signalsAudit.CaptureAsync(ownerId, snapshot,
+            var outcome = await new SignalCaptureCoordinator(signalsAudit, technicalEvents, db, logger).RunAsync(ownerId, snapshot,
                 new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: log.ActualStartUtc), ct);
-            logger.LogInformation("[EodAutomation] Signals Audit: {Created} new, {Closed} closed{Skipped}.",
-                result.Created, result.Closed, result.Skipped ? $" (skipped: {result.Reason})" : "");
-            // A skipped pass (no evaluation / no data) must not leave an old "complete" marker standing as an all-clear.
-            if (result.Skipped && result.Reason?.StartsWith("Duplicate", StringComparison.Ordinal) != true)
-                await signalsAudit.RecordEvaluationFailureAsync(ownerId, ct);
+            if (outcome.Failed)
+            {
+                // Reported on the run (PartialSuccess), never as a clean success. The partial-evaluation step keeps its
+                // retry meaning; otherwise the failure gets its own step.
+                log.ErrorStep ??= CaptureFailedStep;
+                log.ErrorMessage = Truncate(string.IsNullOrEmpty(log.ErrorMessage)
+                    ? outcome.FailureSummary! : $"{log.ErrorMessage} | {outcome.FailureSummary}", 2000);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -271,6 +275,7 @@ public sealed class EodAutomationOrchestratorService(
             catch (Exception markEx) { logger.LogWarning(markEx, "[EodAutomation] Could not record the failed evaluation."); }
         }
     }
+
 
     private async Task<IReadOnlySet<string>> RecordSymbolIssuesAsync(string ownerId, PortfolioManager.Api.Services.FinalAction.FinalActionSnapshotDto snapshot, CancellationToken ct)
     {
@@ -466,6 +471,8 @@ public sealed class EodAutomationOrchestratorService(
     /// in PortfolioManager.Api.csproj (same pattern already used elsewhere in this project).</summary>
     /// <summary>Marks a run where some symbols could not be evaluated: the run is PartialSuccess, not Success.</summary>
     internal const string PartialEvaluationStep = "FinalActionPartial";
+    /// <summary>One of the two EOD capture producers (recommendations / technical events) failed; the run is PartialSuccess.</summary>
+    internal const string CaptureFailedStep = "SignalCaptureFailed";
 
     internal static string DeriveOverallStatus(AutomationRunLog log)
     {
@@ -474,7 +481,7 @@ public sealed class EodAutomationOrchestratorService(
 
         if (log.RefreshStatus == AutomationStatuses.Failed || log.SnapshotStatus == AutomationStatuses.Failed)
             return AutomationStatuses.Failed;
-        if (log.RsiStatus == AutomationStatuses.NotObserved || log.ErrorStep == PartialEvaluationStep)
+        if (log.RsiStatus == AutomationStatuses.NotObserved || log.ErrorStep is PartialEvaluationStep or CaptureFailedStep)
             return AutomationStatuses.PartialSuccess;
         return AutomationStatuses.Success;
     }

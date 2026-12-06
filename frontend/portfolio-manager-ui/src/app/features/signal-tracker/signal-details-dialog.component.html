@@ -11,6 +11,10 @@
         <div><dt>Ticker</dt><dd>{{ r.symbol }}</dd></div>
         <div><dt>Role</dt><dd>{{ r.role || 'Not Available' }}</dd></div>
         <div><dt>Signal Type</dt><dd>{{ r.signalTypeLabel }}</dd></div>
+        <div><dt>Category</dt><dd [attr.title]="kindView(r).tip" data-testid="detail-kind">{{ kindView(r).label }}</dd></div>
+        @if (isTechnical(r)) {
+          <div><dt>Confirmed session</dt><dd>{{ text(r.confirmedSessionDate) }}</dd></div>
+        }
         <div><dt>Source</dt><dd>{{ r.source }}</dd></div>
         <div>
           <dt>Signal Date / Time</dt>
@@ -71,6 +75,19 @@
       </section>
     }
 
+    @if (isTechnical(r)) {
+      <section class="block" aria-label="Technical evidence" data-testid="technical-evidence">
+        <h3>Technical evidence</h3>
+        <dl class="grid">
+          <div><dt>Condition</dt><dd>{{ text(context()?.status) }}</dd></div>
+          <div><dt>Previous session</dt><dd>{{ text(context()?.previousStatus) }}</dd></div>
+          <div class="wide"><dt>Reason</dt><dd>{{ text(context()?.reason) }}</dd></div>
+          <div class="wide"><dt>Indicators</dt><dd>{{ listText(context()?.indicators) }}</dd></div>
+          <div class="wide"><dt>Conflicts</dt><dd>{{ listText(context()?.conflicts) }}</dd></div>
+        </dl>
+        <p class="muted">An objective market event: independent of your Investment Role, holdings and allocation. It is not a recommendation.</p>
+      </section>
+    } @else {
     <section class="block" aria-label="Score">
       <h3>Priority score &amp; breakdown</h3>
       @if (context()?.score; as sc) {
@@ -103,6 +120,7 @@
       </dl>
       <p class="hint">Only what was stored at capture is shown; nothing is rebuilt from today's indicators.</p>
     </section>
+    }
 
     <section class="block" aria-label="Performance since signal">
       <h3>Performance since signal</h3>
@@ -154,6 +172,7 @@
       </dl>
     </section>
 
+    @if (!isTechnical(r)) {
     <section class="block" aria-label="My action">
       <h3>My action</h3>
       <dl class="grid">
@@ -185,6 +204,7 @@
         </div>
       </dl>
     </section>
+    }
   }
 </mat-dialog-content>
 <mat-dialog-actions align="end">

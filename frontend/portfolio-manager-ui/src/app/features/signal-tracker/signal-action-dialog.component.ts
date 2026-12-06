@@ -61,7 +61,8 @@ export class SignalActionDialogComponent {
     { value: 'Pending', label: 'Pending', hint: 'No confirmed decision yet.' },
   ];
 
-  protected readonly myAction = signal<SignalMyAction>(this.row.myAction);
+  // The dialog is only opened for recommendations and legacy rows; a Technical Event's "N/A" never reaches it.
+  protected readonly myAction = signal<SignalMyAction>(this.row.myAction === 'N/A' ? 'Pending' : this.row.myAction);
   protected readonly note = signal('');
   protected readonly linkedTransactionId = signal<number | null>(this.row.linkedTransactionId);
   protected readonly saving = signal(false);

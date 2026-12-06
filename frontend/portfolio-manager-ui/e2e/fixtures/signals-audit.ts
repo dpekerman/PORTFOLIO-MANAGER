@@ -170,6 +170,39 @@ export const signalTypes = [
   { key: 'PRIORITY_CANDIDATE', label: 'Priority Candidate', category: 'Entry', direction: 'Buy' },
 ];
 
+/** #28: adds an open Technical Event (opt-in so older specs keep their rows). Role-neutral, My Action not applicable. */
+export function seedTechnicalEvent(): void {
+  signalState.rows.push(
+    baseRow({
+      id: 30,
+      symbol: 'ELVA.TO',
+      role: null,
+      signalType: 'TE:BEARISH_TREND_DAMAGE',
+      signalTypeLabel: 'Bearish / Trend Damage',
+      category: 'Advisory',
+      direction: 'Sell',
+      source: 'TechnicalAnalysis',
+      recordKind: 'TechnicalEvent',
+      confirmedSessionDate: '2026-12-02',
+      signalDate: isoDate(-3),
+      daysSince: 3,
+      signalPrice: 5.89,
+      score: null,
+      return5D: pending,
+      return20D: pending,
+      return1M: pending,
+      today: horizon(-1.2, 0),
+      myAction: 'N/A',
+      status: 'Active',
+      effectiveState: null,
+      isActionable: null,
+      evidenceHealth: null,
+      currentPrice: null,
+      currentPriceStatus: 'Unavailable',
+    }),
+  );
+}
+
 export function signalSummary(rows: Row[], largeTotal: number | null = null) {
   const followed = (r: Row) => r.myAction === 'Actioned' || r.myAction === 'Partial';
   return {
@@ -182,6 +215,9 @@ export function signalSummary(rows: Row[], largeTotal: number | null = null) {
     trimExit: 0,
     actioned: rows.filter(followed).length,
     pendingReview: rows.filter((r) => r.myAction === 'Pending').length,
+    openTechnicalEvents: rows.filter((r) => r['recordKind'] === 'TechnicalEvent' && (r['status'] ?? 'Active') === 'Active').length,
+    openRecommendations: rows.filter((r) => r['recordKind'] === 'Recommendation' && (r['status'] ?? 'Active') === 'Active').length,
+    openLegacy: rows.filter((r) => !r['recordKind'] && (r['status'] ?? 'Active') === 'Active').length,
     effectiveness: rows.length
       ? [
           {
@@ -304,7 +340,16 @@ export function signalDetail(row: Row) {
     note: row['hasNote'] ? 'Followed the score' : null,
     myActionUpdatedUtc: null,
     episodeEndedDate: null,
-    context: {
+    context: row['recordKind'] === 'TechnicalEvent'
+      ? {
+          observedSession: row['confirmedSessionDate'],
+          status: 'BearishTrendDamage',
+          previousStatus: 'NeutralConsolidating',
+          reason: 'Fibonacci Trend Damage: price is below the damage level.',
+          indicators: ['RSI 38.0', 'Trend: Waterfall / Falling Knife'],
+          conflicts: [],
+        }
+      : {
       score: { total: row['score'], portfolioNeed: 20, technical: 25, fundamental: 20, risk: 13, badge: 'HIGH_PRIORITY' },
       trendShift: 'Bullish Shift',
       rsi: 44.2,

@@ -635,6 +635,7 @@ public sealed class FinalActionService(
                 {
                     QuoteTimestampUtc = quoteUtc, QuoteFetchedAtUtc = quoteFetchedUtc, QuoteVerification = quoteUtc is null ? "Unavailable" : "Verified",
                     ExchangeBasis = Basis(holding.Item.Symbol, scan),
+                    TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment),
                 });
                 continue;
             }
@@ -660,6 +661,8 @@ public sealed class FinalActionService(
                     QuoteFetchedAtUtc = quoteFetchedUtc,
                     QuoteVerification = quoteUtc is null ? "Unavailable" : "Verified",
                     ExchangeBasis = Basis(holding.Item.Symbol, scan),
+                    // Role-neutral technical read (#28): the same classifier and evidence as the Watchlist, so a held symbol has one status.
+                    TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment),
                 });
         }
 

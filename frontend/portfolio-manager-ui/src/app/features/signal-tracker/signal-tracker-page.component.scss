@@ -35,9 +35,13 @@
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
   margin: 0 24px 16px;
+
+  @media (max-width: 1100px) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 
   @media (max-width: 900px) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -99,7 +103,9 @@
 .kpi-trim { --kpi-rgb: 220, 40, 40; }
 .kpi-actioned { --kpi-rgb: 126, 62, 190; }
 .kpi-pending { --kpi-rgb: 25, 118, 210; }
+.kpi-technical { --kpi-rgb: 0, 131, 143; }
 
+.kpi-technical,
 .kpi-priority,
 .kpi-entry,
 .kpi-trim,
@@ -584,6 +590,40 @@
 
 .act-pending {
   color: var(--mat-sys-on-surface-variant);
+}
+
+.act-na {
+  color: var(--mat-sys-on-surface-variant);
+  font-style: italic;
+}
+
+/* Technical Events use a neutral tint so they never read as a Buy / Sell recommendation. */
+.sig-event {
+  background: rgba(0, 131, 143, 0.14);
+  color: var(--mat-sys-on-surface);
+  border-color: rgba(0, 131, 143, 0.5);
+}
+
+.kind-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 20px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.kind-event {
+  border-color: rgba(0, 131, 143, 0.6);
+  color: #00838f;
+}
+
+.kind-rec {
+  border-color: rgba(25, 118, 210, 0.6);
+  color: #1976d2;
 }
 
 .record-btn {

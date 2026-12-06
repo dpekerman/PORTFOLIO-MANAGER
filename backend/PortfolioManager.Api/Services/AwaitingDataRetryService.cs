@@ -37,6 +37,7 @@ public sealed class AwaitingDataRetryService(
     AppDbContext db,
     IFinalActionService finalActions,
     ISignalsAuditService signalsAudit,
+    ITechnicalEventProducer technicalEvents,
     ISymbolDataIssueService symbolIssues,
     IAutomationRunCoordinator coordinator,
     ILogger<AwaitingDataRetryService> logger) : IAwaitingDataRetryService
@@ -164,18 +165,13 @@ public sealed class AwaitingDataRetryService(
             // Symbol-level problems (still awaiting) never make the pass incomplete: SignalsAudit already leaves exactly those
             // securities unconfirmed and lets every successfully evaluated one confirm or invalidate.
             var complete = EodAutomationOrchestratorService.IsEvaluationComplete(last);
-            try
-            {
-                // A retry does not refresh the portfolio snapshot, so freshness is judged against the refresh of the run it retries.
-                await signalsAudit.CaptureAsync(ownerId, snapshot,
-                    new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: last.RefreshStartedAtUtc ?? last.ActualStartUtc), ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "[AwaitingDataRetry] Signals Audit capture failed; the retry result is still recorded.");
-            }
+            var outcome = await new SignalCaptureCoordinator(signalsAudit, technicalEvents, db, logger).RunAsync(ownerId, snapshot,
+                new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: last.RefreshStartedAtUtc ?? last.ActualStartUtc), ct);
 
             var resolved = stillAwaiting.All(muted.Contains);
+            var clean = resolved && !outcome.Failed;
+            var message = resolved ? null : BuildPartialMessage(snapshot, published, muted);
+            if (outcome.Failed) message = message is null ? outcome.FailureSummary : $"{message} | {outcome.FailureSummary}";
             db.AutomationRunLogs.Add(new AutomationRunLog
             {
                 RunId = Guid.NewGuid(),
@@ -183,7 +179,7 @@ public sealed class AwaitingDataRetryService(
                 TriggerType = RetryTriggerType,
                 ActualStartUtc = startUtc,
                 CompletedAtUtc = DateTime.UtcNow,
-                OverallStatus = resolved ? AutomationStatuses.Success : AutomationStatuses.PartialSuccess,
+                OverallStatus = clean ? AutomationStatuses.Success : AutomationStatuses.PartialSuccess,
                 RefreshStatus = last.RefreshStatus,
                 RefreshStartedAtUtc = last.RefreshStartedAtUtc,
                 RefreshCompletedAtUtc = last.RefreshCompletedAtUtc,
@@ -197,13 +193,16 @@ public sealed class AwaitingDataRetryService(
                 SnapshotSource = last.SnapshotSource,
                 ValueScreenerStatus = last.ValueScreenerStatus,
                 ValueScreenerLastRunAtUtc = last.ValueScreenerLastRunAtUtc,
-                ErrorStep = resolved ? null : EodAutomationOrchestratorService.PartialEvaluationStep,
-                ErrorMessage = resolved ? null : BuildPartialMessage(snapshot, published, muted),
+                ErrorStep = clean ? null : resolved ? EodAutomationOrchestratorService.CaptureFailedStep : EodAutomationOrchestratorService.PartialEvaluationStep,
+                ErrorMessage = message,
                 OwnerUserId = ownerId,
                 MachineName = Environment.MachineName,
             });
             await db.SaveChangesAsync(ct);
 
+            if (outcome.Failed)
+                return new AwaitingDataRetryResultDto("CaptureFailed", published, stillAwaiting.Where(s => !muted.Contains(s)).ToList(),
+                    $"{outcome.FailureSummary}. It is re-derived on the next complete evaluation; existing records are unchanged.");
             return resolved
                 ? new AwaitingDataRetryResultDto("Resolved", published, [], $"All symbols evaluated; {published} holding(s) published.")
                 : new AwaitingDataRetryResultDto("StillAwaiting", published, stillAwaiting.Where(s => !muted.Contains(s)).ToList(),

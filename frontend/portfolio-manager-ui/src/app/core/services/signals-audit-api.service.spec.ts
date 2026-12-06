@@ -18,6 +18,7 @@ describe('SignalsAuditApiService effectiveness', () => {
     includeBaselineInStats: false,
     includeUnaudited: false,
     status: 'Open',
+    recordKind: 'All',
     from: '2026-10-27',
     to: '2026-10-27',
     sortBy: 'signalDate',
@@ -54,5 +55,24 @@ describe('SignalsAuditApiService effectiveness', () => {
     expect(p.get('includeBaselineInStats')).toBe('true');
     for (const key of ['ticker', 'from', 'to', 'status', 'myAction']) expect(p.has(key)).toBe(false);
     req.flush({});
+  });
+
+  it('sends recordKind to the table and effectiveness only when a specific kind is chosen', () => {
+    api.query({ ...table, recordKind: 'TechnicalEvent' }).subscribe();
+    const kind = http.expectOne((r) => r.url === '/api/signals-audit');
+    expect(kind.request.params.get('recordKind')).toBe('TechnicalEvent');
+    kind.flush({ items: [], total: 0, page: 1, pageSize: 25 });
+
+    api.query(table).subscribe();
+    const all = http.expectOne((r) => r.url === '/api/signals-audit');
+    expect(all.request.params.has('recordKind')).toBe(false);
+    all.flush({ items: [], total: 0, page: 1, pageSize: 25 });
+
+    api
+      .effectiveness({ window: '90', signalType: [], source: 'All', role: [], includeBaselineInStats: false, recordKind: 'Legacy' })
+      .subscribe();
+    const eff = http.expectOne((r) => r.url === '/api/signals-audit/effectiveness');
+    expect(eff.request.params.get('recordKind')).toBe('Legacy');
+    eff.flush({});
   });
 });

@@ -1507,6 +1507,11 @@ export type AuditAction = 'Create' | 'Update' | 'Delete' | 'Restore' | 'Adjust' 
 // -- Signals Audit ----------------------------------------------------------
 
 export type SignalMyAction = 'Pending' | 'Actioned' | 'Partial' | 'Not Actioned';
+/** What a tracker row is. `null`/absent = Legacy (recorded before the distinction existed; never inferred). */
+export type SignalRecordKind = 'TechnicalEvent' | 'Recommendation';
+export type SignalRecordKindFilter = 'All' | SignalRecordKind | 'Legacy';
+/** A Technical Event's My Action is not applicable (the investor does not accept or reject a market event). */
+export type SignalMyActionDisplay = SignalMyAction | 'N/A';
 export type SignalCategory = 'Entry' | 'TrimExit' | 'Advisory';
 export type SignalDirection = 'Buy' | 'Sell' | 'Neutral';
 export type SignalHorizonStatus = 'Complete' | 'Pending' | 'NA';
@@ -1737,7 +1742,7 @@ export interface SignalAuditRow {
   /** Price of the linked transaction, and the change from it to the latest close. Null when nothing is linked. */
   actionedPrice?: number | null;
   todayVsActionedPct?: number | null;
-  myAction: SignalMyAction;
+  myAction: SignalMyActionDisplay;
   hasNote: boolean;
   linkedTransactionId: number | null;
   linkKind: SignalLinkKind;
@@ -1773,6 +1778,12 @@ export interface SignalAuditRow {
   performanceReferencePrice?: number | null;
   performanceCurrency?: string | null;
   analysisSymbol?: string | null;
+  /** TechnicalEvent | Recommendation; null/absent = Legacy. */
+  recordKind?: SignalRecordKind | null;
+  /** Completed session in which a Technical Event was confirmed. Null for recommendations and legacy rows. */
+  confirmedSessionDate?: string | null;
+  /** Active but not confirmed by the latest completed EOD evaluation (technical events and legacy rows). */
+  revalidationRequired?: boolean;
 }
 
 export type CurrentPriceStatus = 'Live' | 'EOD' | 'Stale' | 'Unavailable';
@@ -1815,6 +1826,10 @@ export interface SignalAuditSummary {
   pendingReview: number;
   /** Deprecated: the page loads effectiveness from its own endpoint; the summary sends an empty list. */
   effectiveness: SignalEffectivenessRow[];
+  /** Open rows per record kind; technical events are never counted as recommendations. */
+  openTechnicalEvents?: number;
+  openRecommendations?: number;
+  openLegacy?: number;
   /** KPIs are computed over the newest `evaluated` rows; `total` is the exact matching count. */
   evaluated?: number;
   evaluationLimit?: number;
@@ -1830,6 +1845,7 @@ export interface SignalEffectivenessQueryParams {
   source: string;
   role: string[];
   includeBaselineInStats: boolean;
+  recordKind?: SignalRecordKindFilter;
 }
 
 /** Raw returns are the stock's price change; adjusted flips the sign for Sell signals and is null where direction is undefined. */
@@ -1852,6 +1868,8 @@ export interface SignalEffectivenessResultRow {
   favourableObservations: number;
   favourablePct: number | null;
   actionedCount: number;
+  /** Kinds are aggregated separately and never blended; Legacy = recorded before the distinction existed. */
+  recordKind?: SignalRecordKind | 'Legacy';
 }
 
 export interface SignalEffectivenessCoverage {
@@ -1886,6 +1904,13 @@ export interface SignalLinkedTransaction {
 
 /** Point-in-time context as captured; every field may be absent for older or partial captures. */
 export interface SignalContext {
+  /** Technical Event evidence (#28): the classifier's read of the confirming session. */
+  observedSession?: string;
+  status?: string;
+  previousStatus?: string;
+  reason?: string;
+  indicators?: string[];
+  conflicts?: string[];
   score?: {
     total?: number;
     portfolioNeed?: number;
@@ -2032,6 +2057,7 @@ export interface SignalsAuditQueryParams {
   /** Unaudited recommendations are hidden from the default list; they never count in performance statistics. */
   includeUnaudited: boolean;
   status: SignalStatusFilter;
+  recordKind: SignalRecordKindFilter;
   from: string;
   to: string;
   sortBy: string;
