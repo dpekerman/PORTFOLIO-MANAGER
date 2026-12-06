@@ -32,7 +32,13 @@ import { MatTableModule } from '@angular/material/table';
 import { ROW_SELECTION } from '../../shared/row-selection/row-selection.directive';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Subject, debounceTime, distinctUntilChanged } from 'rxjs';
-import { SignalAuditRow, SignalEffectivenessResultRow, SignalHorizon, SignalMyAction } from '../../core/models/portfolio.models';
+import {
+  SignalAuditRow,
+  SignalEffectivenessResultRow,
+  SignalHorizon,
+  SignalMyAction,
+  SignalMyActionDisplay,
+} from '../../core/models/portfolio.models';
 import { ActivatedRoute } from '@angular/router';
 import { BreakpointStore } from '../../core/store/breakpoint.store';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
@@ -46,14 +52,21 @@ import { MobileTableControlsComponent } from '../../shared/responsive-table/mobi
 import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { SignalActionDialogComponent } from './signal-action-dialog.component';
 import { AddStockDialogComponent, AddStockDialogData } from '../portfolio/add-stock-dialog/add-stock-dialog.component';
-import { SIGNAL_STATUS_FILTER_OPTIONS, signalEvidenceWarning, signalLifecycleMeta } from './signal-status';
+import {
+  SIGNAL_KIND_FILTER_OPTIONS,
+  SIGNAL_STATUS_FILTER_OPTIONS,
+  isTechnicalEvent,
+  signalEvidenceWarning,
+  signalKindView,
+  signalLifecycleMeta,
+} from './signal-status';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
 import { SignalDetailsDialogComponent } from './signal-details-dialog.component';
 import { buildEffectivenessChart } from './signal-effectiveness-chart';
 
 const TICKER_DEBOUNCE_MS = 350;
 const PRIORITY_CANDIDATE_KEY = 'PRIORITY_CANDIDATE';
-type SignalKpi = 'total' | 'priority' | 'entry' | 'trim' | 'actioned' | 'pending';
+type SignalKpi = 'total' | 'technical' | 'priority' | 'entry' | 'trim' | 'actioned' | 'pending';
 
 @Component({
   selector: 'app-signal-tracker-page',
@@ -115,6 +128,9 @@ export class SignalTrackerPageComponent implements OnInit {
   protected readonly activeKpi = computed<SignalKpi | null>(() => {
     const types = this.store.signalType();
     const action = this.store.myAction();
+    const kind = this.store.recordKind();
+    if (kind === 'TechnicalEvent') return types.length === 0 && action === 'All' ? 'technical' : null;
+    if (kind !== 'All') return null;
     if (types.length === 0) {
       if (action === 'Actioned') return 'actioned';
       if (action === 'Pending') return 'pending';
@@ -132,11 +148,17 @@ export class SignalTrackerPageComponent implements OnInit {
   /** Card click = filter the table and (server-side, same query) the effectiveness cards. Click again to clear. */
   protected selectKpi(kpi: SignalKpi): void {
     if (kpi === 'total' || this.activeKpi() === kpi) {
-      this.store.setFilters({ signalType: [], myAction: 'All', status: 'All' });
+      this.store.setFilters({ signalType: [], myAction: 'All', status: 'All', recordKind: 'All' });
+      return;
+    }
+    if (kpi === 'technical') {
+      // Technical events are objective market events: no signal type, My Action or recommendation card applies to them.
+      this.store.setFilters({ signalType: [], myAction: 'All', status: 'Active', recordKind: 'TechnicalEvent' });
       return;
     }
     const types: Record<SignalKpi, string[]> = {
       total: [],
+      technical: [],
       priority: [PRIORITY_CANDIDATE_KEY],
       entry: this.keysFor('Entry'),
       trim: this.keysFor('TrimExit'),
@@ -146,7 +168,7 @@ export class SignalTrackerPageComponent implements OnInit {
     const myAction = kpi === 'actioned' ? 'Actioned' : kpi === 'pending' ? 'Pending' : 'All';
     // These cards count Active recommendations only, so the table shows the same rows.
     const status = kpi === 'actioned' ? 'All' : 'Active';
-    this.store.setFilters({ signalType: types[kpi], myAction, status });
+    this.store.setFilters({ signalType: types[kpi], myAction, status, recordKind: 'All' });
   }
 
   private keysFor(category: 'Entry' | 'TrimExit'): string[] {
@@ -217,6 +239,10 @@ export class SignalTrackerPageComponent implements OnInit {
   protected readonly sources = ['All', 'Portfolio', 'Watchlist'] as const;
   /** System lifecycle, separate from the investor's own My Action response. Active is the default. */
   protected readonly statuses = SIGNAL_STATUS_FILTER_OPTIONS;
+  /** Category filter: a market event, an investment recommendation, or a record from before the distinction existed. */
+  protected readonly kinds = SIGNAL_KIND_FILTER_OPTIONS;
+  protected readonly kindView = signalKindView;
+  protected readonly isTechnicalEvent = isTechnicalEvent;
   protected readonly myActions: ('All' | SignalMyAction)[] = [
     'All',
     'Actioned',
@@ -432,7 +458,7 @@ export class SignalTrackerPageComponent implements OnInit {
     }
   }
 
-  protected actionClass(action: SignalMyAction): string {
+  protected actionClass(action: SignalMyActionDisplay): string {
     switch (action) {
       case 'Actioned':
         return 'act-actioned';
@@ -440,6 +466,8 @@ export class SignalTrackerPageComponent implements OnInit {
         return 'act-partial';
       case 'Not Actioned':
         return 'act-not';
+      case 'N/A':
+        return 'act-na';
       default:
         return 'act-pending';
     }

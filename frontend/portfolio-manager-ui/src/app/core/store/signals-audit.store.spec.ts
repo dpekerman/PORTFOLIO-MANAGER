@@ -225,6 +225,22 @@ describe('SignalsAuditStore', () => {
     expect(api.effectiveness).toHaveBeenCalledTimes(4);
   });
 
+  it('the category filter reloads the table and effectiveness, and reset returns it to All', () => {
+    const store = TestBed.inject(SignalsAuditStore);
+    store.loadEffectiveness();
+    api.effectiveness.mockClear();
+    api.query.mockClear();
+
+    store.setFilters({ recordKind: 'TechnicalEvent' });
+    expect(store.hasActiveFilters()).toBe(true);
+    expect(api.query).toHaveBeenLastCalledWith(expect.objectContaining({ recordKind: 'TechnicalEvent', page: 1 }));
+    expect(api.effectiveness).toHaveBeenLastCalledWith(expect.objectContaining({ recordKind: 'TechnicalEvent' }));
+
+    store.resetFilters();
+    expect(store.recordKind()).toBe('All');
+    expect(api.effectiveness).toHaveBeenCalledTimes(2);
+  });
+
   it('surfaces an effectiveness failure without breaking the table', () => {
     api.effectiveness.mockReturnValue(throwError(() => new Error('boom')));
     const store = TestBed.inject(SignalsAuditStore);

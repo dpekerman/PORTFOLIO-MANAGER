@@ -112,6 +112,20 @@ describe('signal tracker export', () => {
     expect(r[SIGNALS_EXPORT_HEADERS.indexOf('Actionable')]).toBe('');
   });
 
+  it('exports the category and confirmed session without moving any existing column', () => {
+    const event = { ...row, recordKind: 'TechnicalEvent', confirmedSessionDate: '2026-12-02', myAction: 'N/A' } as unknown as SignalAuditRow;
+    const [e] = signalsExportRows([event], (v) => v);
+    const [legacy] = signalsExportRows([row], (v) => v);
+    const col = (r: (string | number | null)[], name: (typeof SIGNALS_EXPORT_HEADERS)[number]) => r[SIGNALS_EXPORT_HEADERS.indexOf(name)];
+    expect(col(e, 'Category')).toBe('Technical Event');
+    expect(col(e, 'Confirmed Session Date')).toBe('2026-12-02');
+    expect(col(e, 'My Action')).toBe('N/A');
+    expect(col(legacy, 'Category')).toBe('Legacy');
+    expect(col(legacy, 'Confirmed Session Date')).toBe('');
+    expect(SIGNALS_EXPORT_HEADERS.slice(-2)).toEqual(['Category', 'Confirmed Session Date']);
+    expect(SIGNALS_EXPORT_HEADERS.indexOf('Ticker')).toBe(0);
+  });
+
   it('writes a BOM, quotes commas and applies the demo-mode mask', () => {
     const csv = signalsToCsv([{ ...row, symbol: 'A,B' }], () => 0);
     expect(csv.startsWith('\uFEFFTicker,')).toBe(true);

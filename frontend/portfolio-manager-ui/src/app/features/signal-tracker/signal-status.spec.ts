@@ -1,10 +1,14 @@
 import { SignalAuditRow } from '../../core/models/portfolio.models';
 import {
+  SIGNAL_KIND_FILTER_OPTIONS,
   SIGNAL_STATUS_FILTER_OPTIONS,
   SIGNAL_STATUS_META,
   SIGNAL_STATUSES,
+  isTechnicalEvent,
   signalEvidenceSummary,
   signalEvidenceWarning,
+  signalKindLabel,
+  signalKindView,
   signalLifecycleMeta,
   signalStatusMeta,
 } from './signal-status';
@@ -36,6 +40,30 @@ describe('signal status mapping', () => {
     expect(signalLifecycleMeta({ ...base, effectiveState: 'PriorSessionValid', isActionable: true }).label).toBe('Active');
     expect(signalLifecycleMeta({ ...base, status: 'Invalidated' }).label).toBe('Invalidated');
     expect(signalLifecycleMeta({ status: 'Acted', effectiveState: null, isActionable: null }).label).toBe('Acted');
+  });
+});
+
+describe('signal category (#28)', () => {
+  it('labels Technical Events, Recommendations and Legacy; a missing kind is Legacy, never inferred', () => {
+    expect(signalKindView({ recordKind: 'TechnicalEvent' }).label).toBe('Technical Event');
+    expect(signalKindView({ recordKind: 'Recommendation' }).label).toBe('Investment Recommendation');
+    expect(signalKindView({ recordKind: null }).label).toBe('Legacy');
+    expect(signalKindView({}).label).toBe('Legacy');
+    expect(signalKindLabel({ recordKind: 'TechnicalEvent' })).toBe('Technical Event');
+    expect(isTechnicalEvent({ recordKind: 'TechnicalEvent' })).toBe(true);
+    expect(isTechnicalEvent({ recordKind: 'Recommendation' })).toBe(false);
+    expect(isTechnicalEvent({ recordKind: null })).toBe(false);
+  });
+
+  it('offers All, Technical Events, Investment Recommendations and Legacy filters', () => {
+    expect(SIGNAL_KIND_FILTER_OPTIONS.map((o) => o.value)).toEqual(['All', 'TechnicalEvent', 'Recommendation', 'Legacy']);
+  });
+
+  it('shows an unconfirmed technical event or legacy row as Revalidation Required', () => {
+    const base = { status: 'Active' as const, effectiveState: null, isActionable: null };
+    expect(signalLifecycleMeta({ ...base, revalidationRequired: true }).label).toBe('Revalidation Required');
+    expect(signalLifecycleMeta({ ...base, revalidationRequired: false }).label).toBe('Active');
+    expect(signalLifecycleMeta({ ...base, status: 'Invalidated', revalidationRequired: true }).label).toBe('Invalidated');
   });
 });
 

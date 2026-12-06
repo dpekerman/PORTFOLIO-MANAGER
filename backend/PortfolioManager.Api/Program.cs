@@ -300,6 +300,7 @@ builder.Services.AddScoped<IMarketLeadershipService, MarketLeadershipService>();
 builder.Services.AddScoped<IPerformanceSummaryService, PerformanceSummaryService>();
 builder.Services.AddScoped<IPeriodChangeService, PeriodChangeService>();
 builder.Services.AddScoped<ISignalsAuditService, SignalsAuditService>();
+builder.Services.AddScoped<ITechnicalEventProducer, TechnicalEventProducer>();
 builder.Services.AddScoped<IOpenDecisionsService, OpenDecisionsService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.FinalAction.IFinalActionService, PortfolioManager.Api.Services.FinalAction.FinalActionService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.Opportunities.IOpportunityService, PortfolioManager.Api.Services.Opportunities.OpportunityService>();

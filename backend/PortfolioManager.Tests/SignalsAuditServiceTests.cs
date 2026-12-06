@@ -16,32 +16,33 @@ public sealed partial class SignalsAuditServiceTests
         symbol, symbol, role, "Strategic", 10m, 20m, 15m, 10m, total, "WATCH", "Bullish Shift", 45m, "under", price);
 
     [Fact]
-    public async Task Capture_FirstRun_RecordsCurrentQualifiersAsInitialBaseline_DatedToday()
+    public async Task Capture_FirstRun_RecordsCurrentActionableDecisionsAsInitialBaseline_DatedToday()
     {
-        var h = new Harness([Score("AAA", 90m, 42m), Score("LOW", 40m)]);
-        var result = await h.Service.CaptureAsync(User);
+        var h = new Harness([Score("BASE", 10m)]);
+        h.FinalActions.ExtraWatchlist.Add(Result("AAA", "STARTER ENTRY", SignalSources.Watchlist, 42m));
+        var result = await h.EodAsync();
 
         Assert.Equal(1, result.Created);
         var ev = Assert.Single(h.Db.SignalAuditEvents);
         Assert.Equal("AAA", ev.Symbol);
         Assert.Equal(SignalOrigins.InitialBaseline, ev.Origin);
-        Assert.Equal(90m, ev.Score);
         Assert.Equal(42m, ev.SignalPrice);
-        Assert.Equal("Strategic", ev.Role);
+        Assert.Equal(SignalRecordKinds.Recommendation, ev.RecordKind);
         Assert.Null(ev.EpisodeEndedDate);
     }
 
     [Fact]
     public async Task Capture_RepeatedRunsAfterInitialBaseline_DoNotDuplicate_AndLaterTransitionsAreLive()
     {
-        var h = new Harness([Score("AAA", 90m)]);
-        await h.Service.CaptureAsync(User);
-        Assert.Equal(0, (await h.Service.CaptureAsync(User)).Created);
-        Assert.Equal(0, (await h.Service.CaptureAsync(User)).Created);
+        var h = new Harness([Score("BASE", 10m)]);
+        h.FinalActions.ExtraWatchlist.Add(Result("AAA", "STARTER ENTRY", SignalSources.Watchlist, 42m));
+        await h.EodAsync();
+        Assert.Equal(0, (await h.EodAsync()).Created);
+        Assert.Equal(0, (await h.EodAsync()).Created);
         Assert.Single(h.Db.SignalAuditEvents);
 
-        h.Scores.Items = [Score("AAA", 90m), Score("NEW", 88m)];
-        Assert.Equal(1, (await h.Service.CaptureAsync(User)).Created);
+        h.FinalActions.ExtraWatchlist.Add(Result("NEW", "STARTER ENTRY", SignalSources.Watchlist, 43m));
+        Assert.Equal(1, (await h.EodAsync()).Created);
         Assert.Equal(SignalOrigins.Live, h.Db.SignalAuditEvents.Single(e => e.Symbol == "NEW").Origin);
         Assert.Equal(SignalOrigins.InitialBaseline, h.Db.SignalAuditEvents.Single(e => e.Symbol == "AAA").Origin);
     }
@@ -49,10 +50,11 @@ public sealed partial class SignalsAuditServiceTests
     [Fact]
     public async Task Capture_InitialBaseline_SurvivesConfigurationChanges_AndCanBeFilteredOutOfStats()
     {
-        var h = new Harness([Score("AAA", 90m)]);
-        await h.Service.CaptureAsync(User);
+        var h = new Harness([Score("BASE", 10m)]);
+        h.FinalActions.ExtraWatchlist.Add(Result("AAA", "STARTER ENTRY", SignalSources.Watchlist, 42m));
+        await h.EodAsync();
         await h.Service.SaveSettingsAsync(User, new SaveSignalsAuditSettingsRequest(true, 80m));
-        await h.Service.CaptureAsync(User);
+        await h.EodAsync();
 
         Assert.Equal(SignalOrigins.InitialBaseline, Assert.Single(h.Db.SignalAuditEvents).Origin);
 
@@ -68,57 +70,48 @@ public sealed partial class SignalsAuditServiceTests
     [Fact]
     public async Task Capture_InitialBaseline_IsTakenEvenWhenSettingsWereSavedBeforeFirstCapture()
     {
-        var h = new Harness([Score("AAA", 90m)]);
+        var h = new Harness([Score("BASE", 10m)]);
+        h.FinalActions.ExtraWatchlist.Add(Result("AAA", "STARTER ENTRY", SignalSources.Watchlist, 42m));
         await h.Service.SaveSettingsAsync(User, new SaveSignalsAuditSettingsRequest(true, 75m));
 
-        Assert.Equal(1, (await h.Service.CaptureAsync(User)).Created);
+        Assert.Equal(1, (await h.EodAsync()).Created);
         Assert.Equal(SignalOrigins.InitialBaseline, h.Db.SignalAuditEvents.Single().Origin);
     }
 
     [Fact]
-    public async Task Capture_ThresholdIsStrictlyGreaterThan_76QualifiesButExactly75DoesNot()
+    public async Task Capture_NeverCreatesPriorityCandidates_EvenAboveTheThresholdAndEligible()
     {
-        var h = new Harness([Score("AAA", 10m)]);
-        await h.Service.CaptureAsync(User); // initialise settings
-
-        h.Scores.Items = [Score("AAA", 10m), Score("B76", 76m), Score("B75", 75m)];
-        var result = await h.Service.CaptureAsync(User);
-
-        Assert.Equal(1, result.Created);
-        var ev = Assert.Single(h.Db.SignalAuditEvents);
-        Assert.Equal("B76", ev.Symbol);
-        Assert.Equal(76m, ev.Score);
-        Assert.Equal(SignalTypeCatalog.PriorityCandidateKey, ev.SignalType);
-        Assert.Equal(SignalSources.Watchlist, ev.Source);
-        Assert.Equal("Strategic", ev.Role);
-        Assert.Contains("\"portfolioNeed\"", ev.ContextJson);
-    }
-
-    [Fact]
-    public async Task Capture_IsIdempotent_RepeatedRunsDoNotDuplicate()
-    {
-        var h = await Harness.WithNewQualifierAsync("NEW", 80m);
+        var h = new Harness([Score("AAA", 90m), Score("B76", 76m)]);
         await h.Service.CaptureAsync(User);
-        await h.Service.CaptureAsync(User);
+        h.Scores.Items = [Score("AAA", 95m), Score("B76", 76m), Score("NEW", 88m)];
+        var result = await h.EodAsync();
 
-        Assert.Equal(1, h.Db.SignalAuditEvents.Count());
+        Assert.Equal(0, result.Created);
+        Assert.Empty(h.Db.SignalAuditEvents.Where(e => e.SignalType == SignalTypeCatalog.PriorityCandidateKey));
     }
 
     [Fact]
     public async Task Capture_ConcurrentRunsInProcess_ProduceOneEvent()
     {
-        var h = await Harness.WithNewQualifierAsync("NEW", 80m, capture: false);
-        await Task.WhenAll(h.Service.CaptureAsync(User), h.Service.CaptureAsync(User), h.Service.CaptureAsync(User));
+        var h = new Harness([Score("BASE", 10m)]);
+        await h.Service.CaptureAsync(User);
+        h.FinalActions.ExtraWatchlist.Add(Result("NEW", "STARTER ENTRY", SignalSources.Watchlist, 42m));
+        var snap = await h.FinalActions.ComputeAsync(User);
+        var options = new CaptureOptions(IsEodPass: true);
+        await Task.WhenAll(h.Service.CaptureAsync(User, snap, options), h.Service.CaptureAsync(User, snap, options), h.Service.CaptureAsync(User, snap, options));
 
         Assert.Equal(1, h.Db.SignalAuditEvents.Count());
     }
 
     [Fact]
-    public async Task Capture_EpisodeEndsWhenScoreDrops_AndNewEpisodeCreatesNewEvent_PreservingHistory()
+    public async Task Capture_ExistingPriorityCandidate_IsRevalidatedWhileQualifying_AndClosesWhenItStops_NeverReopened()
     {
         var h = await Harness.WithNewQualifierAsync("NEW", 80m);
         var first = h.Db.SignalAuditEvents.Single();
         Assert.Null(first.EpisodeEndedDate);
+
+        Assert.Equal(0, (await h.EodAsync()).Closed);
+        Assert.Null(h.Db.SignalAuditEvents.Single().EpisodeEndedDate);
 
         h.Scores.Items = [Score("NEW", 70m, 55m)];
         var closed = await h.EodAsync();
@@ -126,14 +119,11 @@ public sealed partial class SignalsAuditServiceTests
         Assert.NotNull(h.Db.SignalAuditEvents.Single().EpisodeEndedDate);
 
         h.Scores.Items = [Score("NEW", 88m, 61m)];
-        var reopened = await h.Service.CaptureAsync(User);
-        Assert.Equal(1, reopened.Created);
+        Assert.Equal(0, (await h.EodAsync()).Created);
 
-        var all = h.Db.SignalAuditEvents.OrderBy(e => e.Id).ToList();
-        Assert.Equal(2, all.Count);
-        Assert.Equal(50m, all[0].SignalPrice);      // original point-in-time facts untouched
-        Assert.Equal(80m, all[0].Score);
-        Assert.NotEqual(all[0].EpisodeKey, all[1].EpisodeKey);
+        var only = Assert.Single(h.Db.SignalAuditEvents);
+        Assert.Equal(50m, only.SignalPrice);      // original point-in-time facts untouched
+        Assert.Equal(80m, only.Score);
     }
 
     [Fact]
@@ -163,7 +153,7 @@ public sealed partial class SignalsAuditServiceTests
     }
 
     [Fact]
-    public async Task SaveSettings_Enabling_BaselinesCurrentQualifiers_SoHistoryIsNotFlooded()
+    public async Task SaveSettings_Enabling_BaselinesCurrentQualifiers_AndNothingIsCreatedFromThem()
     {
         var h = new Harness([Score("AAA", 10m)]);
         await h.Service.CaptureAsync(User);
@@ -174,15 +164,12 @@ public sealed partial class SignalsAuditServiceTests
         Assert.Equal(2, saved.BaselineCount);
         Assert.NotNull(saved.ActivatedAtUtc);
 
-        var result = await h.Service.CaptureAsync(User);
-        Assert.Equal(0, result.Created);
-
-        // A baselined symbol that leaves and re-qualifies is a legitimate new signal.
+        Assert.Equal(0, (await h.Service.CaptureAsync(User)).Created);
         h.Scores.Items = [Score("X1", 50m), Score("X2", 80m)];
         await h.Service.CaptureAsync(User);
         h.Scores.Items = [Score("X1", 90m), Score("X2", 80m)];
-        Assert.Equal(1, (await h.Service.CaptureAsync(User)).Created);
-        Assert.Equal("X1", h.Db.SignalAuditEvents.Single().Symbol);
+        Assert.Equal(0, (await h.Service.CaptureAsync(User)).Created);
+        Assert.Empty(h.Db.SignalAuditEvents);
     }
 
     [Fact]
@@ -378,18 +365,16 @@ public sealed partial class SignalsAuditServiceTests
     // ── Priority eligibility (same rules as the Action Center widget) ────────
 
     [Fact]
-    public async Task Capture_PriorityCandidate_RequiresActionCenterEligibility_NotJustScore()
+    public async Task Capture_PriorityCandidate_IsNeverCreated_RegardlessOfActionCenterEligibility()
     {
         var h = new Harness([Score("BASE", 10m)]);
         await h.Service.CaptureAsync(User);
 
         h.Scores.Items = [Score("BASE", 10m), Score("WAIT", 90m), Score("OK", 90m)];
-        h.FinalActions.WatchlistAction["WAIT"] = "WAIT FOR PULLBACK"; // ineligible per widget rules
-        await h.Service.CaptureAsync(User);
+        h.FinalActions.WatchlistAction["WAIT"] = "WAIT FOR PULLBACK";
+        await h.EodAsync();
 
-        var ev = Assert.Single(h.Db.SignalAuditEvents.Where(e => e.SignalType == SignalTypeCatalog.PriorityCandidateKey));
-        Assert.Equal("OK", ev.Symbol);
-        Assert.Equal(SignalEligibility.Verified, ev.EligibilityStatus);
+        Assert.Empty(h.Db.SignalAuditEvents.Where(e => e.SignalType == SignalTypeCatalog.PriorityCandidateKey));
     }
 
     [Fact]
@@ -582,24 +567,25 @@ public sealed partial class SignalsAuditServiceTests
     {
         var h = new Harness([Score("BASE", 10m)]);
         await h.Service.CaptureAsync(User);
-        h.FinalActions.ExtraWatchlist.Add(Result("OLD", "BUY WATCH", SignalSources.Watchlist, 40m));
+        h.FinalActions.ExtraWatchlist.Add(Result("OLD", "Add to Position", SignalSources.Watchlist, 40m));
         await h.Service.CaptureAsync(User);
-        Assert.Empty(h.Db.SignalAuditEvents);                          // BUY WATCH not audited yet
+        // Actionable but not on the audited list: recorded for the Action Center, never counted in performance analytics.
+        Assert.Empty(h.Db.SignalAuditEvents.Where(e => e.PerformanceAudited));
 
         var entries = (await h.Service.GetSettingsAsync(User)).Entries
             .Select(e => new AuditedActionEntry(e.Id, e.Label, e.Enabled, e.Custom)).ToList();
-        entries.Add(new AuditedActionEntry("BUY WATCH", "BUY WATCH", true, false));
+        entries.Add(new AuditedActionEntry("ADD TO POSITION", "Add to Position", true, false));
         var saved = await h.Service.SaveSettingsAsync(User, new SaveSignalsAuditSettingsRequest(true, 75m, true, entries));
-        Assert.Equal(2, saved.FinalActionBaselineCount);               // OLD plus the BASE fixture symbol, both already BUY WATCH
+        Assert.Equal(0, saved.FinalActionBaselineCount);               // OLD is already an open (unaudited) recommendation, so nothing needs baselining
 
         await h.Service.CaptureAsync(User);
-        Assert.Empty(h.Db.SignalAuditEvents);                          // baseline: needs a legitimate new transition
+        Assert.Empty(h.Db.SignalAuditEvents.Where(e => e.PerformanceAudited));   // baseline: needs a legitimate new transition
 
         h.FinalActions.ExtraWatchlist[0] = Result("OLD", "WAIT FOR PULLBACK", SignalSources.Watchlist, 41m);
-        await h.Service.CaptureAsync(User);
-        h.FinalActions.ExtraWatchlist[0] = Result("OLD", "BUY WATCH", SignalSources.Watchlist, 42m);
-        await h.Service.CaptureAsync(User);
-        Assert.Equal(42m, Assert.Single(h.Db.SignalAuditEvents).SignalPrice);
+        await h.EodAsync();
+        h.FinalActions.ExtraWatchlist[0] = Result("OLD", "Add to Position", SignalSources.Watchlist, 42m);
+        await h.EodAsync();
+        Assert.Equal(42m, Assert.Single(h.Db.SignalAuditEvents.Where(e => e.PerformanceAudited)).SignalPrice);
     }
 
     [Fact]
@@ -609,15 +595,37 @@ public sealed partial class SignalsAuditServiceTests
         await h.Service.CaptureAsync(User);
         var entries = (await h.Service.GetSettingsAsync(User)).Entries
             .Select(e => new AuditedActionEntry(e.Id, e.Label, e.Enabled, e.Custom)).ToList();
-        entries.Add(new AuditedActionEntry("", "avoid  /  wait", true, true)); // user-typed spelling
+        entries.Add(new AuditedActionEntry("", "add   on   pullback", true, true)); // user-typed spelling
         await h.Service.SaveSettingsAsync(User, new SaveSignalsAuditSettingsRequest(true, 75m, true, entries));
 
-        h.FinalActions.ExtraWatchlist.Add(Result("X", "Avoid / Wait", SignalSources.Watchlist, 10m));
+        h.FinalActions.ExtraWatchlist.Add(Result("X", "Add on Pullback", SignalSources.Watchlist, 10m));
         await h.Service.CaptureAsync(User);
 
         var ev = Assert.Single(h.Db.SignalAuditEvents);
-        Assert.Equal("FA:AVOID/WAIT", ev.SignalType);                  // typed "avoid  /  wait" resolved to the canonical id
+        Assert.Equal("FA:ADD ON PULLBACK", ev.SignalType);             // typed spelling resolved to the canonical id
         Assert.Equal(10m, ev.SignalPrice);
+        Assert.True(ev.PerformanceAudited);
+    }
+
+    [Theory]
+    [InlineData("Hold")]
+    [InlineData("Avoid / Wait")]
+    [InlineData("BUY WATCH")]
+    public async Task FinalActionCapture_AdvisoryActionAddedToTheConfiguration_NeverCreatesARecommendation(string advisory)
+    {
+        var h = new Harness([Score("BASE", 10m)]);
+        await h.Service.CaptureAsync(User);
+        var entries = (await h.Service.GetSettingsAsync(User)).Entries
+            .Select(e => new AuditedActionEntry(e.Id, e.Label, e.Enabled, e.Custom)).ToList();
+        entries.Add(new AuditedActionEntry("", advisory, true, true));
+        await h.Service.SaveSettingsAsync(User, new SaveSignalsAuditSettingsRequest(true, 75m, true, entries));
+
+        h.FinalActions.ExtraWatchlist.Add(Result("X", advisory, SignalSources.Watchlist, 10m));
+        h.FinalActions.Portfolio.Add(Result("Y", advisory, SignalSources.Portfolio, 10m));
+        await h.Service.CaptureAsync(User);
+        await h.EodAsync();
+
+        Assert.Empty(h.Db.SignalAuditEvents);
     }
 
     // ── Price basis (splits) ─────────────────────────────────────────────────
@@ -716,7 +724,7 @@ public sealed partial class SignalsAuditServiceTests
         {
             UserId = User, Symbol = symbol, AnalysisSymbol = symbol, SignalType = type, SignalCategory = def.Category,
             Direction = def.Direction, SignalDate = date, SignalPrice = 100m, Role = role, Source = source, Origin = origin,
-            PerformanceAudited = audited, Status = status, MyAction = myAction,
+            PerformanceAudited = audited, Status = status, MyAction = myAction, LastValidatedAtUtc = DateTime.UtcNow,
             EpisodeKey = $"{type}|{symbol}|{date:yyyyMMdd}|{Guid.NewGuid():N}",
         };
         h.Db.SignalAuditEvents.Add(ev);
@@ -1552,13 +1560,19 @@ public sealed partial class SignalsAuditServiceTests
             Service = NewService();
         }
 
-        /// <summary>Initialises settings with an unrelated low score, then makes <paramref name="symbol"/> a fresh qualifier.</summary>
+        /// <summary>Initialises settings with an unrelated low score, then adds a historical (legacy) open Priority Candidate for <paramref name="symbol"/>. Priority capture is retired, so such a row can only pre-exist.</summary>
         public static async Task<Harness> WithNewQualifierAsync(string symbol, decimal score, bool capture = true)
         {
             var h = new Harness([Score("BASE", 10m)]);
             await h.Service.CaptureAsync(User);
             h.Scores.Items = [Score("BASE", 10m), Score(symbol, score)];
-            if (capture) await h.Service.CaptureAsync(User);
+            if (capture)
+            {
+                var ev = h.AddEvent(symbol, SignalsAuditService.SnapDate(SignalsAuditService.TorontoToday()), "Strategic", SignalMyActions.Pending, 50m);
+                ev.Score = score;
+                ev.EligibilityStatus = SignalEligibility.Verified;
+                await h.Db.SaveChangesAsync();
+            }
             return h;
         }
 
@@ -1584,6 +1598,7 @@ public sealed partial class SignalsAuditServiceTests
                 SignalCategory = SignalCategories.Entry, Direction = SignalDirections.Buy, SignalDate = date,
                 SignalPrice = price, Role = role, Source = SignalSources.Watchlist, Score = 80m, MyAction = myAction,
                 EpisodeKey = $"PC|{symbol}|{date:yyyyMMdd}|1",
+                LastValidatedAtUtc = DateTime.UtcNow,
             };
             Db.SignalAuditEvents.Add(ev);
             Db.SaveChanges();

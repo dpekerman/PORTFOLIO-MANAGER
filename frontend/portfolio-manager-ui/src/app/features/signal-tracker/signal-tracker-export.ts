@@ -1,5 +1,6 @@
 import { SignalAuditRow, SignalHorizon } from '../../core/models/portfolio.models';
 import { stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
+import { signalKindLabel } from './signal-status';
 
 export const SIGNALS_EXPORT_HEADERS = [
   'Ticker',
@@ -35,6 +36,8 @@ export const SIGNALS_EXPORT_HEADERS = [
   'Analysis Ticker',
   'Performance Reference Price',
   'Performance Currency',
+  'Category',
+  'Confirmed Session Date',
 ] as const;
 
 type Cell = string | number | null;
@@ -79,6 +82,8 @@ export function signalsExportRows(rows: readonly SignalAuditRow[], maskValue: (v
     r.analysisSymbol ?? '',
     r.performanceReferencePrice != null ? maskValue(r.performanceReferencePrice) : '',
     r.performanceCurrency ?? '',
+    signalKindLabel(r),
+    r.confirmedSessionDate ?? '',
   ]);
 }
 

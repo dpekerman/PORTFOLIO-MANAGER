@@ -39,12 +39,18 @@ public sealed class SignalsAuditController(ISignalsAuditService service) : Contr
             .OrderBy(d => d.Group).ThenBy(d => d.Label).ToList());
 
     [HttpGet]
-    public async Task<ActionResult<SignalAuditPagedResponse>> Get([FromQuery] SignalsAuditQuery query, CancellationToken ct) =>
-        Ok(await service.QueryAsync(CurrentUserId(), query, ct));
+    public async Task<ActionResult<SignalAuditPagedResponse>> Get([FromQuery] SignalsAuditQuery query, CancellationToken ct)
+    {
+        try { return Ok(await service.QueryAsync(CurrentUserId(), query, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { title = ex.Message }); }
+    }
 
     [HttpGet("summary")]
-    public async Task<ActionResult<SignalAuditSummaryDto>> GetSummary([FromQuery] SignalsAuditQuery query, CancellationToken ct) =>
-        Ok(await service.GetSummaryAsync(CurrentUserId(), query, ct));
+    public async Task<ActionResult<SignalAuditSummaryDto>> GetSummary([FromQuery] SignalsAuditQuery query, CancellationToken ct)
+    {
+        try { return Ok(await service.GetSummaryAsync(CurrentUserId(), query, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { title = ex.Message }); }
+    }
 
     /// <summary>Rolling-cohort effectiveness, independent of the table's ticker / date / status / My Action filters.</summary>
     [HttpGet("effectiveness")]

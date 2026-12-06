@@ -24,11 +24,11 @@ import { setError, setLoaded, setLoading, withRequestStatus } from './features/r
 
 export type SignalsAuditFilters = Pick<
   SignalsAuditQueryParams,
-  'ticker' | 'signalType' | 'source' | 'role' | 'myAction' | 'origin' | 'includeBaselineInStats' | 'includeUnaudited' | 'status' | 'from' | 'to'
+  'ticker' | 'signalType' | 'source' | 'role' | 'myAction' | 'origin' | 'includeBaselineInStats' | 'includeUnaudited' | 'status' | 'recordKind' | 'from' | 'to'
 >;
 
 /** The only table filters that also shape the effectiveness view (documented on the page). */
-const EFFECTIVENESS_FILTER_KEYS: (keyof SignalsAuditFilters)[] = ['signalType', 'source', 'role', 'includeBaselineInStats'];
+const EFFECTIVENESS_FILTER_KEYS: (keyof SignalsAuditFilters)[] = ['signalType', 'source', 'role', 'includeBaselineInStats', 'recordKind'];
 
 export const DEFAULT_EFFECTIVENESS_WINDOW: EffectivenessWindow = '90';
 
@@ -77,6 +77,7 @@ export const DEFAULT_SIGNAL_FILTERS: SignalsAuditFilters = {
   includeBaselineInStats: false,
   includeUnaudited: false,
   status: 'Active',
+  recordKind: 'All',
   from: '',
   to: '',
 };
@@ -129,6 +130,7 @@ export const SignalsAuditStore = signalStore(
         s.includeBaselineInStats() ||
         s.includeUnaudited() ||
         s.status() !== DEFAULT_SIGNAL_FILTERS.status ||
+        s.recordKind() !== 'All' ||
         s.from() !== '' ||
         s.to() !== '',
     ),
@@ -146,6 +148,7 @@ export const SignalsAuditStore = signalStore(
       includeBaselineInStats: store.includeBaselineInStats(),
       includeUnaudited: store.includeUnaudited(),
       status: store.status(),
+      recordKind: store.recordKind(),
       from: store.from(),
       to: store.to(),
       sortBy: store.sortBy(),
@@ -224,6 +227,7 @@ export const SignalsAuditStore = signalStore(
               source: store.source(),
               role: store.role(),
               includeBaselineInStats: store.includeBaselineInStats(),
+              recordKind: store.recordKind(),
             })
             .pipe(
               tapResponse({

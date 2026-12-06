@@ -1,5 +1,5 @@
 import { test, expect } from './support/test';
-import { seedLifecycleHistory } from './fixtures/signals-audit';
+import { seedLifecycleHistory, seedTechnicalEvent } from './fixtures/signals-audit';
 import { expectNoHorizontalPageOverflow, settle } from './support/overflow';
 
 const isPhone = (name: string) => name.startsWith('mobile');
@@ -399,5 +399,60 @@ test.describe('signal tracker settings', () => {
     await expect(list).toContainText('Wait For Pullback');
     await expect(list).not.toContainText('SMALL ADD');
     expect(errors, 'runtime errors').toEqual([]);
+  });
+});
+
+test.describe('signal tracker: technical events vs recommendations (#28)', () => {
+  const openFilters = async (page: import('@playwright/test').Page) => {
+    await page.getByRole('button', { name: /Filters/ }).click();
+  };
+
+  test('a Technical Event is labelled, role-neutral, My Action N/A, and offers no recommendation actions', async ({ page }, testInfo) => {
+    seedTechnicalEvent();
+    await page.goto('/signal-tracker');
+    await openFilters(page);
+    await page.getByRole('combobox', { name: 'Category' }).click();
+    await page.getByRole('option', { name: 'Technical Events', exact: true }).click();
+
+    const row = page.locator('tr.signal-row:visible', { hasText: 'ELVA.TO' });
+    await expect(row).toBeVisible();
+    await expect(page.locator('tr.signal-row:visible')).toHaveCount(1);          // legacy rows are filtered out
+    await expect(row.getByTestId('kind-badge')).toHaveText('Event');
+    await expect(row).toContainText('Bearish / Trend Damage');
+    await expect(row).toContainText('N/A');                                       // My Action not applicable
+    await expect(row.locator('.record-btn')).toHaveCount(0);
+    await expect(row.locator('.dismiss-btn')).toHaveCount(0);
+    await expect(row.locator('.position-btn')).toBeVisible();                     // manual Create Position stays available
+    await settle(page);
+    await expectNoHorizontalPageOverflow(page);
+    expect(testInfo.project.name).toBeTruthy();
+  });
+
+  test('the Technical Events card and the Category filter separate events from legacy rows', async ({ page }) => {
+    seedTechnicalEvent();
+    await page.goto('/signal-tracker');
+    const card = page.getByTestId('kpi-technical');
+    await expect(card.locator('.kpi-value')).toHaveText('1');
+    await card.click();
+    await expect(page.locator('tr.signal-row:visible')).toHaveCount(1);
+    await card.click();                                                           // click again clears the filter
+    await openFilters(page);
+    await page.getByRole('combobox', { name: 'Category' }).click();
+    await page.getByRole('option', { name: 'Legacy', exact: true }).click();
+    await expect(page.locator('tr.signal-row:visible', { hasText: 'ELVA.TO' })).toHaveCount(0);
+    await expect(page.locator('tr.signal-row:visible', { hasText: 'LMT.TO' })).toBeVisible();
+    await expect(page.locator('tr.signal-row:visible').first().getByTestId('kind-badge')).toHaveText('Legacy');
+  });
+
+  test('details of a Technical Event show its technical evidence, not a score or My Action', async ({ page }) => {
+    seedTechnicalEvent();
+    await page.goto('/signal-tracker');
+    await page.getByTestId('kpi-technical').click();
+    await page.locator('tr.signal-row:visible', { hasText: 'ELVA.TO' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByTestId('detail-kind')).toHaveText('Technical Event');
+    await expect(dialog.getByTestId('technical-evidence')).toContainText('Fibonacci Trend Damage');
+    await expect(dialog).not.toContainText('Priority score');
+    await expect(dialog.getByRole('region', { name: 'My action' })).toHaveCount(0);
   });
 });

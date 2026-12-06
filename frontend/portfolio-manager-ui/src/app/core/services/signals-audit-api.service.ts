@@ -68,6 +68,7 @@ export class SignalsAuditApiService {
     if (p.source !== 'All') params = params.set('source', p.source);
     for (const r of p.role) params = params.append('role', r);
     if (p.includeBaselineInStats) params = params.set('includeBaselineInStats', true);
+    if (p.recordKind && p.recordKind !== 'All') params = params.set('recordKind', p.recordKind);
     return this.http.get<SignalEffectivenessResult>(`${this.base}/effectiveness`, { params });
   }
 
@@ -107,6 +108,7 @@ export class SignalsAuditApiService {
     if (p.includeBaselineInStats) params = params.set('includeBaselineInStats', true);
     if (p.includeUnaudited) params = params.set('includeUnaudited', true);
     if (p.status !== 'All') params = params.set('status', p.status);
+    if (p.recordKind !== 'All') params = params.set('recordKind', p.recordKind);
     if (p.from) params = params.set('from', p.from);
     if (p.to) params = params.set('to', p.to);
     if (paging) {

@@ -1900,6 +1900,9 @@ namespace PortfolioManager.Api.Data.Migrations
                     b.Property<DateTime>("CapturedAtUtc")
                         .HasColumnType("datetime2(3)");
 
+                    b.Property<DateOnly?>("ConfirmedSessionDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("ContextJson")
                         .HasColumnType("nvarchar(max)");
 
@@ -1954,6 +1957,10 @@ namespace PortfolioManager.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
+
+                    b.Property<string>("RecordKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("Role")
                         .HasMaxLength(30)
@@ -2025,6 +2032,9 @@ namespace PortfolioManager.Api.Data.Migrations
                         .IsDescending(false, true);
 
                     b.HasIndex("UserId", "Status");
+
+                    b.HasIndex("UserId", "RecordKind", "Status")
+                        .HasDatabaseName("IX_SignalAuditEvents_UserId_RecordKind_Status");
 
                     b.HasIndex("UserId", "Symbol", "SignalType");
 
@@ -2269,6 +2279,59 @@ namespace PortfolioManager.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("TechnicalChannels");
+                });
+
+            modelBuilder.Entity("PortfolioManager.Api.Models.TechnicalStatusHistory", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AnalysisSymbol")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("CapturedAtUtc")
+                        .HasColumnType("datetime2(3)");
+
+                    b.Property<string>("IndicatorsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("Price")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Symbol")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Symbol", "SessionDate")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TechnicalStatusHistory_UserSymbolSession");
+
+                    b.ToTable("TechnicalStatusHistories");
                 });
 
             modelBuilder.Entity("PortfolioManager.Api.Models.TradeEpisode", b =>

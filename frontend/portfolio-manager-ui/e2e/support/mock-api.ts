@@ -73,8 +73,11 @@ function filterSignalRows(q: URLSearchParams) {
   const statusOf = (r: { status?: unknown }) => String(r.status ?? 'Active');
   const from = q.get('from');
   const to = q.get('to');
+  const kind = q.get('recordKind');
+  const kindOf = (r: { recordKind?: unknown }) => (r.recordKind ? String(r.recordKind) : 'Legacy');
   return signalState.rows.filter(
     (r) =>
+      (!kind || kind === 'All' || kindOf(r) === kind) &&
       (!ticker || String(r['symbol']).toLowerCase().includes(ticker)) &&
       (!action || action === 'All' || r.myAction === action) &&
       (roles.length === 0 || roles.includes(String(r['role']))) &&
@@ -321,6 +324,7 @@ get(/^\/api\/final-actions$/, () => ({
   watchlist: [],
   portfolio: swingFinalActions(),
   computedAtUtc: '2026-10-28T20:05:00Z',
+  technicalStatuses: {},
 }));
 get(/^\/api\/swing-trading\/open-trades$/, () => openTradesResponse());
 get(/^\/api\/swing-trading\/journal$/, () => journalResponse());
