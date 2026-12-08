@@ -316,10 +316,14 @@ builder.Services.AddHostedService<PortfolioManager.Api.Services.Opportunities.Op
 // ── EOD Automation Pipeline ──────────────────────────────────────────────────
 // Machine wake/keep-awake settings — deliberately separate from ScannerRuntimeConfig's EOD Window
 // and ValueScreenerScheduleConfig's schedule (business-time rules); this is machine availability only.
-builder.Services.AddSingleton<AutomationRuntimeConfig>(_ =>
+builder.Services.AddSingleton<AutomationRuntimeConfig>(sp =>
 {
     var cfg = new AutomationRuntimeConfig();
     cfg.LoadFromFile();
+    if (!cfg.Enabled)
+        sp.GetRequiredService<ILogger<AutomationRuntimeConfig>>().LogWarning(
+            "[Automation] EOD automation is DISABLED (settings file: {Dir}). Scheduled runs will be skipped until it is enabled in Configuration -> Automation.",
+            RuntimeStatePaths.StateDirectory);
     return cfg;
 });
 builder.Services.AddSingleton<ISystemAwakeService, SystemAwakeService>();

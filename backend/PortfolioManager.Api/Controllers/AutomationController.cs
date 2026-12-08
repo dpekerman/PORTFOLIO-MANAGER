@@ -28,7 +28,8 @@ public class AutomationController(
     ILogger<AutomationController> logger) : ControllerBase
 {
     private static readonly string DefaultScriptsDir =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts"));
+        RuntimeStatePaths.FindRepoSubdirectory("scripts")
+            ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts"));
 
     private string ScriptsDirectory =>
         configuration["Automation:ScriptsDirectory"] is { Length: > 0 } configured ? configured : DefaultScriptsDir;

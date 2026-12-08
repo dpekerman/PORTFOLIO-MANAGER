@@ -5,11 +5,11 @@ namespace PortfolioManager.Api.Services.Opportunities;
 
 /// <summary>
 /// Runtime schedule for the automatic Trading Opportunities refresh (day/time picker on the Configuration page).
-/// Persisted to opportunities-schedule.json in AppContext.BaseDirectory (same pattern as AutomationRuntimeConfig); no DB change.
+/// Persisted to opportunities-schedule.json in RuntimeStatePaths.StateDirectory (same pattern as AutomationRuntimeConfig); no DB change.
 /// </summary>
 public sealed class OpportunityScheduleConfig
 {
-    private static readonly string ConfigFilePath = Path.Combine(AppContext.BaseDirectory, "opportunities-schedule.json");
+    private static readonly string ConfigFilePath = RuntimeStatePaths.Resolve("opportunities-schedule.json");
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
