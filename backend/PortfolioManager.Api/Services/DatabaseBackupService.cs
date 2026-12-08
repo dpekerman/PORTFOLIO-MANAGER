@@ -109,12 +109,12 @@ public sealed class DatabaseBackupService(
             : @"D:\PORTFOLIO-MANAGER-SQL-BACKUP-ALL\DAYLY_BACKUP";
 
     // database/SQL holds the authoritative, up-to-date create/seed scripts (see SCRIPTS folder
-    // README) — 5 levels up from bin/Debug/net8.0 reaches the repo root, same pattern as
-    // AutomationController.DefaultScriptsDir.
+    // README) — located by walking up to the API project (works from bin\* and publish\).
     private string SqlScriptsSourceDir =>
         configuration["DatabaseBackup:SqlScriptsSourceDir"] is { Length: > 0 } cfgPath
             ? cfgPath
-            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "database", "SQL"));
+            : RuntimeStatePaths.FindRepoSubdirectory("database", "SQL")
+                ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "database", "SQL"));
 
     private string GetDatabaseName()
     {

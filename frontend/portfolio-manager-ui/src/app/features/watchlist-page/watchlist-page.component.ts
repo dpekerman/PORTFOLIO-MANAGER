@@ -1,4 +1,4 @@
-import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
+﻿import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -6,6 +6,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -18,6 +19,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTableModule } from '@angular/material/table';
+import { ROW_SELECTION } from '../../shared/row-selection/row-selection.directive';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
 import * as XLSX from 'xlsx';
@@ -32,26 +34,40 @@ import {
   priceStructureTooltip as formatPriceStructureTooltip,
   priceStructureSortRank,
 } from '../../core/price-structure-display';
-import { AppRefreshService } from '../../core/services/app-refresh.service';
-import { AuthStateService } from '../../core/services/auth-state.service';
+import { AppRefreshStore } from '../../core/store/app-refresh.store';
+import { AuthStore } from '../../core/store/auth.store';
 import {
-  DecisionEngineService,
   GapStatus,
   PageDecision,
-  WatchlistValueContext,
 } from '../../core/services/decision-engine.service';
-import { DemoModeService } from '../../core/services/demo-mode.service';
-import { GridColumnService } from '../../core/services/grid-column.service';
+import { FinalActionStore } from '../../core/store/final-action.store';
+import { Router } from '@angular/router';
+import {
+  TECHNICAL_STATUS_LABELS,
+  technicalStatusClass,
+  filterByTechnicalStatus,
+  technicalStatusExportFields,
+  technicalStatusSortValue,
+  technicalStatusTooltip,
+  tradingOpportunitiesLink,
+} from './technical-status';
+import { ForwardDividendCellComponent } from '../../shared/forward-dividend-cell/forward-dividend-cell.component';
+import { compareMissingLast, forwardSortValue } from '../../core/forward-dividend.util';
+import { DemoModeStore } from '../../core/store/demo-mode.store';
+import { GridColumnStore } from '../../core/store/grid-column.store';
 import { PortfolioApiService } from '../../core/services/portfolio-api.service';
-import { ScannerStateService } from '../../core/services/scanner-state.service';
+import { ScannerStore } from '../../core/store/scanner.store';
 import { ScreenRefreshService } from '../../core/services/screen-refresh.service';
-import { WatchlistRsiStateService } from '../../core/services/watchlist-rsi-state.service';
-import { WatchlistStateService } from '../../core/services/watchlist-state.service';
+import { WatchlistRsiStore } from '../../core/store/watchlist-rsi.store';
+import { WatchlistStore } from '../../core/store/watchlist.store';
 import {
   currencyCodeForAnalysis,
   currencyCodeForTradingSymbol,
+  fibonacciDetails, fibonacciRange, listingFibonacci,
 } from '../../core/technical-display';
 import { GridColumnButtonComponent } from '../../shared/column-config-dialog/grid-column-btn.component';
+import { MobileTableControlsComponent } from '../../shared/responsive-table/mobile-table-controls.component';
+import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { ConfirmDialogComponent } from '../../shared/confirm-dialog/confirm-dialog.component';
 import { ScreenRefreshProgressComponent } from '../../shared/screen-refresh-progress/screen-refresh-progress.component';
 import { WatchlistCardSkeletonComponent } from '../../shared/skeleton/watchlist-card-skeleton.component';
@@ -62,6 +78,7 @@ import {
 } from '../transactions/transaction-notes-dialog/transaction-notes-dialog.component';
 import {
   AddWatchlistDialogComponent,
+  AddWatchlistDialogData,
   AddWatchlistDialogResult,
 } from './add-watchlist-dialog.component';
 import { SecurityAnalysisMappingDialogComponent } from './security-analysis-mapping-dialog.component';
@@ -71,11 +88,13 @@ type ViewMode = 'card' | 'grid';
 type SortColumn =
   | 'symbol'
   | 'company'
-  | 'role'
+  | 'tier'
   | 'earningsDate'
   | 'price'
   | 'change'
   | 'changePct'
+  | 'change5d'
+  | 'change1m'
   | 'sector'
   | 'rsi'
   | 'buyScore'
@@ -83,19 +102,22 @@ type SortColumn =
   | 'momentumShift'
   | 'channel'
   | 'priceStructure'
-  | 'finalAction'
+  | 'technicalStatus'
   | 'technical'
   | 'valueScore'
   | 'valueStatus'
   | 'reversalP'
   | 'maStatus'
+  | 'fibSwing'
   | 'fib38_2'
   | 'fib50'
   | 'fib61_8'
   | 'fib78_6'
   | 'fibZone'
   | 'fibStatus'
-  | 'fibDist';
+  | 'fibDist'
+  | 'fwdDivPerShare'
+  | 'fwdYieldPct';
 type SortDir = 'asc' | 'desc';
 
 @Component({
@@ -104,6 +126,8 @@ type SortDir = 'asc' | 'desc';
   styleUrl: './watchlist-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ...ROW_SELECTION,
+    ForwardDividendCellComponent,
     FormsModule,
     CurrencyPipe,
     DatePipe,
@@ -121,36 +145,41 @@ type SortDir = 'asc' | 'desc';
     WatchlistCardComponent,
     WatchlistCardSkeletonComponent,
     GridColumnButtonComponent,
+    MobileTableControlsComponent,
+    ResponsiveTableDirective,
     ScreenRefreshProgressComponent,
   ],
 })
 export class WatchlistPageComponent {
-  protected readonly watchlist = inject(WatchlistStateService);
-  private readonly demoMode = inject(DemoModeService);
+  protected readonly watchlist = inject(WatchlistStore);
+  private readonly demoMode = inject(DemoModeStore);
   private readonly dialog = inject(MatDialog);
+  private readonly router = inject(Router);
   private readonly api = inject(PortfolioApiService);
-  private readonly scanner = inject(ScannerStateService);
-  private readonly watchlistRsi = inject(WatchlistRsiStateService);
-  protected readonly authState = inject(AuthStateService);
-  protected readonly appRefresh = inject(AppRefreshService);
+  private readonly scanner = inject(ScannerStore);
+  private readonly watchlistRsi = inject(WatchlistRsiStore);
+  protected readonly authState = inject(AuthStore);
+  protected readonly appRefresh = inject(AppRefreshStore);
 
   /** Mini refresh popup for the RSI enrichment pass (independent of the unified app refresh). */
   protected readonly screenRefresh = new ScreenRefreshService('watchlist');
 
   protected readonly trackById = (_: number, w: WatchlistSummary): number => w.item.id;
 
-  // ── Value Screener data map (symbol → result) ─────────────────────────────
+  // -- Value Screener data map (symbol ? result) -----------------------------
   // Loaded from latest persisted DB snapshot to provide Technical / Value Score columns
   protected readonly vsMap = signal<Map<string, ValueScreenerResult>>(new Map());
-  private readonly engine = inject(DecisionEngineService);
+  private readonly finalActions = inject(FinalActionStore);
   protected readonly rsiLoading = this.watchlistRsi.rsiLoading;
+  /** loading | error | ready � decides what an empty Final Action cell means (never a decision). */
+  protected readonly finalActionsUiState = this.finalActions.uiState;
 
   protected readonly viewMode = signal<ViewMode>('grid');
   protected readonly filterText = signal('');
   protected readonly filterTrendSetup = signal('');
-  protected readonly filterFinalAction = signal('');
+  protected readonly filterTechnicalStatus = signal('');
   protected readonly filterFavorites = signal(false);
-  protected readonly tierFilter = signal<string>('Active');
+  protected readonly tierFilter = signal<string>('All');
   protected readonly tiers = ['All', 'Active', 'Strategic', 'Universe'];
   protected readonly sortCol = signal<SortColumn>('symbol');
   protected readonly sortDir = signal<SortDir>('asc');
@@ -164,7 +193,7 @@ export class WatchlistPageComponent {
   ];
 
   constructor() {
-    // Opt into live re-analysis whenever the watchlist symbol set changes — this page is the
+    // Opt into live re-analysis whenever the watchlist symbol set changes � this page is the
     // only consumer that should trigger that side effect (Dashboard only reads the cache).
     this.watchlistRsi.enableAutoRefreshOnWatchlistChange();
 
@@ -180,7 +209,16 @@ export class WatchlistPageComponent {
       error: () => {}, // Non-critical
     });
 
-    // Bridge the RSI enrichment loading state into the mini-popup (indeterminate — no ticker count).
+    // Reload 5D / 1M change % only when the symbol set changes, not on every price refresh.
+    const symbolKey = computed(() =>
+      [...new Set(this.watchlist.items().map((w) => w.item.symbol.toUpperCase()))].sort().join(','),
+    );
+    effect(() => {
+      const key = symbolKey();
+      untracked(() => this.watchlist.loadPeriodChanges(key ? key.split(',') : []));
+    });
+
+    // Bridge the RSI enrichment loading state into the mini-popup (indeterminate � no ticker count).
     effect(() => {
       if (this.rsiLoading()) {
         this.screenRefresh.startRefresh(0);
@@ -242,7 +280,7 @@ export class WatchlistPageComponent {
       channel.priorConfirmedLowerTouches === 2
         ? '3rd Touch'
         : `${channel.priorConfirmedLowerTouches + 1}th Touch`;
-    return `RISING CHANNEL\n\nCURRENT STRUCTURE\nState: ${this.channelLabel(symbol)}\nInteraction: ${interaction}\nQuality: ${channel.channelQuality}/100\nEOD Close: ${channel.currentPrice.toFixed(2)}\nLower Rail: ${channel.lowerRailToday.toFixed(2)}\nDistance: ${channel.distanceToLowerRailPercent.toFixed(2)}%\nDistance ATR: ${channel.distanceToLowerRailATR.toFixed(2)}\n\nTOUCH HISTORY\nConfirmed Touches: ${channel.priorConfirmedLowerTouches}\n${touches}\n\nGAP\nNearest Open Gap Above: ${channel.nearestOpenGapAbove?.toFixed(2) ?? '—'}`;
+    return `RISING CHANNEL\n\nCURRENT STRUCTURE\nState: ${this.channelLabel(symbol)}\nInteraction: ${interaction}\nQuality: ${channel.channelQuality}/100\nEOD Close: ${channel.currentPrice.toFixed(2)}\nLower Rail: ${channel.lowerRailToday.toFixed(2)}\nDistance: ${channel.distanceToLowerRailPercent.toFixed(2)}%\nDistance ATR: ${channel.distanceToLowerRailATR.toFixed(2)}\n\nTOUCH HISTORY\nConfirmed Touches: ${channel.priorConfirmedLowerTouches}\n${touches}\n\nGAP\nNearest Open Gap Above: ${channel.nearestOpenGapAbove?.toFixed(2) ?? '�'}`;
   }
 
   protected channelSortValue(symbol: string): number {
@@ -312,17 +350,21 @@ export class WatchlistPageComponent {
       .join(' ');
   }
 
-  protected decisionForSymbol(symbol: string, role: string | null): PageDecision | null {
-    const r = this.rsiMap().get(symbol.toUpperCase());
-    if (!r) return null;
-    const vs = this.vsMap().get(symbol.toUpperCase());
-    const bs = this.buyScoreForSymbol(symbol);
-    const ctx: WatchlistValueContext = {
-      buyScore: bs?.score ?? null,
-      valueTrapWarning: vs?.actionTrigger === 'ValueTrapWarning',
-      valueScore: vs?.score ?? null,
-    };
-    return this.engine.translateForWatchlist(r, role, ctx);
+  protected decisionForSymbol(symbol: string, _role: string | null): PageDecision | null {
+    return this.finalActions.decisionForWatchlist(symbol);
+  }
+
+  /** The role-neutral technical read of a symbol (computed by the backend; never the role-dependent Final Action). */
+  protected technicalStatusFor(symbol: string) {
+    return this.finalActions.technicalStatusForWatchlist(symbol);
+  }
+  protected readonly technicalStatusTooltip = technicalStatusTooltip;
+  protected readonly technicalStatusClass = technicalStatusClass;
+
+  /** One-click hand-off from technical monitoring to strategy evaluation, filtered to the ticker. */
+  protected openInTradingOpportunities(symbol: string): void {
+    const link = tradingOpportunitiesLink(symbol);
+    void this.router.navigate(link.commands, link.extras);
   }
 
   protected valueDataForSymbol(symbol: string): {
@@ -389,7 +431,7 @@ export class WatchlistPageComponent {
     if (score >= 8)
       return `High Conviction (${score.toFixed(1)}/10): Strong fundamental value signals.`;
     if (score >= 5)
-      return `Fair Value (${score.toFixed(1)}/10): Moderate value signals — not yet high conviction.`;
+      return `Fair Value (${score.toFixed(1)}/10): Moderate value signals � not yet high conviction.`;
     return `Value Trap Warning (${score.toFixed(1)}/10): Weak value signals. May look cheap for a reason.`;
   }
 
@@ -399,11 +441,11 @@ export class WatchlistPageComponent {
         'Strong dividend yield + value signals. Consider adding to income position.',
       'Accumulate Value':
         'Value signals confirmed with constructive technicals. Good entry opportunity.',
-      'Buy Limit Alert': 'Near value threshold. Set a limit order — do not chase price higher.',
+      'Buy Limit Alert': 'Near value threshold. Set a limit order � do not chase price higher.',
       'Hold / Ride Trend':
         'Position performing well. Continue holding with trailing stop discipline.',
       'Value Trap Warning':
-        'Looks cheap but may be a value trap. Fundamentals deteriorating — avoid.',
+        'Looks cheap but may be a value trap. Fundamentals deteriorating � avoid.',
       Observe: 'No actionable signal yet. Monitor for improving signals before entering.',
     };
     return t[status] ?? status;
@@ -459,8 +501,14 @@ export class WatchlistPageComponent {
     return { change: r.change ?? null, changePct: r.changePercent ?? null };
   }
 
+  protected periodChangeFor(symbol: string, period: '5d' | '1m'): number | null {
+    const c = this.watchlist.periodChanges()[symbol.toUpperCase()];
+    if (!c) return null;
+    return (period === '5d' ? c.change5DPct : c.change1MPct) ?? null;
+  }
+
   /**
-   * Computes BUY Score (0–5) for a symbol from the RSI scan result.
+   * Computes BUY Score (0�5) for a symbol from the RSI scan result.
    * Each of 5 checks contributes 1 point:
    *  1. Close > EMA9
    *  2. RSI14 > RSI9EMA (only when signal available)
@@ -499,7 +547,7 @@ export class WatchlistPageComponent {
 
     const score = [c1, c2, c3, c4, c5].filter(Boolean).length;
 
-    const ck = (v: boolean) => (v ? '✅' : '❌');
+    const ck = (v: boolean) => (v ? '?' : '?');
     const tooltip = [
       `${ck(c1)} Close > EMA9`,
       `${ck(c2)} RSI14 > RSI9EMA${rsiSigAvail ? '' : ' (unavailable)'}`,
@@ -525,7 +573,22 @@ export class WatchlistPageComponent {
   }
 
   protected fibForSymbol(symbol: string) {
-    return this.rsiMap().get(symbol.toUpperCase()) ?? null;
+    const scan = this.rsiMap().get(symbol.toUpperCase());
+    return scan && !scan.usesUnderlyingSecurity && (!scan.analysisTicker || scan.analysisTicker === scan.symbol) ? scan : null;
+  }
+
+  protected listingFib(symbol: string) {
+    return listingFibonacci(symbol, this.fibForSymbol(symbol)?.fibonacciSwing);
+  }
+  protected fibRange(symbol: string): string {
+    return fibonacciRange(this.listingFib(symbol), (value) => this.demoMode.maskValue(value));
+  }
+  protected fibDetails(symbol: string): string {
+    return this.fibBlur()
+      ? '' : fibonacciDetails(this.listingFib(symbol), (value) => this.demoMode.maskValue(value));
+  }
+  protected fibBlur(): boolean {
+    return this.demoMode.isDemoMode() && this.demoMode.demoStyle() === 'blur';
   }
 
   protected tradingCurrency(symbol: string): string {
@@ -568,12 +631,16 @@ export class WatchlistPageComponent {
     }
   }
 
-  protected readonly displayedColumns = inject(GridColumnService).getColumnKeys('watchlist');
+  /** The linked-ticker icon is always the far-left column; it is not user-configurable. */
+  protected readonly displayedColumns = (() => {
+    const keys = inject(GridColumnStore).getResponsiveColumnKeys('watchlist');
+    return computed(() => ['tradingLink', ...keys()]);
+  })();
 
   protected readonly filteredSorted = computed<WatchlistSummary[]>(() => {
     const filter = this.filterText().trim().toLowerCase();
     const filterTrendSetup = this.filterTrendSetup();
-    const filterFinalAction = this.filterFinalAction();
+    const filterTechnicalStatus = this.filterTechnicalStatus();
     const filterFavorites = this.filterFavorites();
     const tier = this.tierFilter();
     let items = this.watchlist.items();
@@ -603,18 +670,18 @@ export class WatchlistPageComponent {
       );
     }
 
-    if (filterFinalAction) {
-      items = items.filter(
-        (w) =>
-          (this.decisionForSymbol(w.item.symbol, w.item.role)?.finalAction ?? '') ===
-          filterFinalAction,
-      );
+    if (filterTechnicalStatus) {
+      items = filterByTechnicalStatus(items, filterTechnicalStatus, (s) => this.technicalStatusFor(s));
     }
 
     const col = this.sortCol();
     const dir = this.sortDir() === 'asc' ? 1 : -1;
 
     return [...items].sort((a, b) => {
+      if (col === 'fwdDivPerShare' || col === 'fwdYieldPct') {
+        const metric = col === 'fwdDivPerShare' ? 'perShare' : 'yield';
+        return compareMissingLast(forwardSortValue(a.quote, metric), forwardSortValue(b.quote, metric), dir);
+      }
       let av: string | number;
       let bv: string | number;
       switch (col) {
@@ -626,9 +693,9 @@ export class WatchlistPageComponent {
           av = a.quote?.companyName ?? '';
           bv = b.quote?.companyName ?? '';
           break;
-        case 'role':
-          av = a.item.role ?? 'Strategic';
-          bv = b.item.role ?? 'Strategic';
+        case 'tier':
+          av = a.item.watchlistTier ?? 'Strategic';
+          bv = b.item.watchlistTier ?? 'Strategic';
           break;
         case 'earningsDate':
           av = a.item.earningsDate ?? '';
@@ -645,6 +712,14 @@ export class WatchlistPageComponent {
         case 'changePct':
           av = a.quote?.changePercent ?? 0;
           bv = b.quote?.changePercent ?? 0;
+          break;
+        case 'change5d':
+          av = this.periodChangeFor(a.item.symbol, '5d') ?? -1e9;
+          bv = this.periodChangeFor(b.item.symbol, '5d') ?? -1e9;
+          break;
+        case 'change1m':
+          av = this.periodChangeFor(a.item.symbol, '1m') ?? -1e9;
+          bv = this.periodChangeFor(b.item.symbol, '1m') ?? -1e9;
           break;
         case 'sector':
           av = a.quote?.sector ?? '';
@@ -674,9 +749,9 @@ export class WatchlistPageComponent {
           av = this.priceStructureSortValue(a.item.symbol, a);
           bv = this.priceStructureSortValue(b.item.symbol, b);
           break;
-        case 'finalAction':
-          av = this.decisionForSymbol(a.item.symbol, a.item.role)?.finalAction ?? '';
-          bv = this.decisionForSymbol(b.item.symbol, b.item.role)?.finalAction ?? '';
+        case 'technicalStatus':
+          av = technicalStatusSortValue(this.technicalStatusFor(a.item.symbol));
+          bv = technicalStatusSortValue(this.technicalStatusFor(b.item.symbol));
           break;
         case 'technical':
           av = this.valueDataForSymbol(a.item.symbol)?.technical ?? '';
@@ -701,6 +776,10 @@ export class WatchlistPageComponent {
         case 'maStatus':
           av = this.maStatusForSymbol(a.item.symbol) === 'STRONG BUY' ? 1 : 0;
           bv = this.maStatusForSymbol(b.item.symbol) === 'STRONG BUY' ? 1 : 0;
+          break;
+        case 'fibSwing':
+          av = this.listingFib(a.item.symbol)?.swingLow ?? 0;
+          bv = this.listingFib(b.item.symbol)?.swingLow ?? 0;
           break;
         case 'fib38_2':
           av = this.fibForSymbol(a.item.symbol)?.fib38_2 ?? 0;
@@ -767,13 +846,13 @@ export class WatchlistPageComponent {
     return [...set].sort();
   });
 
-  protected readonly finalActionOptions = computed<string[]>(() => {
-    const set = new Set<string>();
-    for (const w of this.watchlist.items()) {
-      const fa = this.decisionForSymbol(w.item.symbol, w.item.role)?.finalAction;
-      if (fa) set.add(fa);
-    }
-    return [...set].sort();
+  protected readonly technicalStatusOptions = computed(() => {
+    const present = new Set(
+      this.watchlist.items().map((w) => this.technicalStatusFor(w.item.symbol)?.status),
+    );
+    return Object.entries(TECHNICAL_STATUS_LABELS)
+      .filter(([key]) => present.has(key as keyof typeof TECHNICAL_STATUS_LABELS))
+      .map(([value, label]) => ({ value, label }));
   });
 
   setSort(col: SortColumn): void {
@@ -793,7 +872,13 @@ export class WatchlistPageComponent {
 
   openAddDialog(): void {
     this.dialog
-      .open(AddWatchlistDialogComponent, { width: '420px', maxWidth: '95vw' })
+      .open(AddWatchlistDialogComponent, {
+        width: '420px',
+        maxWidth: '95vw',
+        data: {
+          existingSymbols: this.watchlist.items().map((w) => w.item.symbol),
+        } satisfies AddWatchlistDialogData,
+      })
       .afterClosed()
       .subscribe((result: AddWatchlistDialogResult | null) => {
         if (result) this.watchlist.addItem(result.symbol, result.role);
@@ -873,7 +958,7 @@ export class WatchlistPageComponent {
       const dec = this.decisionForSymbol(w.item.symbol, w.item.role);
       const r = this.rsiMap().get(w.item.symbol.toUpperCase());
 
-      // CloseLocation: where the close sits within the daily range (0–1)
+      // CloseLocation: where the close sits within the daily range (0�1)
       let closeLocation: number | string = '';
       if (r && r.dayHigh > 0 && r.dayLow >= 0) {
         const range = r.dayHigh - r.dayLow;
@@ -893,11 +978,17 @@ export class WatchlistPageComponent {
         Sector: w.quote?.sector ?? '',
         Industry: w.quote?.industry ?? '',
         'RSI (14)': this.rsiForSymbol(w.item.symbol) ?? '',
-        'Trend Setup': dec?.trendSetup ?? '',
-        'Momentum Shift': dec?.momentumShift ?? '',
+        'Technical Trend Setup': dec?.trendSetup ?? '',
+        'Technical Momentum Shift': dec?.momentumShift ?? '',
         'Price Structure': this.priceStructureLabel(w.item.symbol, w),
+        ...technicalStatusExportFields(this.technicalStatusFor(w.item.symbol)),
         'Base Action': dec?.baseAction ?? '',
         'Final Action': dec?.finalAction ?? '',
+        'Decision Status': this.finalActions.resultForWatchlist(w.item.symbol)?.evaluationState ?? '',
+        Actionable: this.finalActions.resultForWatchlist(w.item.symbol)?.isActionable ? 'Yes' : 'No',
+        'Decision Reason Codes': (this.finalActions.resultForWatchlist(w.item.symbol)?.reasonCodes ?? []).join('; '),
+        'Last Evaluated (UTC)': this.finalActions.resultForWatchlist(w.item.symbol)?.lastSuccessfulEvaluationUtc ?? '',
+        'Data As Of': this.finalActions.resultForWatchlist(w.item.symbol)?.dataAsOfDate ?? '',
         'Hover Note': dec?.hoverDescription ?? '',
         EMA9: r?.ema9Price ?? '',
         EMA10: r?.ema10Price ?? '',
@@ -922,6 +1013,9 @@ export class WatchlistPageComponent {
         Technical: this.valueDataForSymbol(w.item.symbol)?.technical ?? '',
         'Buy Score': this.buyScoreForSymbol(w.item.symbol)?.score ?? '',
         'Value Score': this.valueDataForSymbol(w.item.symbol)?.score ?? '',
+        // Numeric, in the quote currency; blank when unavailable (unknown is never exported as 0).
+        'Fwd Div/Share': forwardSortValue(w.quote, 'perShare') ?? '',
+        'Fwd Yield %': forwardSortValue(w.quote, 'yield') ?? '',
       };
     });
     const ws = XLSX.utils.json_to_sheet(data);
@@ -1001,7 +1095,7 @@ export class WatchlistPageComponent {
       });
   }
 
-  // ── Column resize ───────────────────────────────────────────────────────────
+  // -- Column resize -----------------------------------------------------------
   private static readonly COL_WIDTHS_KEY = 'wl_col_widths_v1';
 
   protected readonly colWidths = signal<Map<string, number>>(
