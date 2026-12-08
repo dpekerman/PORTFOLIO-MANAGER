@@ -19,7 +19,7 @@ public class NotificationRecipientsService
         IWebHostEnvironment env)
     {
         _logger = logger;
-        _filePath = Path.Combine(env.ContentRootPath, "notification-recipients.json");
+        _filePath = RuntimeStatePaths.Resolve("notification-recipients.json", env.ContentRootPath);
         Load();
     }
 
