@@ -530,6 +530,26 @@
                   <td mat-footer-cell *matFooterCellDef></td>
                 </ng-container>
 
+                <ng-container matColumnDef="tx_final_action_at_trade">
+                  <th mat-header-cell *matHeaderCellDef mat-sort-header>FINAL ACTION AT TRADE</th>
+                  <td mat-cell *matCellDef="let s">
+                    @let fa = s.item.finalActionAtTrade;
+                    @if (s.item.transactionType === 'CLOSE' && fa) {
+                      <span
+                        class="pg-dim"
+                        [class.fa-unavailable]="fa.status !== 'Captured'"
+                        data-testid="fa-at-trade"
+                        [matTooltip]="finalActionTooltip(s.item)"
+                      >
+                        {{ finalActionText(s.item) }}@if (fa.correctedSinceCapture) {<sup aria-label="Transaction corrected after this was recorded">†</sup>}
+                      </span>
+                    } @else {
+                      <span class="pg-dim">—</span>
+                    }
+                  </td>
+                  <td mat-footer-cell *matFooterCellDef></td>
+                </ng-container>
+
                 <ng-container matColumnDef="tx_role">
                   <th mat-header-cell *matHeaderCellDef mat-sort-header>ROLE</th>
                   <td mat-cell *matCellDef="let s">
@@ -1066,6 +1086,7 @@
               </strong>
             </div>
           </div>
+          <div class="cde-table-wrap">
           <table class="analytics-table" role="table">
             <thead>
               <tr>
@@ -1102,6 +1123,7 @@
               }
             </tbody>
           </table>
+          </div>
           @if (perf.totalClosedTrades < 10) {
             <p class="analytics-hint">
               Analytics improve as more trades are closed. Build up your history — patterns become
@@ -1112,6 +1134,288 @@
         @if (!dashboardState.decisionPerformance() && !dashboardState.performanceLoading()) {
           <p class="analytics-empty">No closed transactions found to analyze.</p>
         }
+
+        <!-- ── Close Decision Effectiveness ─────────────────────────────────── -->
+        <section class="cde" aria-labelledby="cde-title" data-testid="cde-section">
+          <h3 id="cde-title" class="cde-title">Close Decision Effectiveness</h3>
+          <p class="cde-sub">
+            What each stock did after you sold it. Price only; not a realized return and not a recommendation.
+          </p>
+
+          <div class="cde-controls">
+            <div class="cde-control">
+              <span class="cde-label" id="cde-role-label">Role</span>
+              <mat-button-toggle-group
+                [value]="closeDecisions.query().role"
+                (change)="closeDecisions.setRole($event.value)"
+                hideSingleSelectionIndicator
+                aria-labelledby="cde-role-label"
+                data-testid="cde-role"
+              >
+                <mat-button-toggle value="All">All</mat-button-toggle>
+                <mat-button-toggle value="Swing">Swing</mat-button-toggle>
+                <mat-button-toggle value="Non-Swing">Non-Swing</mat-button-toggle>
+              </mat-button-toggle-group>
+            </div>
+
+            <div class="cde-control">
+              <span class="cde-label" id="cde-period-label">Performance after close</span>
+              <mat-button-toggle-group
+                [value]="closeDecisions.query().period"
+                (change)="closeDecisions.setPeriod($event.value)"
+                hideSingleSelectionIndicator
+                aria-labelledby="cde-period-label"
+                data-testid="cde-period"
+              >
+                <mat-button-toggle value="5D">5D</mat-button-toggle>
+                <mat-button-toggle value="10D">10D</mat-button-toggle>
+                <mat-button-toggle value="30D">30D</mat-button-toggle>
+                <mat-button-toggle value="3M">3M</mat-button-toggle>
+                <mat-button-toggle value="6M">6M</mat-button-toggle>
+                <mat-button-toggle value="Custom">Custom</mat-button-toggle>
+              </mat-button-toggle-group>
+              <small class="cde-note">Trading sessions after the close; 3M = 63 and 6M = 126 sessions (approximate).</small>
+            </div>
+
+            @if (closeDecisions.query().period === 'Custom') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="cde-field">
+                <mat-label>Evaluate on</mat-label>
+                <input
+                  matInput
+                  type="date"
+                  [ngModel]="closeDecisions.query().customDate ?? ''"
+                  (ngModelChange)="closeDecisions.setCustomDate($event)"
+                  [max]="todayToronto()"
+                  data-testid="cde-custom-date"
+                />
+                @if (closeDecisions.customDateMissing()) {
+                  <mat-hint role="alert">Choose a date</mat-hint>
+                } @else {
+                  <mat-hint>Same date for every close; closes on or after it are left out</mat-hint>
+                }
+              </mat-form-field>
+            }
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="cde-field">
+              <mat-label>To date</mat-label>
+              <input
+                matInput
+                type="date"
+                [ngModel]="closeDecisions.query().toDate ?? closeDecisions.data()?.toDate ?? ''"
+                (ngModelChange)="closeDecisions.setToDate($event)"
+                [max]="todayToronto()"
+                data-testid="cde-to-date"
+              />
+              <mat-hint>No price after this date is used</mat-hint>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="cde-field">
+              <mat-label>Closed from</mat-label>
+              <input
+                matInput
+                type="date"
+                [ngModel]="filterDateFrom()"
+                (ngModelChange)="onClosedFromChange($event)"
+                [max]="filterDateTo() || null"
+                data-testid="cde-closed-from"
+              />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="cde-field">
+              <mat-label>Closed to</mat-label>
+              <input
+                matInput
+                type="date"
+                [ngModel]="filterDateTo()"
+                (ngModelChange)="onClosedToChange($event)"
+                [min]="filterDateFrom() || null"
+                data-testid="cde-closed-to"
+              />
+              @if (closeDecisions.rangeInvalid()) {
+                <mat-hint role="alert">From must not be after To</mat-hint>
+              }
+            </mat-form-field>
+          </div>
+
+          @if (closeDecisions.loading()) {
+            <p class="analytics-loading">Loading close decisions…</p>
+          }
+          @if (closeDecisions.error(); as err) {
+            <p class="analytics-empty" role="alert" data-testid="cde-error">{{ err }}</p>
+          }
+          @if (closeDecisions.data(); as cde) {
+            @let sum = cde.summary;
+            <div class="cde-metrics" data-testid="cde-metrics">
+              <div class="analytics-stat" data-testid="cde-favorable">
+                <span class="analytics-stat-label">Favorable closes</span>
+                <strong [class.pos]="sum.favorablePct !== null">
+                  {{ sum.favorablePct === null ? 'N/A' : (sum.favorablePct | number: '1.1-1') + '%' }}
+                </strong>
+                <small>{{ sum.favorableCount }} of {{ sum.eligibleCount }} eligible closes</small>
+              </div>
+              <div class="analytics-stat" data-testid="cde-unfavorable">
+                <span class="analytics-stat-label">Unfavorable closes</span>
+                <strong [class.neg]="sum.unfavorablePct !== null">
+                  {{ sum.unfavorablePct === null ? 'N/A' : (sum.unfavorablePct | number: '1.1-1') + '%' }}
+                </strong>
+                <small>{{ sum.unfavorableCount }} of {{ sum.eligibleCount }} eligible closes</small>
+              </div>
+              <div class="analytics-stat" data-testid="cde-avoided">
+                <span class="analytics-stat-label">Average avoided decline</span>
+                <strong
+                  [class.pos]="(sum.averageAvoidedDeclinePct ?? 0) > 0"
+                  [class.neg]="(sum.averageAvoidedDeclinePct ?? 0) < 0"
+                >
+                  @if (sum.averageAvoidedDeclinePct === null) {
+                    N/A
+                  } @else {
+                    {{ sum.averageAvoidedDeclinePct > 0 ? '+' : '' }}{{ sum.averageAvoidedDeclinePct | number: '1.2-2' }}%
+                  }
+                </strong>
+                <small>Positive = stocks fell after you sold</small>
+              </div>
+            </div>
+            <p class="cde-eligibility" data-testid="cde-eligibility">
+              Eligible {{ sum.eligibleCount }} · Flat {{ sum.flatCount }} · Pending {{ sum.pendingCount }} ·
+              Unavailable {{ sum.unavailableCount }}
+              @if (sum.excludedCount > 0) {
+                · Not yet observable {{ sum.excludedCount }}
+              }
+            </p>
+            @if (sum.avoidedValueByCurrency.length > 0) {
+              <p class="cde-eligibility" data-testid="cde-avoided-value">
+                Price-only avoided value:
+                @for (c of sum.avoidedValueByCurrency; track c.currency) {
+                  <span
+                    [class.pos]="c.total > 0"
+                    [class.neg]="c.total < 0"
+                    [class.demo-redact]="demoMode.isDemoMode() && demoMode.demoStyle() === 'blur'"
+                  >
+                    {{ c.total > 0 ? '+' : '' }}{{ dv(c.total) | currency: c.currency : 'symbol-narrow' : '1.2-2' }}
+                    {{ c.currency }}
+                  </span>
+                  @if (!$last) {
+                    <span aria-hidden="true">·</span>
+                  }
+                }
+                (currencies are never added together)
+              </p>
+            }
+
+            <div class="cde-group-row">
+              <span class="cde-label" id="cde-group-label">Effectiveness by</span>
+              <mat-button-toggle-group
+                [value]="closeDecisions.query().groupBy"
+                (change)="closeDecisions.setGroupBy($event.value)"
+                hideSingleSelectionIndicator
+                aria-labelledby="cde-group-label"
+                data-testid="cde-group"
+              >
+                <mat-button-toggle value="Source">Decision Source</mat-button-toggle>
+                <mat-button-toggle value="Role">Role</mat-button-toggle>
+              </mat-button-toggle-group>
+            </div>
+            <div class="cde-table-wrap">
+              <table class="analytics-table" role="table" data-testid="cde-breakdown">
+                <thead>
+                  <tr>
+                    <th>{{ closeDecisions.query().groupBy === 'Role' ? 'Role' : 'Decision Source' }}</th>
+                    <th class="num">Closes</th>
+                    <th class="num">Favorable</th>
+                    <th class="num">Avg avoided decline</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (b of cde.breakdown; track b.key) {
+                    <tr>
+                      <td>{{ b.key }}</td>
+                      <td class="num">{{ b.eligibleCount }}</td>
+                      <td class="num">{{ b.favorablePct === null ? 'N/A' : (b.favorablePct | number: '1.1-1') + '%' }}</td>
+                      <td
+                        class="num"
+                        [class.pos]="(b.averageAvoidedDeclinePct ?? 0) > 0"
+                        [class.neg]="(b.averageAvoidedDeclinePct ?? 0) < 0"
+                      >
+                        @if (b.averageAvoidedDeclinePct === null) {
+                          N/A
+                        } @else {
+                          {{ b.averageAvoidedDeclinePct > 0 ? '+' : '' }}{{ b.averageAvoidedDeclinePct | number: '1.2-2' }}%
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="4" class="analytics-empty">No closing decisions match these filters.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <h4 class="cde-subtitle">Individual Close Decisions</h4>
+            <div class="cde-table-wrap">
+              <table class="analytics-table" role="table" data-testid="cde-rows">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Closing Decision Source</th>
+                    <th class="num">
+                      Post-close result
+                      <button
+                        type="button"
+                        class="cde-sort"
+                        (click)="toggleCloseSort('pct')"
+                        [attr.aria-sort]="closeSortAria('pct')"
+                        data-testid="cde-sort-pct"
+                      >
+                        % move {{ closeSortAria('pct') === 'ascending' ? '▲' : closeSortAria('pct') === 'descending' ? '▼' : '' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="cde-sort"
+                        (click)="toggleCloseSort('amount')"
+                        [disabled]="closeDecisions.mixedCurrencies()"
+                        [attr.aria-sort]="closeSortAria('amount')"
+                        [matTooltip]="closeDecisions.mixedCurrencies() ? 'Dollar sorting is off while CAD and USD closes are shown together' : ''"
+                        data-testid="cde-sort-amount"
+                      >
+                        $ impact {{ closeSortAria('amount') === 'ascending' ? '▲' : closeSortAria('amount') === 'descending' ? '▼' : '' }}
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (r of closeDecisions.rows(); track r.transactionId) {
+                    <tr [attr.data-status]="r.status">
+                      <td>{{ r.ticker }}</td>
+                      <td>{{ r.decisionSource }}</td>
+                      <td class="num">
+                        @if (r.postClosePct !== null) {
+                          <div [class.pos]="r.status === 'Favorable'" [class.neg]="r.status === 'Unfavorable'">
+                            {{ r.postClosePct > 0 ? '+' : '' }}{{ r.postClosePct | number: '1.1-1' }}% stock move
+                          </div>
+                          @if (r.avoidedValue !== null) {
+                            <div
+                              [class.pos]="r.status === 'Favorable'"
+                              [class.neg]="r.status === 'Unfavorable'"
+                              [class.demo-redact]="demoMode.isDemoMode() && demoMode.demoStyle() === 'blur'"
+                            >
+                              {{ r.avoidedValue > 0 ? '+' : '' }}{{ dv(r.avoidedValue) | currency: r.currency : 'symbol-narrow' : '1.2-2' }} avoided
+                            </div>
+                          }
+                        } @else if (r.status === 'Pending') {
+                          <span class="pg-dim">Pending</span>
+                        } @else {
+                          <span class="pg-dim" [matTooltip]="closeStatusLabel(r.reason)">Unavailable</span>
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="3" class="analytics-empty">No closing decisions match these filters.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
       </div>
     }
   </section>

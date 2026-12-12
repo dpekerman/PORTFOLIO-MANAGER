@@ -51,6 +51,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<SignalAuditEvent> SignalAuditEvents => Set<SignalAuditEvent>();
     public DbSet<TechnicalStatusHistory> TechnicalStatusHistories => Set<TechnicalStatusHistory>();
+    public DbSet<TransactionFinalActionSnapshot> TransactionFinalActionSnapshots => Set<TransactionFinalActionSnapshot>();
     public DbSet<TradeEpisode> TradeEpisodes => Set<TradeEpisode>();
     public DbSet<RiskPlan> RiskPlans => Set<RiskPlan>();
     public DbSet<BrokerStopRecord> BrokerStopRecords => Set<BrokerStopRecord>();
@@ -449,6 +450,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(e => e.RsiAtEntry).HasColumnType("decimal(7,4)");
             entity.Property(e => e.ValueScoreAtEntry).HasColumnType("decimal(7,2)");
             entity.HasIndex(e => e.TransactionId);
+        });
+
+        modelBuilder.Entity<TransactionFinalActionSnapshot>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.AccountType).HasMaxLength(100);
+            entity.Property(e => e.RoleAtTrade).HasMaxLength(30);
+            entity.Property(e => e.CaptureMethod).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.RuleVersion).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(12);
+            entity.Property(e => e.UnavailableReason).HasMaxLength(40);
+            entity.Property(e => e.FinalActionId).HasMaxLength(80);
+            entity.Property(e => e.FinalActionLabel).HasMaxLength(120);
+            entity.Property(e => e.SourceOrigin).HasMaxLength(30);
+            entity.HasIndex(e => e.TransactionId).IsUnique().HasDatabaseName("UX_TransactionFinalActionSnapshots_TransactionId");
         });
 
         modelBuilder.Entity<AutomationRunLog>(entity =>

@@ -45,6 +45,21 @@ export interface PortfolioItem {
   finalActionUpdatedAt?: string | null;
   /** Completed market session (yyyy-MM-dd) the published Final Action's evidence belongs to. */
   finalActionSession?: string | null;
+  /** Immutable FINAL ACTION recorded when a closing transaction was entered; read-only, null on non-closing rows. */
+  finalActionAtTrade?: FinalActionAtTrade | null;
+}
+
+export interface FinalActionAtTrade {
+  /** Captured | Unavailable */
+  status: 'Captured' | 'Unavailable';
+  id?: string | null;
+  label?: string | null;
+  evaluatedAtUtc?: string | null;
+  session?: string | null;
+  role?: string | null;
+  reason?: string | null;
+  /** True when the transaction's date, symbol or role was corrected after the snapshot; the snapshot itself never changes. */
+  correctedSinceCapture: boolean;
 }
 
 /** One Portfolio holding's computed Final Action, pushed to the backend after every recompute. */
@@ -1312,6 +1327,92 @@ export interface AnalyticsDecisionPerformanceResponse {
   totalClosedTrades: number;
   overallWinRatePct: number;
   overallAvgReturnPct: number;
+}
+
+// ── Close Decision Effectiveness (Transactions → Analytics) ─────────────────────
+export type CloseDecisionRole = 'All' | 'Swing' | 'Non-Swing';
+export type CloseDecisionPeriod = '5D' | '10D' | '30D' | '3M' | '6M' | 'Custom';
+export type CloseDecisionGrouping = 'Source' | 'Role';
+export type CloseOutcomeStatus =
+  | 'Favorable'
+  | 'Unfavorable'
+  | 'Flat'
+  | 'Pending'
+  | 'Unavailable';
+
+export interface CloseDecisionQuery {
+  role: CloseDecisionRole;
+  period: CloseDecisionPeriod;
+  /** yyyy-MM-dd cutoff; omitted = latest completed session. */
+  toDate: string | null;
+  /** yyyy-MM-dd, required when period is Custom. */
+  customDate: string | null;
+  closedFrom: string | null;
+  closedTo: string | null;
+  groupBy: CloseDecisionGrouping;
+}
+
+export interface CurrencyAmount {
+  currency: string;
+  total: number;
+  count: number;
+}
+
+export interface CloseDecisionSummary {
+  totalCloses: number;
+  eligibleCount: number;
+  favorableCount: number;
+  unfavorableCount: number;
+  flatCount: number;
+  pendingCount: number;
+  unavailableCount: number;
+  excludedCount: number;
+  /** null = N/A (nothing eligible). */
+  favorablePct: number | null;
+  unfavorablePct: number | null;
+  averageAvoidedDeclinePct: number | null;
+  avoidedValueByCurrency: CurrencyAmount[];
+}
+
+export interface CloseDecisionBreakdownRow {
+  key: string;
+  totalCloses: number;
+  eligibleCount: number;
+  favorableCount: number;
+  favorablePct: number | null;
+  averageAvoidedDeclinePct: number | null;
+}
+
+export interface CloseDecisionRow {
+  transactionId: number;
+  ticker: string;
+  currency: string;
+  decisionSource: string;
+  role: string;
+  closeDate: string;
+  quantitySold: number;
+  executionPrice: number;
+  status: CloseOutcomeStatus;
+  reason: string | null;
+  evaluationDate: string | null;
+  futurePrice: number | null;
+  /** Signed stock movement after the close (%). */
+  postClosePct: number | null;
+  /** Signed avoided decline (%): positive = the stock fell after the sale. */
+  avoidedPct: number | null;
+  /** Signed price-only value for the quantity sold, in the listing currency. */
+  avoidedValue: number | null;
+}
+
+export interface CloseDecisionEffectiveness {
+  role: CloseDecisionRole;
+  period: CloseDecisionPeriod;
+  groupBy: CloseDecisionGrouping;
+  toDate: string;
+  customDate: string | null;
+  summary: CloseDecisionSummary;
+  breakdown: CloseDecisionBreakdownRow[];
+  rows: CloseDecisionRow[];
 }
 
 // ── Transaction Context Snapshot (Decision Journal) ────────────────────────────

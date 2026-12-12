@@ -189,6 +189,7 @@ export const GRID_REGISTRY: GridDef[] = [
     label: 'Stock Transactions',
     page: 'Transactions',
     pageIcon: 'receipt_long',
+    respectDefaultHiddenWhenUnsaved: true,
     columns: [
       { key: 'tx_type', label: 'Type', priority: 'primary' },
       { key: 'tx_account', label: 'Account' },
@@ -210,6 +211,12 @@ export const GRID_REGISTRY: GridDef[] = [
       { key: 'tx_trans_date', label: 'Trans Date' },
       { key: 'tx_decision_source', label: 'Decision Source' },
       { key: 'tx_decision_source_closed', label: 'Decision Source - Closed' },
+      {
+        key: 'tx_final_action_at_trade',
+        label: 'Final Action at Trade',
+        defaultHidden: true,
+        insertAfter: 'tx_decision_source_closed',
+      },
       { key: 'tx_age', label: 'Age (days)' },
       { key: 'tx_since_close', label: 'Since Close' },
       { key: 'tx_actions', label: 'Actions', pinned: true },

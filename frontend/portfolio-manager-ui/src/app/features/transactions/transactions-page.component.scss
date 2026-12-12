@@ -115,6 +115,124 @@
   padding-left: 10px;
 }
 
+// ── Close Decision Effectiveness ──────────────────────────────────────────────
+.cde {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--mat-sys-outline-variant, #e0e0e0);
+}
+
+.cde-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.cde-sub,
+.cde-note,
+.cde-eligibility {
+  font-size: 0.8rem;
+  color: var(--mat-sys-on-surface-variant, #666);
+}
+
+.cde-sub {
+  margin: 2px 0 12px;
+}
+
+.cde-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 20px;
+  margin-bottom: 16px;
+}
+
+.cde-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.cde-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mat-sys-on-surface-variant, #666);
+}
+
+.cde-field {
+  width: 170px;
+}
+
+.cde-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  margin-bottom: 8px;
+
+  small {
+    font-size: 0.75rem;
+    color: var(--mat-sys-on-surface-variant, #666);
+  }
+}
+
+.cde-eligibility {
+  margin: 4px 0;
+}
+
+.cde-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 16px 0 8px;
+}
+
+.cde-subtitle {
+  margin: 20px 0 8px;
+  font-size: 0.95rem;
+}
+
+.cde-table-wrap {
+  overflow-x: auto;
+}
+
+.cde-sort {
+  margin-left: 8px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.72rem;
+  text-transform: none;
+  color: var(--mat-sys-primary, #1565c0);
+  cursor: pointer;
+
+  &:disabled {
+    color: var(--mat-sys-on-surface-variant, #999);
+    cursor: not-allowed;
+  }
+}
+
+.fa-unavailable {
+  font-style: italic;
+}
+
+@media (max-width: 600px) {
+  .cde-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cde-field {
+    width: 100%;
+  }
+
+  .cde-control mat-button-toggle-group {
+    flex-wrap: wrap;
+  }
+}
+
 // ── Type filter toggle ────────────────────────────────────────────────────────
 .tx-filter-bar {
   display: flex;

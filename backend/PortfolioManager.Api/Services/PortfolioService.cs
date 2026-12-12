@@ -49,7 +49,7 @@ public sealed class PortfolioService(
             .OrderBy(x => x.Symbol)
             .ToListAsync(ct);
 
-        return items.Select(ToDto).ToList();
+        return await ToDtosAsync(items, ct);
     }
 
     public async Task<IReadOnlyList<PortfolioItemDto>> GetAllForUserAsync(string userId, CancellationToken ct = default)
@@ -60,14 +60,29 @@ public sealed class PortfolioService(
             .OrderBy(x => x.Symbol)
             .ToListAsync(ct);
 
-        return items.Select(ToDto).ToList();
+        return await ToDtosAsync(items, ct);
     }
 
     public async Task<PortfolioItemDto?> GetByIdAsync(int id, CancellationToken ct = default)
     {
         var item = await OwnedItems().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return item is null ? null : ToDto(item);
+        return item is null ? null : (await ToDtosAsync([item], ct))[0];
     }
+
+    /// <summary>Closing rows carry their immutable FINAL ACTION AT TRADE; other rows never do.</summary>
+    private async Task<IReadOnlyList<PortfolioItemDto>> ToDtosAsync(IReadOnlyList<PortfolioItem> items, CancellationToken ct)
+    {
+        var closeIds = items.Where(IsCloseRow).Select(x => x.Id).ToList();
+        var snapshots = closeIds.Count == 0
+            ? new Dictionary<int, TransactionFinalActionSnapshot>()
+            : (await db.TransactionFinalActionSnapshots.AsNoTracking().Where(s => closeIds.Contains(s.TransactionId)).ToListAsync(ct))
+                .ToDictionary(s => s.TransactionId);
+        return items.Select(x => ToDto(x, IsCloseRow(x)
+            ? FinalActionAtTradeCapture.ToDto(x, snapshots.GetValueOrDefault(x.Id)) : null)).ToList();
+    }
+
+    private static bool IsCloseRow(PortfolioItem x) =>
+        string.Equals(x.TransactionType, "CLOSE", StringComparison.OrdinalIgnoreCase) && !x.IsManual;
 
     private static void ValidateCloseDate(string? transactionType, DateTime? openDate, DateTime? closeDate, bool legacyIncompleteClose)
     {
@@ -109,10 +124,13 @@ public sealed class PortfolioService(
         await TradeEpisodeAssigner.AssignOnOpenAsync(db, item, ct);
         db.PortfolioItems.Add(item);
         await db.SaveChangesAsync(ct);
+        // A closing transaction needs its row id first; the snapshot is saved in the same unit of work.
+        var fa = await FinalActionAtTradeCapture.StageAsync(db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct);
+        if (fa is not null) await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
         mutationClock.Touch();
         mutationClock.MarkTodayDirty();
-        return ToDto(item);
+        return ToDto(item, IsCloseRow(item) ? FinalActionAtTradeCapture.ToDto(item, fa) : null);
     }
 
     public async Task<PortfolioItemDto> AddManualAsync(AddManualPositionRequest request, CancellationToken ct = default)
@@ -229,11 +247,16 @@ public sealed class PortfolioService(
         if (!isPartialClose && !wasClose)
             await TradeEpisodeAssigner.RetireOnFullExitAsync(db, item, new RiskUserContext(httpCtx), ct);
 
+        // Only the transition into CLOSE records a new closing transaction; later edits never touch the snapshot.
+        if (!wasClose && IsCloseRow(item))
+            await FinalActionAtTradeCapture.StageAsync(db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct);
+
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
         mutationClock.Touch();
         mutationClock.MarkTodayDirty();
-        return new UpdatePortfolioItemResponse(ToDto(item), remainderItem is null ? null : ToDto(remainderItem));
+        var updatedDtos = await ToDtosAsync(remainderItem is null ? [item] : [item, remainderItem], ct);
+        return new UpdatePortfolioItemResponse(updatedDtos[0], remainderItem is null ? null : updatedDtos[1]);
     }
 
     public async Task<bool> UpdateHoldingRoleAsync(int id, string holdingRole, CancellationToken ct = default)
@@ -315,6 +338,7 @@ public sealed class PortfolioService(
 
         if (await HasRiskHistoryAsync(item, ct))
             throw new RiskValidationException("This transaction has trade-episode/risk history and cannot be deleted. Its history and broker records must be preserved.");
+        db.TransactionFinalActionSnapshots.RemoveRange(db.TransactionFinalActionSnapshots.Where(s => s.TransactionId == item.Id));
         db.PortfolioItems.Remove(item);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
@@ -333,11 +357,12 @@ public sealed class PortfolioService(
         await db.SaveChangesAsync(ct);
     }
 
-    private static PortfolioItemDto ToDto(PortfolioItem item) =>
+    private static PortfolioItemDto ToDto(PortfolioItem item, FinalActionAtTradeDto? finalActionAtTrade = null) =>
         new(item.Id, item.Symbol, item.CompanyName, item.Shares, item.AverageCostBasis,
             item.Sector, item.Industry, item.SectorIsOverridden, item.IsManual, item.ManualMarketValue, item.AddedAt,
             item.TransactionType, item.AccountType, item.OpenDate, item.CloseDate, item.ClosingPrice, item.HoldingRole,
-            item.Notes, item.DecisionSource, item.DecisionSourceClosed);
+            item.Notes, item.DecisionSource, item.DecisionSourceClosed,
+            FinalActionAtTrade: finalActionAtTrade);
 
     public async Task<IReadOnlyList<PortfolioBackupItem>> BackupAsync(CancellationToken ct = default)
     {
@@ -360,7 +385,9 @@ public sealed class PortfolioService(
             throw new RiskValidationException("Replacement restore cannot replace other ownership partitions.");
         var existing = await db.PortfolioItems.ToListAsync(ct);
         db.PortfolioItems.RemoveRange(existing);
-
+        var existingIds = existing.Select(x => x.Id).ToList();
+        db.TransactionFinalActionSnapshots.RemoveRange(
+            await db.TransactionFinalActionSnapshots.Where(s => existingIds.Contains(s.TransactionId)).ToListAsync(ct));
         var newItems = items.Select(i => new PortfolioItem
         {
             UserId            = CurrentUserId(),

@@ -228,11 +228,11 @@ describe('compareSortValues', () => {
 describe('exports', () => {
   const stockRow = [
     'CLOSE', 'Margin', 'SU.TO', 'Suncor, Inc', 180, 41.2, '2026-06-02', '2026-10-13', 51.75, 1899, 25.6,
-    52.3, -0.55, -99, '2026-10-13', 'App Signal', 'Stop Loss', 'Swing', 'Oil', 133, 15, 'CAD',
+    52.3, -0.55, -99, '2026-10-13', 'App Signal', 'Stop Loss', 'TRIM', 'Swing', 'Oil', 133, 15, 'CAD',
   ];
   const openRow = [
     'OPEN', 'TFSA', 'NVDA', 'NVIDIA', 10, 100, '2026-08-27', null, null, null, null,
-    110, 10, 100, '2026-08-27', '', '', 'Core', '', 62, null, 'USD',
+    110, 10, 100, '2026-08-27', '', '', '', 'Core', '', 62, null, 'USD',
   ];
 
   it('CSV puts SINCE CLOSE after AGE, numeric and empty for OPEN', () => {
@@ -270,6 +270,12 @@ describe('exports', () => {
   it('option export has matching header and row widths', () => {
     expect(TX_OPTION_EXPORT_COLUMNS.at(-2)?.header).toBe('Since Close (days)');
     expect(TX_STOCK_EXPORT_COLUMNS.length).toBe(stockRow.length);
+  });
+
+  it('exports FINAL ACTION AT TRADE right after Decision Source - Closed', () => {
+    const closed = TX_STOCK_EXPORT_COLUMNS.findIndex((c) => c.header === 'Decision Source - Closed');
+    expect(TX_STOCK_EXPORT_COLUMNS[closed + 1].header).toBe('Final Action at Trade');
+    expect(stockRow[closed + 1]).toBe('TRIM');
   });
 });
 

@@ -270,6 +270,7 @@ export const PortfolioStore = signalStore(
                           closingPrice: updated.closingPrice ?? null,
                           decisionSource: updated.decisionSource ?? null,
                           decisionSourceClosed: updated.decisionSourceClosed ?? null,
+                          finalActionAtTrade: updated.finalActionAtTrade ?? s.item.finalActionAtTrade,
                         },
                       }
                     : s,

@@ -29,10 +29,12 @@ import {
 import { AuthStore } from '../../core/store/auth.store';
 import { DashboardStore } from '../../core/store/dashboard.store';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
+import { CloseDecisionStore } from '../../core/store/close-decision.store';
 import { GridColumnStore } from '../../core/store/grid-column.store';
 import { OptionStore } from '../../core/store/option.store';
 import { PortfolioApiService } from '../../core/services/portfolio-api.service';
 import { PortfolioStore } from '../../core/store/portfolio.store';
+import { CloseSortKey, finalActionReasonLabel, unavailableReasonLabel } from '../../core/close-decision-logic';
 import { currencyCodeForTradingSymbol } from '../../core/technical-display';
 import { GridColumnButtonComponent } from '../../shared/column-config-dialog/grid-column-btn.component';
 import { MobileTableControlsComponent } from '../../shared/responsive-table/mobile-table-controls.component';
@@ -102,6 +104,7 @@ type StockTxCol =
   | 'tx_trans_date'
   | 'tx_decision_source'
   | 'tx_decision_source_closed'
+  | 'tx_final_action_at_trade'
   | 'tx_role'
   | 'tx_industry'
   | 'tx_age'
@@ -163,6 +166,7 @@ export class TransactionsPageComponent {
   protected readonly authState = inject(AuthStore);
   protected readonly dashboardState = inject(DashboardStore);
   private readonly api = inject(PortfolioApiService);
+  protected readonly closeDecisions = inject(CloseDecisionStore);
 
   protected readonly activeTab = signal<'transactions' | 'analytics'>('transactions');
 
@@ -173,7 +177,57 @@ export class TransactionsPageComponent {
       option: [this.optionSortCol(), this.optionSortDir()],
     });
     this.activeTab.set(tab);
-    if (tab === 'analytics') this.dashboardState.loadDecisionPerformance();
+    if (tab === 'analytics') {
+      this.dashboardState.loadDecisionPerformance();
+      this.syncClosedRange();
+    }
+  }
+
+  /** Analytics reuses the page's Transaction Date From / To filters as the closed-date range. */
+  protected syncClosedRange(): void {
+    this.closeDecisions.setClosedRange(this.filterDateFrom() || null, this.filterDateTo() || null);
+  }
+
+  protected onClosedFromChange(value: string | null): void {
+    this.filterDateFrom.set(value ?? '');
+    this.syncClosedRange();
+  }
+
+  protected onClosedToChange(value: string | null): void {
+    this.filterDateTo.set(value ?? '');
+    this.syncClosedRange();
+  }
+
+  /** Same column twice flips direction; a new column starts with the worst outcome (largest rise) first. */
+  protected toggleCloseSort(key: CloseSortKey): void {
+    const same = this.closeDecisions.sortKey() === key;
+    this.closeDecisions.setSort(key, same && this.closeDecisions.sortDir() === 'desc' ? 'asc' : 'desc');
+  }
+
+  protected closeSortAria(key: CloseSortKey): 'ascending' | 'descending' | 'none' {
+    if (this.closeDecisions.sortKey() !== key) return 'none';
+    return this.closeDecisions.sortDir() === 'asc' ? 'ascending' : 'descending';
+  }
+
+  protected readonly closeStatusLabel = unavailableReasonLabel;
+
+  /** FINAL ACTION AT TRADE text for a closing row; '—' for rows that are not closing transactions. */
+  protected finalActionText(item: PortfolioItem): string {
+    if (item.transactionType !== 'CLOSE') return '';
+    const fa = item.finalActionAtTrade;
+    return fa?.status === 'Captured' && fa.label ? fa.label : 'Unavailable';
+  }
+
+  protected finalActionTooltip(item: PortfolioItem): string {
+    const fa = item.finalActionAtTrade;
+    if (!fa) return '';
+    const base =
+      fa.status === 'Captured'
+        ? `Recommendation from the ${fa.session ?? 'earlier'} session for role ${fa.role ?? 'n/a'}, recorded before this trade. It never changes.`
+        : finalActionReasonLabel(fa.reason);
+    return fa.correctedSinceCapture
+      ? `${base} The transaction was corrected after this was recorded; the original value is kept.`
+      : base;
   }
 
   /** Returns masked value when fake mode is on, original value otherwise. */
@@ -567,6 +621,7 @@ export class TransactionsPageComponent {
       dateOnly(this.stockTransDate(i)),
       i.decisionSource ?? '',
       i.decisionSourceClosed ?? '',
+      this.finalActionText(i),
       i.holdingRole ?? '',
       this.stockIndustry(s),
       this.stockTransactionAge(i),
@@ -695,6 +750,8 @@ export class TransactionsPageComponent {
         return s.item.decisionSource ?? '';
       case 'tx_decision_source_closed':
         return s.item.decisionSourceClosed ?? '';
+      case 'tx_final_action_at_trade':
+        return this.finalActionText(s.item);
       case 'tx_role':
         return s.item.holdingRole ?? '';
       case 'tx_industry':
