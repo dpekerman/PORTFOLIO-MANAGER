@@ -294,6 +294,8 @@ builder.Services.AddScoped<IPortfolioActionsService, PortfolioActionsService>();
 builder.Services.AddScoped<IDashboardEodSummaryService, DashboardEodSummaryService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<ITransactionContextCaptureService, TransactionContextCaptureService>();
+builder.Services.AddScoped<ICloseDecisionEffectivenessService, CloseDecisionEffectivenessService>();
+builder.Services.AddScoped<IFinalActionAtTradeBackfillService, FinalActionAtTradeBackfillService>();
 builder.Services.AddScoped<IPortfolioActionScoreService, PortfolioActionScoreService>();
 builder.Services.AddScoped<ITechnicalSnapshotService, TechnicalSnapshotService>();
 builder.Services.AddScoped<ISecurityAnalysisResolver, SecurityAnalysisResolver>();

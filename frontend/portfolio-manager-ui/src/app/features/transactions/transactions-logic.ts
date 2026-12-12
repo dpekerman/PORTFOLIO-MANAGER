@@ -304,6 +304,7 @@ export const TX_STOCK_EXPORT_COLUMNS: readonly TxExportColumn[] = [
   col('Trans Date', 'date'),
   col('Decision Source'),
   col('Decision Source - Closed'),
+  col('Final Action at Trade'),
   col('Role'),
   col('Industry'),
   col('Age (days)', 'int'),

@@ -38,6 +38,7 @@ import {
   valueHistory,
 } from '../fixtures/dashboard';
 import { isoDate, isoDateTime, makeStockQuote } from '../fixtures/factories';
+import { closeDecisionResponse } from '../fixtures/close-decisions';
 import { auditFilters, auditResponse } from '../fixtures/audit';
 import {
   handleRisk,
@@ -190,6 +191,7 @@ get(/^\/api\/dashboard\/action-center$/, openDecisionsResponse);
 get(/^\/api\/dashboard\/eod-summary$/, eodSummary);
 get(/^\/api\/dashboard\/market-leadership$/, marketLeadership);
 get(/^\/api\/analytics\/decision-performance$/, decisionPerformance);
+get(/^\/api\/close-decisions\/effectiveness$/, (r) => closeDecisionResponse(r.query));
 get(/^\/api\/analytics\/performance-summary$/, performanceSummary);
 get(/^\/api\/analytics\/action-scores$/, actionScores);
 

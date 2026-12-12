@@ -18,7 +18,7 @@ test.describe('transactions: role, industry and CSV', () => {
     const path = await (await download).path();
     const csv = readFileSync(path, 'utf8');
     const header = csv.split('\n')[0];
-    expect(header).toContain('Decision Source,Decision Source - Closed,Role,Industry,Age (days)');
+    expect(header).toContain('Decision Source,Decision Source - Closed,Final Action at Trade,Role,Industry,Age (days)');
     // every data row has the same number of columns as the header (values with commas are quoted)
     const cols = (line: string) => line.match(/("([^"]|"")*"|[^,]*)(,|$)/g)!.length - 1;
     const rows = csv.trim().split('\n').slice(1);

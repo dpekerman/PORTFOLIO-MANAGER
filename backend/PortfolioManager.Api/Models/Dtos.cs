@@ -70,7 +70,9 @@ public record PortfolioItemDto(
     string? FinalActionPriority = null,
     DateTime? FinalActionUpdatedAt = null,
     /// <summary>Completed market session (yyyy-MM-dd) the published Final Action's evidence belongs to.</summary>
-    string? FinalActionSession = null);
+    string? FinalActionSession = null,
+    /// <summary>Immutable FINAL ACTION AT TRADE of a closing transaction; null on rows that are not closing transactions.</summary>
+    FinalActionAtTradeDto? FinalActionAtTrade = null);
 
 /// <summary>Result of PUT /api/portfolio/{id}. NewOpenItem is populated only when the edit was a
 /// partial close (TransactionType changed to CLOSE with Shares less than the position's prior

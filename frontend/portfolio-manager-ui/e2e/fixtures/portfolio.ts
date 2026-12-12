@@ -306,6 +306,11 @@ function toItem(s: Seed): PortfolioItem {
     notes: s.id % 2 === 0 ? 'Reviewed after earnings; position sized per risk budget.' : null,
     decisionSource: s.decisionSource,
     decisionSourceClosed: closed ? 'Risk Control' : null,
+    finalActionAtTrade: closed
+      ? s.role === 'Swing'
+        ? { status: 'Captured', id: 'TRIM', label: 'TRIM', session: isoDate(-s.closedDaysAgo! - 2), role: 'Swing', evaluatedAtUtc: isoDateTime(-s.closedDaysAgo! - 2), correctedSinceCapture: false }
+        : { status: 'Unavailable', reason: 'NoPersistedEvaluation', correctedSinceCapture: false }
+      : null,
     finalAction: s.finalAction ?? null,
     finalActionSeverity: s.finalActionSeverity ?? null,
     finalActionPriority: s.finalActionPriority ?? null,
