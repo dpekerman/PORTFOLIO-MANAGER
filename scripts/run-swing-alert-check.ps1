@@ -7,8 +7,9 @@
     The backend fetches fresh listing quotes, evaluates planned stops, broker stops and targets, and sends at most one
     email per breach. It never starts the EOD workflow, snapshot refresh or RSI scan.
 
-    This script does NOT start or restart the backend. If the backend is unreachable the check is simply missed, the
-    failure is logged, and the EOD coverage check reports a session without a healthy check. Silence is never "healthy".
+    This script starts the published backend (hidden) when it is not reachable on the default local URL, then runs the check.
+    If it cannot be started the check is logged as missed, and the EOD coverage check reports a session without a healthy
+    check. Silence is never "healthy". The task's execution limit (4 min) covers the startup wait.
 
     The backend only acts when BOTH Automation is enabled (Configuration -> Automation) and "SwingAlerts:Enabled" is true.
     Exit code 0 = the backend executed (or deliberately skipped) the check; non-zero = the check could not run.
@@ -29,12 +30,29 @@ function Write-Log($message) {
     Add-Content -LiteralPath $logFile -Value $entry -Encoding utf8
 }
 
-try {
-    $health = Invoke-WebRequest -Uri "$BaseUrl/api/health" -UseBasicParsing -TimeoutSec 5
-    if ($health.StatusCode -ne 200) { throw "health returned $($health.StatusCode)" }
-} catch {
-    Write-Log "ERROR: backend not reachable at $BaseUrl ($($_.Exception.Message)). Check missed."
-    exit 1
+function Test-Healthy {
+    try { return (Invoke-WebRequest -Uri "$BaseUrl/api/health" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200 }
+    catch { return $false }
+}
+
+if (-not (Test-Healthy)) {
+    # Start the PUBLISHED build hidden and detached (same approach as the EOD trigger). Development environment is required so
+    # user-secrets (Jwt, SwingAlerts:Enabled) load. Only for the local default backend; a custom BaseUrl is never started.
+    $dll = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) "backend\PortfolioManager.Api\publish\PortfolioManager.Api.dll"
+    if ($BaseUrl -ne "http://localhost:5000" -or -not (Test-Path $dll)) {
+        Write-Log "ERROR: backend not reachable at $BaseUrl and it cannot be started automatically. Check missed."
+        exit 1
+    }
+    Write-Log "Backend not reachable - starting the published build."
+    $env:ASPNETCORE_ENVIRONMENT = "Development"
+    Start-Process -FilePath "dotnet" -ArgumentList "`"$dll`"" -WorkingDirectory (Split-Path -Parent $dll) -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline -and -not (Test-Healthy)) { Start-Sleep -Seconds 3 }
+    if (-not (Test-Healthy)) {
+        Write-Log "ERROR: backend did not become healthy within 90s. Check missed."
+        exit 1
+    }
+    Write-Log "Backend became healthy."
 }
 
 Add-Type -AssemblyName System.Security
