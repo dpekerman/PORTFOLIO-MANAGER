@@ -122,7 +122,7 @@ $trigger = @(
 # minutes apart, before giving up for the day — this is what actually failed on 2026-09-08 (a
 # single failed health-check silently ended the whole day's automation with no retry).
 $settings = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable `
-    -DontStopOnIdleEnd -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
+    -DontStopOnIdleEnd -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
     -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5)
 
 # "Run whether user is logged on or not" via S4U (Service-for-User) - no stored password required
