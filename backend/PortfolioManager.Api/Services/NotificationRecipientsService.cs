@@ -23,7 +23,7 @@ public class NotificationRecipientsService
         Load();
     }
 
-    public List<string> GetAll()
+    public virtual List<string> GetAll()
     {
         lock (_lock) return [.. _emails];
     }

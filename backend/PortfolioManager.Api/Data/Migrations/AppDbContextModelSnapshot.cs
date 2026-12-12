@@ -17,7 +17,7 @@ namespace PortfolioManager.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.10")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -2145,6 +2145,202 @@ namespace PortfolioManager.Api.Data.Migrations
                     b.HasIndex("Symbol");
 
                     b.ToTable("StagedSignals");
+                });
+
+            modelBuilder.Entity("PortfolioManager.Api.Models.SwingAlertCheckRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AlertsRaised")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DeliveryFailures")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("PositionsMonitored")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TradingDate")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<int>("UsableQuotes")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TradingDate", "StartedAtUtc");
+
+                    b.ToTable("SwingAlertCheckRuns");
+                });
+
+            modelBuilder.Entity("PortfolioManager.Api.Models.SwingPriceAlert", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Account")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BreachSequence")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("DeliveryState")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("EodReminderAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("EodReminderSentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EodReminderSession")
+                        .HasColumnType("date");
+
+                    b.Property<string>("EodReminderState")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<DateTime?>("LastAttemptUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("LevelPrice")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("LevelSource")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("QuoteTimestampUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RecoveryVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ResolutionReason")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Symbol")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid?>("TradeEpisodeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("TriggerObservedPrice")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerUserId", "Status");
+
+                    b.ToTable("SwingPriceAlerts");
+                });
+
+            modelBuilder.Entity("PortfolioManager.Api.Models.SwingQuoteObservation", b =>
+                {
+                    b.Property<string>("Symbol")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long>("AgeSumSeconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("LastAdvancedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("LastAgeSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("LastObservedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastProviderTimestampUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("MaxAgeSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Samples")
+                        .HasColumnType("int");
+
+                    b.HasKey("Symbol");
+
+                    b.ToTable("SwingQuoteObservations");
                 });
 
             modelBuilder.Entity("PortfolioManager.Api.Models.SymbolDataIssue", b =>

@@ -54,6 +54,11 @@ export class NotificationApiService {
     return this.http.post<TestEmailResult>(`${this.base}/score-alert-test`, {});
   }
 
+  /** Sample Swing STOP / TARGET / EOD-reminder emails (ticker TEST.TO) to the registered recipients. */
+  sendSwingAlertTest(): Observable<TestEmailResult> {
+    return this.http.post<TestEmailResult>(`${this.base}/swing-alert-test`, {});
+  }
+
   scanAndNotifyNow(): Observable<ScanNowResult> {
     return this.http.post<ScanNowResult>(`${this.base}/scan-now`, {});
   }

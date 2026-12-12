@@ -279,6 +279,44 @@ public class EmailNotificationService(
         }
     }
 
+    /// <summary>Sends a short plain-text alert (STOP/TARGET) through the shared MailKit path. Returns success only when SMTP accepted the message.</summary>
+    public async Task<(bool Success, string Message)> SendPlainTextAlertAsync(
+        string subject, string textBody, CancellationToken ct = default)
+    {
+        var recipientList = recipients.GetAll();
+        if (recipientList.Count == 0) return (false, "No registered notification recipients are configured.");
+        if (!_settings.Enabled) return (false, "Email is disabled in settings (EmailNotification.Enabled = false).");
+        if (string.IsNullOrWhiteSpace(_settings.Username) || string.IsNullOrWhiteSpace(_settings.Password)
+            || _settings.Password == "REPLACE_WITH_GMAIL_APP_PASSWORD")
+            return (false, "SMTP credentials are not configured.");
+
+        try
+        {
+            var from = !string.IsNullOrWhiteSpace(_settings.FromAddress) ? _settings.FromAddress : _settings.Username;
+            using var message = new MailMessage
+            {
+                From = new MailAddress(from, _settings.FromName),
+                Subject = subject,
+                Body = textBody,
+                IsBodyHtml = false,
+                Priority = MailPriority.High,
+            };
+            foreach (var email in recipientList)
+                message.To.Add(email);
+            await SendViaMailKitAsync(message, ct);
+            return (true, $"Sent to {recipientList.Count} recipient(s).");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Swing price alert email failed.");
+            return (false, "Alert email could not be sent. Check backend email logs.");
+        }
+    }
+
     private async Task SendAlertEmailAsync(
         List<RsiScanResult> signals,
         List<string> recipientEmails,
@@ -580,8 +618,8 @@ public class EmailNotificationService(
         List<RsiScanResult> awaiting,
         DateTime scannedAt)
     {
-        if (!tracker.HasNewEodActivity(confirmed, awaiting)) return;
-        if (confirmed.Count == 0 && awaiting.Count == 0) return;
+        if (confirmed.Count == 0) return; // Awaiting-only reports are not actionable and are never emailed.
+        if (!tracker.HasNewEodConfirmedActivity(confirmed, awaiting)) return;
 
         var recipientList = recipients.GetAll();
         if (recipientList.Count == 0) return;
@@ -597,9 +635,7 @@ public class EmailNotificationService(
             var tickerParts = confirmed.Select(s => $"{s.Symbol} RSI:{s.Rsi:F1}")
                 .Concat(awaiting.Select(s => $"{s.Symbol} \u23f3"))
                 .ToList();
-            var subject = confirmed.Count > 0
-                ? $"\ud83d\udcca RSI 2-Stage \u2014 {confirmed.Count} Confirmed: {string.Join(", ", confirmed.Select(s => s.Symbol))}"
-                : $"\u23f3 RSI 2-Stage \u2014 {awaiting.Count} Awaiting: {string.Join(", ", awaiting.Select(s => s.Symbol))}";
+            var subject = $"\ud83d\udcca RSI 2-Stage \u2014 {confirmed.Count} Confirmed: {string.Join(", ", confirmed.Select(s => s.Symbol))}";
 
             var body = BuildEod2HtmlBody(confirmed, awaiting, dateTimeStr);
 
