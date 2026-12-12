@@ -54,6 +54,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<TradeEpisode> TradeEpisodes => Set<TradeEpisode>();
     public DbSet<RiskPlan> RiskPlans => Set<RiskPlan>();
     public DbSet<BrokerStopRecord> BrokerStopRecords => Set<BrokerStopRecord>();
+    public DbSet<SwingPriceAlert> SwingPriceAlerts => Set<SwingPriceAlert>();
+    public DbSet<SwingAlertCheckRun> SwingAlertCheckRuns => Set<SwingAlertCheckRun>();
+    public DbSet<SwingQuoteObservation> SwingQuoteObservations => Set<SwingQuoteObservation>();
     public DbSet<RiskAuditEvent> RiskAuditEvents => Set<RiskAuditEvent>();
     public DbSet<IndexConstituent> IndexConstituents => Set<IndexConstituent>();
     public DbSet<SectorBenchmarkMapping> SectorBenchmarkMappings => Set<SectorBenchmarkMapping>();
@@ -617,6 +620,44 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasIndex(e => e.ImportKey).IsUnique().HasFilter("[ImportKey] IS NOT NULL")
                 .HasDatabaseName("UX_BrokerStopRecords_ImportKey");
             entity.HasIndex(e => new { e.AccountType, e.Symbol, e.UserStatus });
+        });
+
+        modelBuilder.Entity<SwingPriceAlert>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.OwnerUserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Account).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Kind).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.LevelSource).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.LevelPrice).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.TriggerObservedPrice).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.Currency).IsRequired().HasMaxLength(3);
+            entity.Property(e => e.IdempotencyKey).IsRequired().HasMaxLength(300);
+            entity.Property(e => e.SessionDate).HasColumnType("date");
+            entity.Property(e => e.EodReminderSession).HasColumnType("date");
+            entity.Property(e => e.DeliveryState).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.ResolutionReason).HasMaxLength(20);
+            entity.Property(e => e.EodReminderState).HasMaxLength(20);
+            entity.Property(e => e.LastError).HasMaxLength(500);
+            entity.HasIndex(e => e.IdempotencyKey).IsUnique();
+            entity.HasIndex(e => new { e.OwnerUserId, e.Status });
+        });
+
+        modelBuilder.Entity<SwingQuoteObservation>(entity =>
+        {
+            entity.HasKey(e => e.Symbol);
+            entity.Property(e => e.Symbol).HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<SwingAlertCheckRun>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.TradingDate).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Detail).HasMaxLength(500);
+            entity.HasIndex(e => new { e.TradingDate, e.StartedAtUtc });
         });
 
         modelBuilder.Entity<RiskAuditEvent>(entity =>

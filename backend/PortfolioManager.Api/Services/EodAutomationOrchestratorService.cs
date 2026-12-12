@@ -38,6 +38,7 @@ public sealed class EodAutomationOrchestratorService(
     ISignalsAuditService signalsAudit,
     ITechnicalEventProducer technicalEvents,
     ISymbolDataIssueService symbolIssues,
+    PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner swingAlerts,
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
     ILogger<EodAutomationOrchestratorService> logger) : IEodAutomationOrchestratorService
 {
@@ -116,6 +117,7 @@ public sealed class EodAutomationOrchestratorService(
 
             await CaptureSignalsAsync(owner.Id, log, ct);
             await RecordHeartbeatAsync(log, "SignalsAuditCaptured", ct);
+            await SendSwingReminderStepAsync(owner.Id, log, ct);
             log.CompletedAtUtc = DateTime.UtcNow;
             log.OverallStatus = DeriveOverallStatus(log);
             db.AuditLogs.Add(new AuditLog
@@ -224,6 +226,29 @@ public sealed class EodAutomationOrchestratorService(
     /// </summary>
     public static bool IsEvaluationComplete(AutomationRunLog log) =>
         log.RefreshStatus == AutomationStatuses.Succeeded && log.RsiStatus == AutomationStatuses.Succeeded;
+
+    /// <summary>
+    /// Swing STOP/TARGET EOD reminders. Auxiliary and independent of RSI: they need only a successful data refresh; the service
+    /// itself validates the EOD close, open position and unresolved/no-action conditions. A failure here is logged and never fails the EOD run.
+    /// </summary>
+    public static bool ShouldSendSwingReminders(AutomationRunLog log) => log.RefreshStatus == AutomationStatuses.Succeeded;
+
+    private async Task SendSwingReminderStepAsync(string ownerId, AutomationRunLog log, CancellationToken ct)
+    {
+        if (!ShouldSendSwingReminders(log)) return;
+        try
+        {
+            await swingAlerts.RunEodAsync(ownerId, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "[EodAutomation] Swing alert EOD step failed; EOD run continues.");
+        }
+    }
 
     /// <summary>
     /// Final Action evaluation, Action Center publication and Signals Audit capture are auxiliary to the EOD run:

@@ -8,8 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services;
-
-namespace PortfolioManager.Api.Controllers;
+using PortfolioManager.Api.Services.SwingAlerts;
 
 [ApiController]
 [Route("api/automation")]
@@ -24,6 +23,7 @@ public class AutomationController(
     IAwaitingDataRetryService awaitingDataRetry,
     IAutomationRunNotificationService automationNotifications,
     IDatabaseBackupService databaseBackup,
+    PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner swingAlertRunner,
     IConfiguration configuration,
     ILogger<AutomationController> logger) : ControllerBase
 {
@@ -78,6 +78,34 @@ public class AutomationController(
 
         var runId = coordinator.StartTestWake(ReadCorrelationId());
         return Accepted(new AutomationTriggerResponseDto(runId));
+    }
+
+    // ── Scheduled-Task-facing intraday Swing STOP/TARGET check — same loopback + secret guards as /trigger ──
+    // Bounded, single-run, session-guarded. Never starts the EOD workflow, snapshot refresh or RSI scan.
+    [AllowAnonymous]
+    [HttpPost("swing-alert-check")]
+    public async Task<ActionResult<SwingAlertRunResult>> SwingAlertCheck(CancellationToken ct)
+    {
+        if (!IsLoopbackRequest()) return Forbid();
+
+        var header = Request.Headers["X-Automation-Key"].FirstOrDefault();
+        if (!await secretStore.ValidateAsync(header, ct)) return Forbid();
+
+        if (!automationConfig.Enabled)
+            return Ok(new SwingAlertRunResult(SwingAlertRunOutcomes.Disabled, null, 0, 0, 0, 0));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        try
+        {
+            var result = await swingAlertRunner.RunIntradayAsync(timeout.Token);
+            return result.Outcome == SwingAlertRunOutcomes.AlreadyRunning ? Conflict(result) : Ok(result);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("[AutomationController] /swing-alert-check exceeded its 90s bound.");
+            return StatusCode(StatusCodes.Status504GatewayTimeout);
+        }
     }
 
     // ── UI-facing (Admin only) ────────────────────────────────────────────────

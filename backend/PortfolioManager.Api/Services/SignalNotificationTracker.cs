@@ -108,6 +108,26 @@ public class SignalNotificationTracker
     }
 
     /// <summary>
+    /// EOD report variant: registers promoted and awaiting keys, but only newly seen PROMOTED (confirmed) signals count as
+    /// new activity, so a changing Awaiting list can never trigger another email on its own.
+    /// </summary>
+    public bool HasNewEodConfirmedActivity(
+        IEnumerable<RsiScanResult> promoted,
+        IEnumerable<RsiScanResult> awaiting)
+    {
+        lock (_lock)
+        {
+            bool hasNew = false;
+            foreach (var r in promoted)
+                if (_notifiedKeys.Add($"PROMO|{r.Symbol}|{r.ScanType}"))
+                    hasNew = true;
+            foreach (var r in awaiting)
+                _notifiedKeys.Add($"AWAIT|{r.Symbol}|{r.ScanType}");
+            return hasNew;
+        }
+    }
+
+    /// <summary>
     /// Clears all tracked keys so that all currently CONFIRMED signals will fire emails again
     /// on the next notification check. Used by the manual "scan-now" endpoint.
     /// </summary>

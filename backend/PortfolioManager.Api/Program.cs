@@ -333,6 +333,10 @@ builder.Services.AddSingleton<IAutomationSecretStore, AutomationSecretStore>();
 builder.Services.AddScoped<ITradingSessionGuard, TradingSessionGuard>();
 builder.Services.AddScoped<IEodAutomationOrchestratorService, EodAutomationOrchestratorService>();
 builder.Services.AddScoped<IAutomationRunNotificationService, AutomationRunNotificationService>();
+builder.Services.AddScoped<PortfolioManager.Api.Services.SwingAlerts.ISwingAlertMailer, PortfolioManager.Api.Services.SwingAlerts.SwingAlertMailer>();
+builder.Services.AddScoped<PortfolioManager.Api.Services.SwingAlerts.IAutomationOwnerResolver, PortfolioManager.Api.Services.SwingAlerts.AutomationOwnerResolver>();
+builder.Services.AddScoped<PortfolioManager.Api.Services.SwingAlerts.ISwingPriceAlertService, PortfolioManager.Api.Services.SwingAlerts.SwingPriceAlertService>();
+builder.Services.AddScoped<PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner, PortfolioManager.Api.Services.SwingAlerts.SwingAlertCheckRunner>();
 // Singleton: enforces single-flight execution + runs the orchestrator in its own DI scope,
 // decoupled from any HTTP request's lifetime.
 builder.Services.AddSingleton<IAutomationRunCoordinator, AutomationRunCoordinator>();

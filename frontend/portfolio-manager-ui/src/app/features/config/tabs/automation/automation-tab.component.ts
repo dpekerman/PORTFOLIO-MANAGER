@@ -50,6 +50,7 @@ export class AutomationTabComponent implements OnInit {
 
   protected readonly sendingAutomationTestEmail = signal(false);
   protected readonly sendingScoreAlertTest = signal(false);
+  protected readonly sendingSwingAlertTest = signal(false);
 
   // Wake/keep-awake times are machine-availability settings, deliberately separate from the EOD
   // window / Value Screener business-time rules (echoed read-only). Time controls use Date | null.
@@ -158,6 +159,28 @@ export class AutomationTabComponent implements OnInit {
         this.sendingAutomationTestEmail.set(false);
         const message = err?.error?.error ?? err?.message ?? 'Automation test email failed.';
         this.snackBar.open(message, 'Dismiss', { duration: 9000 });
+      },
+    });
+  }
+
+  protected sendSwingAlertTest(): void {
+    this.sendingSwingAlertTest.set(true);
+    this.notificationApi.sendSwingAlertTest().subscribe({
+      next: (result) => {
+        this.sendingSwingAlertTest.set(false);
+        this.snackBar.open(
+          result.success
+            ? `${result.message ?? 'Sample Swing alerts sent.'} Check the registered inboxes.`
+            : (result.error ?? 'Swing alert test failed.'),
+          'OK',
+          { duration: 6000 },
+        );
+      },
+      error: (err) => {
+        this.sendingSwingAlertTest.set(false);
+        this.snackBar.open(err?.error?.error ?? err?.message ?? 'Swing alert test failed.', 'Dismiss', {
+          duration: 9000,
+        });
       },
     });
   }

@@ -161,6 +161,21 @@ public class NotificationController(
     }
 
     /// <summary>
+    /// Sends a sample Swing STOP, TARGET and EOD-reminder email (ticker TEST.TO, fixed sample prices) to the registered recipients.
+    /// Touches no positions, quotes, alert rows or monitoring state, and works while SwingAlerts monitoring is disabled.
+    /// </summary>
+    [Authorize(Roles = "Admin")]
+    [HttpPost("swing-alert-test")]
+    public async Task<ActionResult<object>> SendSwingAlertTest(
+        [FromServices] PortfolioManager.Api.Services.SwingAlerts.ISwingPriceAlertService swingAlerts, CancellationToken ct)
+    {
+        var result = await swingAlerts.SendSampleAlertsAsync(ct);
+        return result.Failed == 0
+            ? Ok(new { success = true, message = $"{result.Sent} sample Swing alert emails sent (TEST.TO)." })
+            : UnprocessableEntity(new { success = false, error = result.Error ?? "Swing alert test failed.", sent = result.Sent });
+    }
+
+    /// <summary>
     /// Force an immediate RSI scan + notification check (bypasses the background service schedule).
     /// Useful to manually trigger emails for currently CONFIRMED signals.
     /// POST /api/notification/scan-now

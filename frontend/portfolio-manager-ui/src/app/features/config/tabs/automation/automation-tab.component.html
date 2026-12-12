@@ -342,5 +342,15 @@
       <mat-icon>{{ sendingScoreAlertTest() ? 'hourglass_empty' : 'star_outline' }}</mat-icon>
       {{ sendingScoreAlertTest() ? 'Sending…' : 'Test Score Alert' }}
     </button>
+    <button
+      mat-stroked-button
+      type="button"
+      (click)="sendSwingAlertTest()"
+      [disabled]="sendingSwingAlertTest()"
+      matTooltip="Send sample Swing STOP, TARGET and EOD-reminder emails (ticker TEST.TO) to all registered recipients. Touches no positions, quotes or monitoring state."
+    >
+      <mat-icon>{{ sendingSwingAlertTest() ? 'hourglass_empty' : 'notifications_active' }}</mat-icon>
+      {{ sendingSwingAlertTest() ? 'Sending…' : 'Test Swing Alerts' }}
+    </button>
   </div>
 </app-settings-section>
