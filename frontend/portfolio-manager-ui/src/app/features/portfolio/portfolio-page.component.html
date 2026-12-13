@@ -1344,6 +1344,34 @@
                     <th mat-header-cell *matHeaderCellDef class="pg-actions-header"></th>
                     <td mat-cell *matCellDef="let row" class="pg-actions-cell">
                       @if (!isAggRow(0, row)) {
+                        @if (authState.canWrite() && !asItem(row).item.isManual && asItem(row).item.transactionType === 'OPEN') {
+                          <div class="pg-position-actions">
+                            <button
+                              mat-button
+                              type="button"
+                              class="pg-position-btn"
+                              [attr.aria-label]="'Add position for ' + asItem(row).item.symbol"
+                              matTooltip="Record an additional purchase as a new lot. Nothing is saved until you submit."
+                              data-testid="portfolio-add-position"
+                              (click)="openAddPosition(asItem(row)); $event.stopPropagation()"
+                            >
+                              <mat-icon>add</mat-icon> Position
+                            </button>
+                            @if (canClosePosition(asItem(row))) {
+                              <button
+                                mat-button
+                                type="button"
+                                class="pg-position-btn"
+                                [attr.aria-label]="'Close position for ' + asItem(row).item.symbol"
+                                matTooltip="Close this lot (full or partial) through the existing Close Position workflow."
+                                data-testid="portfolio-close-position"
+                                (click)="closePosition(asItem(row)); $event.stopPropagation()"
+                              >
+                                <mat-icon>logout</mat-icon> Close Position
+                              </button>
+                            }
+                          </div>
+                        }
                         @if (
                           asItem(row).item.transactionType === 'OPEN' &&
                           !asItem(row).item.isManual &&

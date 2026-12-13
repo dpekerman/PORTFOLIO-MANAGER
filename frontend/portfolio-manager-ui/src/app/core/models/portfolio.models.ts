@@ -1402,6 +1402,18 @@ export interface CloseDecisionRow {
   avoidedPct: number | null;
   /** Signed price-only value for the quantity sold, in the listing currency. */
   avoidedValue: number | null;
+  account: string;
+  /** Decision Source recorded when the position was entered (decisionSource above is the CLOSING source). */
+  entrySource: string;
+  /** Same AGE / SINCE CLOSE definitions as the Transactions grid. */
+  ageDays: number | null;
+  sinceCloseDays: number | null;
+  /** FINAL ACTION AT CLOSE: the immutable pre-trade snapshot; status Unavailable means N/A, never HOLD. */
+  finalActionAtClose: FinalActionAtTrade | null;
+  /** The Transactions page's Last Price: the provider's current quote. Null when no usable quote (never 0). */
+  lastPrice: number | null;
+  /** Transactions DIFF $ = (close price - last price) x quantity. Null when there is no last price. */
+  lastPriceDiff: number | null;
 }
 
 export interface CloseDecisionEffectiveness {

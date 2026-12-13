@@ -22,6 +22,13 @@ const row = (id: number, over: Partial<CloseDecisionRow> = {}): CloseDecisionRow
   postClosePct: -10,
   avoidedPct: 10,
   avoidedValue: 500,
+  account: 'TFSA',
+  entrySource: 'Manual',
+  ageDays: 64,
+  sinceCloseDays: 10,
+  finalActionAtClose: null,
+  lastPrice: 45,
+  lastPriceDiff: 500,
   ...over,
 });
 

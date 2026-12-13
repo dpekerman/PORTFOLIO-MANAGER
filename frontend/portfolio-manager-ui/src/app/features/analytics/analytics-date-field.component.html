@@ -1,0 +1,17 @@
+<mat-form-field appearance="outline" subscriptSizing="dynamic">
+  <mat-label>{{ label() }}</mat-label>
+  <input
+    matInput
+    [matDatepicker]="picker"
+    [value]="date()"
+    [min]="minDate()"
+    [max]="maxDate()"
+    (dateChange)="onChange($event)"
+    [attr.data-testid]="testId()"
+  />
+  <mat-datepicker-toggle matIconSuffix [for]="picker" />
+  <mat-datepicker #picker />
+  @if (hint()) {
+    <mat-hint [attr.role]="hintIsError() ? 'alert' : null">{{ hint() }}</mat-hint>
+  }
+</mat-form-field>

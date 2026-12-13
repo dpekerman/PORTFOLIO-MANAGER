@@ -293,6 +293,7 @@ builder.Services.AddScoped<IDataRefreshService, DataRefreshService>();
 builder.Services.AddScoped<IPortfolioActionsService, PortfolioActionsService>();
 builder.Services.AddScoped<IDashboardEodSummaryService, DashboardEodSummaryService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
+builder.Services.AddScoped<IPerformanceAnalyticsService, PerformanceAnalyticsService>();
 builder.Services.AddScoped<ITransactionContextCaptureService, TransactionContextCaptureService>();
 builder.Services.AddScoped<ICloseDecisionEffectivenessService, CloseDecisionEffectivenessService>();
 builder.Services.AddScoped<IFinalActionAtTradeBackfillService, FinalActionAtTradeBackfillService>();

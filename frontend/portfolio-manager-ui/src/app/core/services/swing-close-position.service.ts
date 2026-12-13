@@ -47,6 +47,25 @@ export class SwingClosePositionService {
     await this.run(symbol, null, () => this.symbolLots(symbol), 'No open lot is available to close for this security.', null);
   }
 
+  /** Portfolio grid entry point: closes exactly the clicked OPEN lot (its own account, role and quantity). */
+  async openForLot(lotId: number): Promise<void> {
+    const lot = this.lotById(lotId)[0];
+    await this.run(
+      lot?.symbol ?? '',
+      lot?.accountType ?? null,
+      () => this.lotById(lotId),
+      'This lot is no longer open and cannot be closed.',
+      null,
+    );
+  }
+
+  private lotById(lotId: number): PortfolioItem[] {
+    return this.portfolio
+      .summaries()
+      .map((s) => s.item)
+      .filter((i) => i.id === lotId && !i.isManual && i.transactionType === 'OPEN' && i.shares > 0);
+  }
+
   private swingLots(row: SwingTradeRow): PortfolioItem[] {
     return eligibleCloseLots(row, this.portfolio.summaries().map((s) => s.item));
   }
