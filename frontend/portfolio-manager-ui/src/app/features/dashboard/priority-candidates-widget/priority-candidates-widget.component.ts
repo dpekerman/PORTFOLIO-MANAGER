@@ -2,6 +2,7 @@ import { CurrencyPipe, DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnInit,
   computed,
   inject,
@@ -15,6 +16,23 @@ import { currencyCodeForAnalysis, formatTrendShift } from '../../../core/technic
 
 export type { PriorityCandidateRow };
 
+const REFRESH_INTERVAL_MS = 5 * 60_000;
+
+/** Mon–Fri 09:30–16:05 America/New_York (covers TSX and US sessions plus a short close grace). */
+export function isUsMarketWindow(now: Date): boolean {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  if (get('weekday') === 'Sat' || get('weekday') === 'Sun') return false;
+  const minutes = Number(get('hour')) * 60 + Number(get('minute'));
+  return minutes >= 9 * 60 + 30 && minutes <= 16 * 60 + 5;
+}
+
 @Component({
   selector: 'app-priority-candidates-widget',
   templateUrl: './priority-candidates-widget.component.html',
@@ -24,6 +42,7 @@ export type { PriorityCandidateRow };
 })
 export class PriorityCandidatesWidgetComponent implements OnInit {
   protected readonly dashboard = inject(DashboardStore);
+  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly scores = this.dashboard.actionScores;
   protected readonly loading = computed(
@@ -39,6 +58,17 @@ export class PriorityCandidatesWidgetComponent implements OnInit {
   );
 
   ngOnInit(): void {
+    // Collapsing/expanding re-creates the widget: reuse fresh data instead of reloading each time.
+    const loadedAt = this.dashboard.priorityCandidatesLoadedAt();
+    if (loadedAt === null || Date.now() - loadedAt >= REFRESH_INTERVAL_MS) this.reload();
+
+    const timer = setInterval(() => {
+      if (isUsMarketWindow(new Date())) this.reload();
+    }, REFRESH_INTERVAL_MS);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
+  private reload(): void {
     this.dashboard.loadActionScores();
     this.dashboard.loadPriorityCandidates();
   }
