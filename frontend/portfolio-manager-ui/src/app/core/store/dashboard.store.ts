@@ -39,6 +39,7 @@ interface DashboardState {
   actionScoresLoading: boolean;
   priorityCandidates: PriorityCandidateRow[];
   priorityCandidatesLoading: boolean;
+  priorityCandidatesLoadedAt: number | null;
   performanceSummary: PerformanceSummaryResponse | null;
   performanceSummaryLoading: boolean;
 }
@@ -59,6 +60,7 @@ const initialState: DashboardState = {
   actionScoresLoading: false,
   priorityCandidates: [],
   priorityCandidatesLoading: false,
+  priorityCandidatesLoadedAt: null,
   performanceSummary: null,
   performanceSummaryLoading: false,
 };
@@ -177,6 +179,7 @@ export const DashboardStore = signalStore(
                     },
                   })),
                   priorityCandidatesLoading: false,
+                  priorityCandidatesLoadedAt: Date.now(),
                 }),
               error: () => patchState(store, { priorityCandidatesLoading: false }),
             }),

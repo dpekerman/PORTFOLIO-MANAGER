@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, catchError, map, of } from 'rxjs';
+import { Observable, catchError, map, of, timeout } from 'rxjs';
 import {
   AccountType,
   AccountTypeRename,
@@ -316,7 +316,9 @@ export class PortfolioApiService {
 
   /** Scored Priority Candidates with the backend's eligibility decision. */
   getPriorityCandidates(): Observable<PriorityCandidateApiRow[]> {
-    return this.http.get<PriorityCandidateApiRow[]>(`${this.base}/analytics/priority-candidates`);
+    return this.http
+      .get<PriorityCandidateApiRow[]>(`${this.base}/analytics/priority-candidates`)
+      .pipe(timeout({ first: 60_000 }));
   }
 
   /** Invalidate all server-side RSI scan cache entries (call after config/threshold change). */

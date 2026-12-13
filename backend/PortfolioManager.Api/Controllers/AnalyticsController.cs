@@ -66,8 +66,8 @@ public sealed class AnalyticsController(
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
         var scores = await actionScore.GetScoresAsync(userId, ct);
-        var snapshot = await finalActions.ComputeAsync(userId, fresh: false, ct);
-        var byTicker = snapshot.Watchlist.GroupBy(r => r.Symbol.ToUpperInvariant()).ToDictionary(g => g.Key, g => g.First());
+        var snapshot = await GetSnapshotWithinBudgetAsync(userId, ct);
+        var byTicker = (snapshot?.Watchlist ?? []).GroupBy(r => r.Symbol.ToUpperInvariant()).ToDictionary(g => g.Key, g => g.First());
 
         return Ok(scores.Select(s =>
         {
@@ -76,6 +76,23 @@ public sealed class AnalyticsController(
             return new PriorityCandidateRowDto(s, e.Eligible, e.PriorityLevel, e.ReasonsExcluded,
                 decision?.FinalAction, decision?.FinalActionId, decision?.Reason, decision?.HoverDescription);
         }).ToList());
+    }
+
+    private static readonly TimeSpan SnapshotBudget = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// A cold Final Action snapshot scans the whole watchlist and can take minutes. The evaluation keeps running
+    /// in the background (single-flight, result cached) while this request answers within the budget, so the
+    /// dashboard widget never spins indefinitely; rows without a decision are simply not eligible yet.
+    /// </summary>
+    private async Task<PortfolioManager.Api.Services.FinalAction.FinalActionSnapshotDto?> GetSnapshotWithinBudgetAsync(string userId, CancellationToken ct)
+    {
+        var compute = finalActions.ComputeAsync(userId, fresh: false, CancellationToken.None);
+        var winner = await Task.WhenAny(compute, Task.Delay(SnapshotBudget, ct));
+        if (winner == compute) return await compute;
+        ct.ThrowIfCancellationRequested();
+        _ = compute.ContinueWith(static t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        return null;
     }
 }
 
