@@ -21,10 +21,16 @@ import { TradeCashLinkService } from '../../../core/services/trade-cash-link.ser
 import { AccountTypeSelectComponent } from '../../../shared/account-type-select/account-type-select.component';
 import { normalizePrefillSymbol } from '../../../core/symbol-prefill.util';
 
-/** Optional context from another screen. Only the ticker is prefilled; the user still supplies account, shares and cost. */
+/**
+ * Optional context from another screen. The ticker (and, from the Portfolio grid, the held account, role and
+ * decision source) are prefilled; the user still supplies shares, cost and dates. Saving always creates a new OPEN lot.
+ */
 export interface AddStockDialogData {
   symbol?: string;
   companyName?: string;
+  accountType?: string | null;
+  holdingRole?: string | null;
+  decisionSource?: string | null;
 }
 
 @Component({
@@ -146,6 +152,9 @@ export class AddStockDialogComponent {
     const symbol = normalizePrefillSymbol(this.prefill?.symbol);
     if (!symbol) return;
     this.form.patchValue({ symbol, companyName: this.prefill?.companyName ?? '' });
+    if (this.prefill?.accountType) this.form.patchValue({ accountType: this.prefill.accountType });
+    if (this.prefill?.holdingRole) this.form.patchValue({ holdingRole: this.prefill.holdingRole });
+    if (this.prefill?.decisionSource) this.form.patchValue({ decisionSource: this.prefill.decisionSource });
     if (this.prefill?.companyName) return;
     this.api
       .searchSymbols(symbol)

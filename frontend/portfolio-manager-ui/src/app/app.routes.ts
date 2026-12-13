@@ -83,6 +83,11 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'analytics',
+        loadChildren: () =>
+          import('./features/analytics/analytics.routes').then((m) => m.ANALYTICS_ROUTES),
+      },
+      {
         path: 'trading-opportunities',
         loadChildren: () =>
           import('./features/trading-opportunities/trading-opportunities.routes').then(

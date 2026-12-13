@@ -18,6 +18,16 @@ const move = (id: number): number => ((id * 7) % 21) - 10 + 0.5; // -9.5 … +10
 
 const pct1 = (v: number): number => Math.round(v * 10) / 10;
 
+const extra = (i: (typeof closed)[number]) => ({
+  account: i.accountType ?? 'Unspecified',
+  entrySource: i.decisionSource ?? 'Unspecified',
+  ageDays: 30,
+  sinceCloseDays: 20,
+  finalActionAtClose: null,
+  lastPrice: null,
+  lastPriceDiff: null,
+});
+
 export function closeDecisionResponse(query: URLSearchParams): CloseDecisionEffectiveness {
   const role = (query.get('role') ?? 'All') as CloseDecisionRole;
   const period = (query.get('period') ?? '5D') as CloseDecisionPeriod;
@@ -35,7 +45,7 @@ export function closeDecisionResponse(query: URLSearchParams): CloseDecisionEffe
           transactionId: i.id, ticker: i.symbol, currency, decisionSource: i.decisionSourceClosed ?? 'Unspecified',
           role: i.holdingRole ?? 'Unspecified', closeDate: (i.closeDate ?? '').slice(0, 10), quantitySold: i.shares,
           executionPrice: price, status: 'Pending', reason: null, evaluationDate: null, futurePrice: null,
-          postClosePct: null, avoidedPct: null, avoidedValue: null,
+          postClosePct: null, avoidedPct: null, avoidedValue: null, ...extra(i),
         };
       }
       const m = move(i.id);
@@ -45,7 +55,7 @@ export function closeDecisionResponse(query: URLSearchParams): CloseDecisionEffe
         role: i.holdingRole ?? 'Unspecified', closeDate: (i.closeDate ?? '').slice(0, 10), quantitySold: i.shares,
         executionPrice: price, status: m < 0 ? 'Favorable' : 'Unfavorable', reason: null, evaluationDate: '2026-12-10',
         futurePrice: Math.round(future * 100) / 100, postClosePct: pct1(m), avoidedPct: pct1(-m),
-        avoidedValue: Math.round((price - future) * i.shares * 100) / 100,
+        avoidedValue: Math.round((price - future) * i.shares * 100) / 100, ...extra(i),
       };
     })
     .sort((a, b) => (b.postClosePct ?? -Infinity) - (a.postClosePct ?? -Infinity));

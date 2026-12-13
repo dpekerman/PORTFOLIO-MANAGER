@@ -124,6 +124,7 @@ export class LayoutComponent {
         { path: '/allocation', label: 'Allocation', icon: 'donut_large' },
         { path: '/portfolio-value-history', label: 'Value History', icon: 'history' },
         { path: '/signal-tracker', label: 'Signal Tracker', icon: 'track_changes' },
+        { path: '/analytics', label: 'Analytics', icon: 'query_stats' },
         { path: '/audit', label: 'Audit', icon: 'fact_check' },
       ],
     },

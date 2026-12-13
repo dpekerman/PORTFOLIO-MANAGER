@@ -80,6 +80,10 @@ export const CloseDecisionStore = signalStore(
 
     return {
       load,
+      /** Analytics default: evaluate every close as of the latest completed session (Custom horizon, date = today). */
+      useLatestSession(today: string): void {
+        patchState(store, { query: { ...store.query(), period: 'Custom', customDate: today } });
+      },
       setRole: (role: CloseDecisionRole): void => change({ role }),
       setPeriod: (period: CloseDecisionPeriod): void => change({ period }),
       setToDate: (toDate: string | null): void => change({ toDate: toDate || null }),

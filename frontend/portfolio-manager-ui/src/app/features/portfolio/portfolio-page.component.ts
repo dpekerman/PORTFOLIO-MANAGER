@@ -71,7 +71,8 @@ import { SecurityAnalysisMappingDialogComponent } from '../watchlist-page/securi
 import { AddCashDialogComponent } from './add-cash-dialog/add-cash-dialog.component';
 import { AddManualDialogComponent } from './add-manual-dialog/add-manual-dialog.component';
 import { AddOptionDialogComponent } from './add-option-dialog/add-option-dialog.component';
-import { AddStockDialogComponent } from './add-stock-dialog/add-stock-dialog.component';
+import { AddStockDialogComponent, AddStockDialogData } from './add-stock-dialog/add-stock-dialog.component';
+import { SwingClosePositionService } from '../../core/services/swing-close-position.service';
 import {
   AdjustCashBalanceDialogComponent,
   AdjustCashBalanceDialogData,
@@ -222,6 +223,7 @@ export class PortfolioPageComponent {
   protected readonly appRefresh = inject(AppRefreshStore);
   private readonly api = inject(PortfolioApiService);
   private readonly dialog = inject(MatDialog);
+  private readonly closer = inject(SwingClosePositionService);
   private readonly configService = inject(ConfigStore);
   private readonly finalActions = inject(FinalActionStore);
   private readonly rsiAnalysis = inject(PortfolioRsiAnalysisService);
@@ -1417,6 +1419,30 @@ export class PortfolioPageComponent {
       companyName: s.item.companyName,
       role: s.item.holdingRole,
     });
+  }
+
+  /** Records an additional purchase of a held security as a new OPEN lot; existing lots and history are untouched. */
+  openAddPosition(s: PortfolioSummary): void {
+    this.dialog.open(AddStockDialogComponent, {
+      data: {
+        symbol: s.item.symbol,
+        companyName: s.item.companyName,
+        accountType: s.item.accountType,
+        holdingRole: s.item.holdingRole,
+        decisionSource: s.item.decisionSource,
+      } satisfies AddStockDialogData,
+      width: '620px',
+      maxWidth: '95vw',
+      maxHeight: '95vh',
+    });
+  }
+
+  canClosePosition(s: PortfolioSummary): boolean {
+    return s.item.transactionType === 'OPEN' && !s.item.isManual && s.item.shares > 0;
+  }
+
+  closePosition(s: PortfolioSummary): void {
+    void this.closer.openForLot(s.item.id);
   }
 
   openEditGridRow(s: PortfolioSummary): void {

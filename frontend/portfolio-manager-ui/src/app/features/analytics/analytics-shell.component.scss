@@ -1,0 +1,21 @@
+.analytics-shell {
+  padding: 0 16px 24px;
+
+  @media (max-width: 599.98px) {
+    padding: 0 8px 16px;
+  }
+}
+
+.analytics-tabs {
+  margin-bottom: 12px;
+}
+
+// Two long labels must fit a 360px phone without the tab bar paginating.
+.analytics-tabs .mat-mdc-tab-link {
+  min-width: 0;
+  padding: 0 12px;
+  flex: 1 1 0;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+}

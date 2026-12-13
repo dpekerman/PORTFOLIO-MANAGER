@@ -191,7 +191,14 @@ public sealed record CloseDecisionRowDto(
     decimal? FuturePrice,
     decimal? PostClosePct,
     decimal? AvoidedPct,
-    decimal? AvoidedValue);
+    decimal? AvoidedValue,
+    string Account = "",
+    string EntrySource = "",
+    int? AgeDays = null,
+    int? SinceCloseDays = null,
+    FinalActionAtTradeDto? FinalActionAtClose = null,
+    decimal? LastPrice = null,
+    decimal? LastPriceDiff = null);
 
 public sealed record CloseDecisionEffectivenessDto(
     string Role,
@@ -252,11 +259,20 @@ public sealed class CloseDecisionEffectivenessService(
         var lastCompleted = TradingCalendar.LastCompletedSession(now, MarketExchange.Tsx);
         var toDate = q.ToDate is { } td && td < lastCompleted ? td : lastCompleted;
 
+        var ids = evaluated.Select(x => x.Row.Id).ToList();
+        var snapshots = ids.Count == 0
+            ? new Dictionary<int, TransactionFinalActionSnapshot>()
+            : (await db.TransactionFinalActionSnapshots.AsNoTracking().Where(s => ids.Contains(s.TransactionId)).ToListAsync(ct))
+                .ToDictionary(s => s.TransactionId);
+        var today = DateOnly.FromDateTime(TradingCalendar.TorontoNow(now));
+        var lastPrices = await LoadLastPricesAsync(evaluated.Select(x => x.Row.Symbol), ct);
+
         return new CloseDecisionEffectivenessDto(
             q.Role, q.Period, q.GroupBy, toDate.ToString("yyyy-MM-dd"), q.CustomDate?.ToString("yyyy-MM-dd"),
             BuildSummary(evaluated.Select(x => (x.Row, x.Outcome)).ToList(), excluded),
             BuildBreakdown(evaluated, q.GroupBy),
-            evaluated.Select(x => ToRow(x.Row, x.Outcome))
+            evaluated.Select(x => ToRow(x.Row, x.Outcome, today, FinalActionAtTradeCapture.ToDto(x.Row, snapshots.GetValueOrDefault(x.Row.Id)),
+                lastPrices.TryGetValue(x.Row.Symbol, out var last) ? last : null))
                 .OrderBy(r => r.PostClosePct is null)
                 .ThenByDescending(r => r.PostClosePct ?? 0m)
                 .ThenByDescending(r => r.TransactionId)
@@ -307,7 +323,28 @@ public sealed class CloseDecisionEffectivenessService(
         return fetched.ToDictionary(x => x.symbol.ToUpperInvariant(), x => x.Item2);
     }
 
-    private static CloseDecisionRowDto ToRow(PortfolioItem r, CloseOutcome o) => new(
+    /// <summary>
+    /// The same "Last Price" the Transactions page shows: the provider's current quote (not a session close, not the
+    /// evaluation-date price). Symbols without a usable listing quote are simply absent, never 0.
+    /// </summary>
+    private async Task<Dictionary<string, decimal>> LoadLastPricesAsync(IEnumerable<string> symbols, CancellationToken ct)
+    {
+        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var list = symbols.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (list.Count == 0) return result;
+        try
+        {
+            foreach (var (symbol, quote) in await marketData.GetBatchQuotesAsync(list, ct))
+                if (TradingCurrency.IsListingQuote(symbol, quote)) result[symbol] = quote.CurrentPrice;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Last price is informational; the post-close evaluation does not depend on it.
+        }
+        return result;
+    }
+
+    private static CloseDecisionRowDto ToRow(PortfolioItem r, CloseOutcome o, DateOnly today, FinalActionAtTradeDto finalAction, decimal? lastPrice) => new(
         r.Id, r.Symbol, TradingCurrency.Resolve(r.Symbol, null).Code,
         string.IsNullOrWhiteSpace(r.DecisionSourceClosed) ? Unspecified : r.DecisionSourceClosed!,
         string.IsNullOrWhiteSpace(r.HoldingRole) ? Unspecified : r.HoldingRole!,
@@ -315,7 +352,11 @@ public sealed class CloseDecisionEffectivenessService(
         o.Status, o.Reason, o.EvaluationSession?.ToString("yyyy-MM-dd"), o.FuturePrice,
         o.PostClosePct is { } p ? decimal.Round(p, 2) : null,
         o.PostClosePct is { } a ? decimal.Round(-a, 2) : null,
-        o.AvoidedValue is { } v ? decimal.Round(v, 2) : null);
+        o.AvoidedValue is { } v ? decimal.Round(v, 2) : null,
+        string.IsNullOrWhiteSpace(r.AccountType) ? Unspecified : r.AccountType!.Trim(),
+        string.IsNullOrWhiteSpace(r.DecisionSource) ? Unspecified : r.DecisionSource!.Trim(),
+        TransactionAccounting.AgeDays(r, today), TransactionAccounting.SinceCloseDays(r, today), finalAction,
+        lastPrice, lastPrice is { } lp ? decimal.Round((r.ClosingPrice!.Value - lp) * r.Shares, 2) : null);
 
     private static CloseDecisionSummaryDto BuildSummary(IReadOnlyList<(PortfolioItem Row, CloseOutcome Outcome)> items, int excluded)
     {

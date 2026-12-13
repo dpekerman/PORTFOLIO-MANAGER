@@ -11,6 +11,7 @@ namespace PortfolioManager.Api.Controllers;
 [Route("api/analytics")]
 public sealed class AnalyticsController(
     IAnalyticsService analyticsService,
+    IPerformanceAnalyticsService performanceAnalytics,
     IPerformanceSummaryService performanceSummary,
     IPortfolioActionScoreService actionScore,
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions) : ControllerBase
@@ -19,6 +20,29 @@ public sealed class AnalyticsController(
     public async Task<ActionResult<AnalyticsDecisionPerformanceResponse>> GetDecisionPerformance(CancellationToken ct)
         => Ok(await analyticsService.GetDecisionPerformanceAsync(
             User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty, ct));
+
+    [HttpGet("performance")]
+    public async Task<ActionResult<PerformanceDto>> GetPerformance(
+        [FromQuery] string view = PerformanceViews.Closed,
+        [FromQuery] string role = "All",
+        [FromQuery] string? source = null,
+        [FromQuery] string? ticker = null,
+        [FromQuery] string? account = null,
+        [FromQuery] string? currency = null,
+        [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null,
+        [FromQuery] DateOnly? asOf = null,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await performanceAnalytics.GetAsync(new PerformanceQuery(view, role, source, ticker, account, currency, from, to, asOf), ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
 
     [HttpGet("performance-summary")]
     public async Task<ActionResult<PerformanceSummaryResponse>> GetPerformanceSummary(CancellationToken ct)
