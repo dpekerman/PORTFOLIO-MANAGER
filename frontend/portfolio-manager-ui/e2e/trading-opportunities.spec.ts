@@ -338,6 +338,31 @@ test.describe('PM-029 Trading Opportunities', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Intraday Status shows "Not an entry" for non-entry candidates while the status value stays N/A', async ({
+    page,
+    errors,
+  }, testInfo) => {
+    const shots = process.env['PM_SHOTS_DIR'];
+    const phone = testInfo.project.name.startsWith('mobile');
+    await page.getByTestId('perspective-strategic').click();
+
+    // Phone cards show primary columns only; the status is always reachable from the details panel.
+    if (!phone) {
+      const chip = rowFor(page, 'QRK.TO').getByTestId('intraday-status');
+      await expect(chip).toHaveText('Not an entry');
+      await expect(chip).toHaveAttribute('aria-label', /Not an entry\. WAIT FOR PULLBACK is not an entry recommendation\./);
+      await expect(rowFor(page, 'QRK.TO')).not.toContainText('Intraday Status for QRK.TO: N/A');
+    }
+    await rowFor(page, 'QRK.TO').click();
+    const details = page.getByTestId('details-intraday');
+    await expect(details).toContainText('Not an entry');
+    await expect(details).toContainText('is not an entry recommendation');
+    await expect(details).not.toContainText('N/A');
+    await expectNoHorizontalPageOverflow(page);
+    if (shots) await page.screenshot({ path: join(shots, `phase-a-${testInfo.project.name}.png`) });
+    expect(errors).toEqual([]);
+  });
+
   test('columns selector opens from the page', async ({ page, errors }) => {
     await page
       .getByRole('button', { name: /^Columns \(\d+\)/ })

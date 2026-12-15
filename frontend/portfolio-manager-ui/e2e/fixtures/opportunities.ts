@@ -183,7 +183,7 @@ const candidate = (role: 'Swing' | 'Strategic', label: string, fit: OpportunityR
   role,
   label,
   finalActionId: label.toUpperCase().replace(/[^A-Z]+/g, '_'),
-  category: 'Entry',
+  category: label.includes('ENTRY') ? 'Entry' : 'Advisory',
   finalActionClass: role === 'Swing' ? 'ma-buy' : 'ma-watch',
   isActionable: role === 'Swing',
   evaluationState: 'CurrentValid',

@@ -97,7 +97,7 @@
         @for (i of intradayRoles(); track i.role) {
           <div class="candidate-line" [attr.data-testid]="'intraday-' + i.role.toLowerCase()">
             <span class="decision-src">{{ i.role }}</span>
-            <strong>{{ i.result.status }}</strong>
+            <strong>{{ i.result.status === 'N/A' ? 'Not an entry' : i.result.status }}</strong>
             @if (i.role === perspective()) {
               <ul class="fa-reason">
                 @for (line of i.lines; track $index) {

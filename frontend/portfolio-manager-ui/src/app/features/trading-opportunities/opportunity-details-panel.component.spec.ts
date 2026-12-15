@@ -8,11 +8,12 @@ import { FinalActionResult } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { OpportunityDetailsPanelComponent } from './opportunity-details-panel.component';
 import {
+  candidateActions,
   opportunityDetail,
   opportunityRow,
   setupQualityFixture,
 } from './testing/opportunity-fixtures';
-import { EMPTY_MANUAL_R } from './opportunities-logic';
+import { EMPTY_MANUAL_R, evaluateIntraday, IntradayResult, NO_INTRADAY } from './opportunities-logic';
 
 const decision = (overrides: Partial<FinalActionResult>): FinalActionResult =>
   ({
@@ -28,7 +29,12 @@ const decision = (overrides: Partial<FinalActionResult>): FinalActionResult =>
     ...overrides,
   }) as FinalActionResult;
 
-function render(row: OpportunityRow, detail: OpportunityDetail | null, demo = false) {
+function render(
+  row: OpportunityRow,
+  detail: OpportunityDetail | null,
+  demo = false,
+  intraday: Record<'Swing' | 'Strategic', IntradayResult> | null = null,
+) {
   const open = vi.fn();
   TestBed.configureTestingModule({
     providers: [
@@ -47,11 +53,30 @@ function render(row: OpportunityRow, detail: OpportunityDetail | null, demo = fa
   const fixture = TestBed.createComponent(OpportunityDetailsPanelComponent);
   fixture.componentRef.setInput('row', row);
   fixture.componentRef.setInput('detail', detail);
+  if (intraday) fixture.componentRef.setInput('intraday', intraday);
   fixture.detectChanges();
   return { el: fixture.nativeElement as HTMLElement, fixture, open };
 }
 
 describe('OpportunityDetailsPanelComponent', () => {
+  it('shows "Not an entry" for a non-entry candidate while the underlying status stays N/A', () => {
+    const row = opportunityRow('NOE.TO', {
+      candidateActions: candidateActions(
+        { label: 'WATCH', category: 'Advisory' },
+        { label: 'AVOID', category: 'Advisory' },
+      ),
+    });
+    const swing = evaluateIntraday(row, 'Swing', NO_INTRADAY);
+    const strategic = evaluateIntraday(row, 'Strategic', NO_INTRADAY);
+    expect(swing.status).toBe('N/A');
+    const { el } = render(row, opportunityDetail(row), false, { Swing: swing, Strategic: strategic });
+    const text = el.querySelector('[data-testid="details-intraday"]')!.textContent!;
+    expect(text).toContain('Not an entry');
+    expect(text).toContain('WATCH is not an entry recommendation.');
+    expect(text).not.toContain('N/A');
+    expect(swing.status).toBe('N/A');
+  });
+
   it('uses the structural analysis currency and masks prices even when listing currency differs', () => {
     const row = opportunityRow('CDR.NE', {
       currency: 'CAD',
