@@ -26,6 +26,9 @@ export interface SetupQuality {
   expectedSession: string;
   evidenceAsOfUtc: string | null;
   reasonCodes: string[];
+  /** Swing only, present when pm029-swing-structural-stop-v1 supplied or recorded the stop source. */
+  stopSource?: string | null;
+  structuralLevel?: number | null;
 }
 export type ScoreBand = 'None' | 'Weak' | 'Caution' | 'Moderate' | 'Attractive' | 'Strong';
 export type ComponentState = 'Observed' | 'Partial' | 'Missing';

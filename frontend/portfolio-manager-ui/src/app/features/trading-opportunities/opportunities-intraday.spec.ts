@@ -200,6 +200,32 @@ describe('Intraday Status (#29)', () => {
     expect(evaluateIntraday(row('AAA', { candidateActions: null }), 'Swing', ctx()).status).toBe('N/A');
   });
 
+  it('keeps a non-entry candidate N/A even when its setup carries a structural swing-low stop', () => {
+    const withStructuralStop = row('AAA', {
+      candidateActions: candidateActions(
+        { label: 'BUY WATCH', category: 'Advisory' },
+        { label: 'WATCH', category: 'Advisory' },
+      ),
+      setup: {
+        ...opportunityRow('AAA').setup,
+        kind: 'ValidCandidate',
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 95,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+      },
+      setupQuality: setupQualityFixture({
+        currency: 'CAD',
+        proposedStop: 95,
+        support: 95,
+        stopSource: 'Structural Swing Low',
+      }),
+    });
+    const c = ctx(quote('AAA', 100));
+    expect(evaluateIntraday(withStructuralStop, 'Swing', c).status).toBe('N/A');
+    expect(evaluateIntraday(withStructuralStop, 'Strategic', c).status).toBe('N/A');
+    expect(candidateActionLabel(withStructuralStop, 'Swing')).toBe('BUY WATCH');
+  });
+
   it('differs between Swing and Strategic for the same ticker', () => {
     const c = ctx(quote('AAA', 92));
     const r = row();

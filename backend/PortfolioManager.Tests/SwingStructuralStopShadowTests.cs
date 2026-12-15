@@ -20,7 +20,8 @@ public sealed class SwingStructuralStopShadowTests
 
     private sealed record Outcome(string Symbol, DateOnly Session, decimal? Rsi, string LegacyKind, string PolicyKind,
         string? Source, string LegacyQuality, string PolicyQuality, decimal? MarketR, decimal? ConservativeR,
-        decimal? StopAtr, decimal? RiskPct, decimal? RawLevelAtr, decimal? RawLevelRiskPct, string Reasons, bool LegacyHadStop, bool LegacyEqual, bool TargetPartial);
+        decimal? StopAtr, decimal? RiskPct, decimal? RawLevelAtr, decimal? RawLevelRiskPct, string Reasons, bool LegacyHadStop, bool LegacyEqual, bool TargetPartial,
+        decimal? Target = null, decimal? Resistance = null);
 
     [Fact]
     public void ShadowComparison_OnStoredSnapshots()
@@ -74,7 +75,8 @@ public sealed class SwingStructuralStopShadowTests
                 rows.Add(new Outcome(row.Symbol, session, ind.Rsi14, legacy.Kind.ToString(), policy.Kind.ToString(), policy.StopSource,
                     legacyQuality.Status, policyQuality.Status, policy.RewardRisk, policyQuality.ConservativeRewardRisk,
                     policy.StopDistanceAtr, policy.RiskPct, rawAtr, rawRisk, string.Join(";", policy.ReasonCodes),
-                    scan.DynamicStopLoss > 0m, legacyEqual, !string.Equals(ind.ChannelState, "NONE", StringComparison.OrdinalIgnoreCase)));
+                    scan.DynamicStopLoss > 0m, legacyEqual, !string.Equals(ind.ChannelState, "NONE", StringComparison.OrdinalIgnoreCase),
+                    policy.Target, structure.Resistance));
             }
             all.Add((Path.GetFileName(file), session, default, rows));
         }
@@ -90,6 +92,7 @@ public sealed class SwingStructuralStopShadowTests
         }
         var distinct = all.GroupBy(a => a.Session).Select(g => g.Last()).ToList();
         Section(report, $"Pooled distinct sessions ({distinct.Count}: {string.Join(", ", distinct.Select(d => d.Session.ToString("yyyy-MM-dd")))})", distinct.SelectMany(d => d.Rows).ToList());
+        Detail(report, distinct.Select(d => d.Rows).ToList());
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         File.WriteAllText(output, report.ToString());
 
@@ -118,6 +121,74 @@ public sealed class SwingStructuralStopShadowTests
         foreach (var s in new[] { "AVGO", "WDC", "ROL" })
             foreach (var r in rows.Where(r => r.Symbol == s))
                 sb.AppendLine($"  - {s}: RSI {r.Rsi}, {r.LegacyKind}/{r.LegacyQuality} -> {r.PolicyKind}/{r.PolicyQuality}, source {r.Source ?? "(none)"}, stop {Fmt(r.StopAtr)} ATR, risk {Fmt(r.RiskPct)}%, Market R {Fmt(r.MarketR)}, Conservative R {Fmt(r.ConservativeR)}");
+        sb.AppendLine();
+    }
+
+    private static string Pct(int n, int d) => d == 0 ? "n/a" : $"{n} ({100.0 * n / d:0.#}%)";
+
+    /// <summary>Funnel, Conservative R by quality, distinct-symbol view and target-evidence sensitivity over the pooled distinct sessions.</summary>
+    private static void Detail(StringBuilder sb, List<List<Outcome>> sessions)
+    {
+        var rows = sessions.SelectMany(s => s).ToList();
+        var structural = rows.Where(r => r.Source == SwingStopSources.StructuralSwingLow).ToList();
+        sb.AppendLine("## Expanded analysis (pooled distinct sessions)");
+        sb.AppendLine();
+        sb.AppendLine($"### 1. Funnel: {structural.Count} structural-stop proposals -> final classification");
+        sb.AppendLine();
+        sb.AppendLine("| Outcome | Rows | Setup Quality |");
+        sb.AppendLine("|---|---|---|");
+        string Outcome(Outcome r) => r.PolicyKind == "ValidCandidate" ? "Valid setup (R >= 1.5 to nearest target)"
+            : r.PolicyKind == "NotActionable" ? "Valid stop, market R < 1.5 (NotActionable)"
+            : r.Reasons.Contains("StopOutsideVolatilityBand") ? "Rejected: stop outside 0.5-4 ATR / 15 % risk"
+            : r.Reasons.Contains("NoStructuralTarget") ? "Rejected: no structural target"
+            : r.Reasons.Contains("StopAtOrAboveEntry") ? "Rejected: level not below entry" : "Other";
+        foreach (var g in structural.GroupBy(Outcome).OrderByDescending(g => g.Count()))
+            sb.AppendLine($"| {g.Key} | {Pct(g.Count(), structural.Count)} | {Dist(g.Select(r => r.PolicyQuality))} |");
+        sb.AppendLine();
+        sb.AppendLine("Quality x kind for ALL structural proposals: " + string.Join("; ", structural.GroupBy(r => r.PolicyQuality).OrderBy(g => g.Key)
+            .Select(g => $"{g.Key}: {g.Count()} (valid/notActionable {g.Count(r => r.PolicyKind != "Unavailable")}, rejected {g.Count(r => r.PolicyKind == "Unavailable")})")));
+        sb.AppendLine();
+
+        sb.AppendLine("### 2. Conservative R by Setup Quality (structural setups with a computable R)");
+        sb.AppendLine();
+        sb.AppendLine("| Quality | Rows | With Conservative R | Min | P25 | Median | P75 | Max | R < 1.5 |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
+        foreach (var g in structural.GroupBy(r => r.PolicyQuality).OrderBy(g => g.Key))
+        {
+            var v = g.Where(r => r.ConservativeR is not null).Select(r => r.ConservativeR!.Value).Order().ToList();
+            string Q(double p) => v.Count == 0 ? "n/a" : Fmt(v[Math.Min(v.Count - 1, (int)(p * v.Count))]);
+            sb.AppendLine($"| {g.Key} | {g.Count()} | {v.Count} | {(v.Count == 0 ? "n/a" : Fmt(v[0]))} | {Q(.25)} | {Q(.5)} | {Q(.75)} | {(v.Count == 0 ? "n/a" : Fmt(v[^1]))} | {v.Count(x => x < 1.5m)} |");
+        }
+        var poor = structural.Where(r => r.PolicyQuality == "Poor").ToList();
+        sb.AppendLine();
+        sb.AppendLine($"Why Poor ({poor.Count}): out-of-band stop {Pct(poor.Count(r => r.PolicyKind == "Unavailable" && r.Reasons.Contains("StopOutsideVolatilityBand")), poor.Count)}; "
+            + $"calculable but Conservative R < 1.5 {Pct(poor.Count(r => r.ConservativeR is < 1.5m), poor.Count)}; other {poor.Count(r => !(r.PolicyKind == "Unavailable" && r.Reasons.Contains("StopOutsideVolatilityBand")) && r.ConservativeR is not < 1.5m)}.");
+        sb.AppendLine();
+
+        sb.AppendLine("### 3. Distinct symbols vs repeated evaluations");
+        sb.AppendLine();
+        var bySymbol = structural.GroupBy(r => r.Symbol).ToList();
+        sb.AppendLine($"- Structural evaluations: {structural.Count}; distinct symbols: {bySymbol.Count}; average evaluations per symbol: {Fmt((decimal)structural.Count / Math.Max(1, bySymbol.Count))}.");
+        var latest = bySymbol.Select(g => g.OrderBy(r => r.Session).Last()).ToList();
+        sb.AppendLine($"- Latest session per symbol ({latest.Count} symbols): quality {Dist(latest.Select(r => r.PolicyQuality))}; outcome " + string.Join(", ", latest.GroupBy(Outcome).OrderByDescending(g => g.Count()).Select(g => $"{g.Key}={g.Count()}")));
+        var latestWithR = latest.Where(r => r.ConservativeR is not null).Select(r => r.ConservativeR!.Value).Order().ToList();
+        sb.AppendLine($"- Latest-session Conservative R: n={latestWithR.Count}, median {(latestWithR.Count == 0 ? "n/a" : Fmt(latestWithR[latestWithR.Count / 2]))}, below 1.5: {latestWithR.Count(x => x < 1.5m)}.");
+        var stable = bySymbol.Count(g => g.Select(r => r.PolicyQuality).Distinct().Count() == 1);
+        sb.AppendLine($"- Symbols whose quality never changed across their sessions: {Pct(stable, bySymbol.Count)}; symbols observed in all {sessions.Count} sessions: {bySymbol.Count(g => g.Select(r => r.Session).Distinct().Count() == sessions.Count)}.");
+        sb.AppendLine();
+
+        sb.AppendLine("### 4. Target evidence: 52-week high vs nearest confirmed resistance");
+        sb.AppendLine();
+        var withBoth = structural.Where(r => r.Target is > 0m && r.Resistance is > 0m && r.StopAtr is not null).ToList();
+        var capped = withBoth.Where(r => r.Resistance < r.Target).ToList();
+        sb.AppendLine($"- Setups with a target and confirmed resistance: {withBoth.Count}; confirmed resistance is NEARER than the resolver target in {Pct(capped.Count, withBoth.Count)}.");
+        var marketR = withBoth.Select(r => r.MarketR!.Value).Order().ToList();
+        var consR = withBoth.Where(r => r.ConservativeR is not null).Select(r => r.ConservativeR!.Value).Order().ToList();
+        sb.AppendLine($"- Median Market R (resolver target): {(marketR.Count == 0 ? "n/a" : Fmt(marketR[marketR.Count / 2]))}; median Conservative R (target capped by confirmed resistance): {(consR.Count == 0 ? "n/a" : Fmt(consR[consR.Count / 2]))}.");
+        sb.AppendLine($"- Market R >= 1.5 (ValidCandidate): {withBoth.Count(r => r.PolicyKind == "ValidCandidate")}; Conservative R >= 1.5: {consR.Count(x => x >= 1.5m)} of {consR.Count}.");
+        sb.AppendLine($"- Setups that look favourable on the 52-week-high target but not once capped by nearby resistance: {withBoth.Count(r => r.PolicyKind == "ValidCandidate" && r.ConservativeR is < 1.5m)}.");
+        sb.AppendLine($"- Setups whose target source evidence is partial (a channel state exists, so a nearer rail may exist): {structural.Count(r => r.TargetPartial)} of {structural.Count}.");
+        sb.AppendLine("- Upper channel rail / open-gap evidence: not recoverable per historical session (see report text); the nearest-confirmed-resistance cap is the only nearer-target evidence available without look-ahead.");
         sb.AppendLine();
     }
 

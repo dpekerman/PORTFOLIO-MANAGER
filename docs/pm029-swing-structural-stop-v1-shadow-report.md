@@ -114,3 +114,43 @@ Limitation: stored snapshots do not keep the upper channel rail or open-gap leve
   - ROL: RSI 50.54, Unavailable/Unavailable -> ValidCandidate/Poor, source Structural Swing Low, stop 3.59 ATR, risk 10.74%, Market R 7.22, Conservative R 0.26
   - ROL: RSI 53.98, Unavailable/Unavailable -> ValidCandidate/Poor, source Structural Swing Low, stop 2.12 ATR, risk 6.14%, Market R 12.22, Conservative R 0.22
 
+## Expanded analysis (pooled distinct sessions)
+
+### 1. Funnel: 804 structural-stop proposals -> final classification
+
+| Outcome | Rows | Setup Quality |
+|---|---|---|
+| Valid setup (R >= 1.5 to nearest target) | 483 (60.1%) | Caution=183, Good=3, Poor=297 |
+| Rejected: stop outside 0.5-4 ATR / 15 % risk | 244 (30.3%) | Poor=236, Unavailable=8 |
+| Valid stop, market R < 1.5 (NotActionable) | 71 (8.8%) | Poor=66, Unavailable=5 |
+| Rejected: no structural target | 6 (0.7%) | Unavailable=6 |
+
+Quality x kind for ALL structural proposals: Caution: 183 (valid/notActionable 183, rejected 0); Good: 3 (valid/notActionable 3, rejected 0); Poor: 599 (valid/notActionable 363, rejected 236); Unavailable: 19 (valid/notActionable 5, rejected 14)
+
+### 2. Conservative R by Setup Quality (structural setups with a computable R)
+
+| Quality | Rows | With Conservative R | Min | P25 | Median | P75 | Max | R < 1.5 |
+|---|---|---|---|---|---|---|---|---|
+| Caution | 183 | 183 | 1.51 | 1.89 | 2.39 | 3.25 | 6.35 | 0 |
+| Good | 3 | 3 | 2.04 | 2.04 | 2.30 | 2.67 | 2.67 | 0 |
+| Poor | 599 | 363 | 0.00 | 0.45 | 0.73 | 1.05 | 1.48 | 363 |
+| Unavailable | 19 | 0 | n/a | n/a | n/a | n/a | n/a | 0 |
+
+Why Poor (599): out-of-band stop 236 (39.4%); calculable but Conservative R < 1.5 363 (60.6%); other 0.
+
+### 3. Distinct symbols vs repeated evaluations
+
+- Structural evaluations: 804; distinct symbols: 210; average evaluations per symbol: 3.83.
+- Latest session per symbol (210 symbols): quality Caution=55, Good=1, Poor=151, Unavailable=3; outcome Valid setup (R >= 1.5 to nearest target)=128, Rejected: stop outside 0.5-4 ATR / 15 % risk=64, Valid stop, market R < 1.5 (NotActionable)=17, Rejected: no structural target=1
+- Latest-session Conservative R: n=144, median 1.23, below 1.5: 88.
+- Symbols whose quality never changed across their sessions: 94 (44.8%); symbols observed in all 4 sessions: 191.
+
+### 4. Target evidence: 52-week high vs nearest confirmed resistance
+
+- Setups with a target and confirmed resistance: 549; confirmed resistance is NEARER than the resolver target in 530 (96.5%).
+- Median Market R (resolver target): 5.66; median Conservative R (target capped by confirmed resistance): 1.06.
+- Market R >= 1.5 (ValidCandidate): 483; Conservative R >= 1.5: 186 of 549.
+- Setups that look favourable on the 52-week-high target but not once capped by nearby resistance: 297.
+- Setups whose target source evidence is partial (a channel state exists, so a nearer rail may exist): 278 of 804.
+- Upper channel rail / open-gap evidence: not recoverable per historical session (see report text); the nearest-confirmed-resistance cap is the only nearer-target evidence available without look-ahead.
+

@@ -31,3 +31,9 @@ The level is an invalidation level for evaluating a new setup, not a broker orde
 
 ## Shadow validation
 `SwingStructuralStopShadowTests` (opt-in via `PM029_SHADOW_SNAPSHOTS` / `PM029_SHADOW_OUT`) replays stored `OpportunitySnapshots` through both policies. See the generated report next to this file.
+
+## Input to PM-024 (not fixed here)
+- With the policy on, the setup card can show a structural stop while `row.Risk` (`TradeSetupResolver.AssessRisk`) still reports `Unavailable` / ATR-only basis, because Risk and scoring deliberately keep the original setup. This inconsistency is documented for PM-024; it is intentionally out of Phase B scope.
+- Structural stops are never read by Risk, Candidate Action, FINAL ACTION or RiskPlans. A valid setup is labelled 'Valid candidate' (analysis only), never a BUY; Candidate Action and Intraday Status ('Not an entry' for non-entry actions) are unaffected.
+- Upper channel rail / open-gap evidence is not stored per session (TechnicalChannels is a latest-value upsert: 5 rails, 0 gaps on 2026-12-15), so a fuller target comparison needs a live recomputation from daily bars, which requires approval for market-data access.
+
