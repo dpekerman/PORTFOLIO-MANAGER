@@ -122,6 +122,7 @@ export const REASON_CATEGORY_LABELS: Record<ReasonCategory, string> = {
 const SETUP_CODES = new Set([
   'NoValidStop',
   'DynamicStopMissing',
+  'StructuralStopUnavailable',
   'StopAtOrAboveEntry',
   'StopOutsideVolatilityBand',
   'NoStructuralTarget',
@@ -164,6 +165,7 @@ const REASON_LABELS: Record<string, string> = {
   MarketSetupUnavailable: 'A market-derived entry, stop and target are required',
   NoValidStop: 'No valid stop',
   DynamicStopMissing: 'No active signal stop (none is invented)',
+  StructuralStopUnavailable: 'No confirmed, unbroken swing low is available as a structural stop',
   StopAtOrAboveEntry: 'Signal stop at or above entry',
   StopOutsideVolatilityBand: 'Stop outside volatility band',
   NoStructuralTarget: 'No structural target',

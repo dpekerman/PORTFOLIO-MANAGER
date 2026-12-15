@@ -86,10 +86,13 @@ export interface OpportunitySetup {
   stopDistanceAtr: number | null;
   currency: string | null;
   reasonCodes: string[];
+  /** 'Staged RSI' | 'Structural Swing Low'; absent on snapshots stored before pm029-swing-structural-stop-v1 or while the policy is off. */
+  stopSource?: string | null;
+  structuralLevel?: number | null;
+  policyVersion?: string | null;
 }
 
-export interface OpportunityRisk {
-  category: RiskCategory;
+export interface OpportunityRisk {  category: RiskCategory;
   riskToStopPct: number | null;
   atrPct: number | null;
   hardStructuralNegative: boolean;

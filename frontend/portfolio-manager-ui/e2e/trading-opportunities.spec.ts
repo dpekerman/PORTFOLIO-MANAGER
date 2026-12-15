@@ -363,6 +363,27 @@ test.describe('PM-029 Trading Opportunities', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a structural swing-low stop shows its source, level and limitations in the setup card', async ({
+    page,
+    errors,
+  }, testInfo) => {
+    await page.getByTestId('score-filter').click();
+    await page.getByRole('option', { name: 'All (incl. unavailable)', exact: true }).click();
+    await rowFor(page, 'BRQ.TO').click();
+    const panel = page.getByTestId('details-panel');
+    await expect(panel.getByTestId('setup-values')).toContainText('Structural swing-low stop (proposed)');
+    await expect(panel.getByTestId('setup-stop-source')).toHaveText('Structural Swing Low');
+    await expect(panel.getByTestId('setup-structural-level')).toContainText('59.60');
+    await expect(panel.getByTestId('setup-structural-note')).toContainText('not an order');
+    await expectNoHorizontalPageOverflow(page);
+    const shots = process.env['PM_SHOTS_DIR'];
+    if (shots) {
+      await panel.getByTestId('setup-structural-note').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(shots, `phase-b-${testInfo.project.name}.png`) });
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('columns selector opens from the page', async ({ page, errors }) => {
     await page
       .getByRole('button', { name: /^Columns \(\d+\)/ })

@@ -77,6 +77,59 @@ describe('OpportunityDetailsPanelComponent', () => {
     expect(swing.status).toBe('N/A');
   });
 
+  it('shows the stop source, structural level, policy and limitations for a structural swing-low stop', () => {
+    const base = opportunityRow('STR.TO');
+    const row = opportunityRow('STR.TO', {
+      setup: {
+        ...base.setup,
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 95,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+      },
+    });
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).toContain(
+      'Structural swing-low stop (proposed)',
+    );
+    expect(el.querySelector('[data-testid="setup-stop-source"]')!.textContent).toContain(
+      'Structural Swing Low',
+    );
+    expect(el.querySelector('[data-testid="setup-structural-level"]')!.textContent).toContain('95.00');
+    expect(el.querySelector('[data-testid="setup-structural-note"]')!.textContent).toContain(
+      'not an order',
+    );
+  });
+
+  it('keeps the scanner stop wording and no structural lines for setups without a stop source', () => {
+    const row = opportunityRow('OLD.TO');
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).toContain(
+      'Scanner Dynamic stop',
+    );
+    expect(el.querySelector('[data-testid="setup-stop-source"]')).toBeNull();
+    expect(el.querySelector('[data-testid="setup-structural-note"]')).toBeNull();
+  });
+
+  it('shows a rejected structural level without proposing a stop', () => {
+    const base = opportunityRow('REJ.TO');
+    const row = opportunityRow('REJ.TO', {
+      setup: {
+        ...base.setup,
+        kind: 'Unavailable',
+        stop: null,
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 99.5,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+        reasonCodes: ['StopOutsideVolatilityBand'],
+      },
+    });
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-structural-rejected"]')!.textContent).toContain(
+      'rejected',
+    );
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).not.toContain('Structural swing-low stop');
+  });
+
   it('uses the structural analysis currency and masks prices even when listing currency differs', () => {
     const row = opportunityRow('CDR.NE', {
       currency: 'CAD',

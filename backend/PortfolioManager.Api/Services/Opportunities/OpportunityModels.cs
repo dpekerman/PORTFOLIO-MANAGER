@@ -51,6 +51,8 @@ public static class OpportunityReasons
     public const string StopAtOrAboveEntry = "StopAtOrAboveEntry";
     public const string StopOutsideVolatilityBand = "StopOutsideVolatilityBand";
     public const string NoStructuralTarget = "NoStructuralTarget";
+    /// <summary>Swing structural-stop policy: no confirmed, unbroken, same-currency swing low was available to propose a stop.</summary>
+    public const string StructuralStopUnavailable = "StructuralStopUnavailable";
     public const string NoEntryPrice = "NoEntryPrice";
     public const string StaleScan = "StaleScan";
     public const string NoScan = "NoScan";
@@ -118,6 +120,19 @@ public sealed record SectorRelativeResult(
 
 public enum SetupKind { ValidCandidate, NotActionable, Unavailable }
 
+public static class SwingStopSources
+{
+    public const string StagedRsi = "Staged RSI";
+    public const string StructuralSwingLow = "Structural Swing Low";
+    public const string PolicyVersion = "pm029-swing-structural-stop-v1";
+}
+
+/// <summary>
+/// Confirmed, unbroken swing-low support already computed once per evaluation from the verified structural history
+/// (<see cref="SetupQualityCalculator.ConfirmStructure"/>). A null <see cref="SupportLevel"/> means no defensible structural invalidation exists.
+/// </summary>
+public sealed record StructuralStopEvidence(decimal? SupportLevel, DateOnly? SupportSession, string? Currency);
+
 public sealed record TradeSetupResult(
     SetupKind Kind,
     decimal? Entry,
@@ -129,7 +144,10 @@ public sealed record TradeSetupResult(
     decimal? RewardPct,
     decimal? StopDistanceAtr,
     string? Currency,
-    IReadOnlyList<string> ReasonCodes)
+    IReadOnlyList<string> ReasonCodes,
+    string? StopSource = null,
+    decimal? StructuralLevel = null,
+    string? PolicyVersion = null)
 {
     /// <summary>A geometrically valid candidate (valid or not actionable) independent of Swing technical scoring.</summary>
     public bool IsScorable => Kind is SetupKind.ValidCandidate or SetupKind.NotActionable;

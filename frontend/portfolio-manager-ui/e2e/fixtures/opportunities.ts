@@ -296,7 +296,12 @@ export function opportunityRows(): OpportunityRow[] {
       swing: score({ score: 34, band: 'Weak' }),
       strategic: score({ score: 47, band: 'Caution' }),
       sectorHeat: heat(-6.1, 'Negative', 3, 'XEG.TO'),
-      setup: setupFor(63.4, 59.596, 76.08),
+      setup: {
+        ...setupFor(63.4, 59.596, 76.08),
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 59.596,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+      },
       risk: { category: 'High', riskToStopPct: 6.0, atrPct: 2.5, hardStructuralNegative: true, basis: 'Scanner' },
       fit: eligibleFit,
     }),

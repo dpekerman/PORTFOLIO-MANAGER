@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PortfolioManager.Api.Data;
@@ -570,5 +571,36 @@ public sealed class Pm029OpportunityServiceTests
         var fitAfter = after.Rows.Single(r => r.Symbol == "BBB.TO").Fit;
         Assert.NotNull(fitBefore.WeightPct);
         Assert.True(fitAfter.WeightPct < fitBefore.WeightPct, $"weight {fitBefore.WeightPct} → {fitAfter.WeightPct}");
+    }
+
+    [Fact]
+    public async Task SwingStructuralStopPolicy_OnlyEnrichesTheSetup_AndNeverChangesDecisionsScoresRiskOrProtectiveStops()
+    {
+        var f = await SetUpAsync();
+        var off = await f.Service.RefreshAsync("u");
+        var plansBefore = await f.Db.RiskPlans.AsNoTracking().OrderBy(p => p.Symbol).Select(p => new { p.Symbol, p.PlannedStopPrice }).ToListAsync();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [OpportunityService.SwingStructuralStopSetting] = "true" }).Build();
+        var enabled = new OpportunityService(f.Db, f.FinalActions, f.Market, new Resolver(), null!, null!,
+            NullLogger<OpportunityService>.Instance, configuration);
+
+        var on = await enabled.RefreshAsync("u");
+
+        foreach (var before in off.Rows)
+        {
+            var after = on.Rows.Single(r => r.Symbol == before.Symbol);
+            Assert.Equal(JsonSerializer.Serialize(before.CandidateActions), JsonSerializer.Serialize(after.CandidateActions));
+            Assert.Equal(JsonSerializer.Serialize(before.FinalAction), JsonSerializer.Serialize(after.FinalAction));
+            Assert.Equal(JsonSerializer.Serialize(before.Swing), JsonSerializer.Serialize(after.Swing));
+            Assert.Equal(JsonSerializer.Serialize(before.Strategic), JsonSerializer.Serialize(after.Strategic));
+            Assert.Equal(JsonSerializer.Serialize(before.Risk), JsonSerializer.Serialize(after.Risk));
+            Assert.Equal(JsonSerializer.Serialize(before.StrategicSetupQuality! with { EvidenceAsOfUtc = null }),
+                JsonSerializer.Serialize(after.StrategicSetupQuality! with { EvidenceAsOfUtc = null }));
+            Assert.Null(before.Setup.StopSource);
+            // A staged RSI stop is never changed by the policy.
+            if (before.Setup.Stop is not null) Assert.Equal(before.Setup.Stop, after.Setup.Stop);
+        }
+        var plansAfter = await f.Db.RiskPlans.AsNoTracking().OrderBy(p => p.Symbol).Select(p => new { p.Symbol, p.PlannedStopPrice }).ToListAsync();
+        Assert.Equal(JsonSerializer.Serialize(plansBefore), JsonSerializer.Serialize(plansAfter));
     }
 }

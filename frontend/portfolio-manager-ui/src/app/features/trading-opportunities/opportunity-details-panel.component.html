@@ -310,7 +310,11 @@
                       <strong>{{ money(s.entry, s.currency) }}</strong>
                     </div>
                     <div class="setup-value">
-                      <span class="setup-label">Scanner Dynamic stop</span>
+                      <span class="setup-label">{{
+                        s.stopSource === 'Structural Swing Low'
+                          ? 'Structural swing-low stop (proposed)'
+                          : 'Scanner Dynamic stop'
+                      }}</span>
                       <strong>{{ money(s.stop, s.currency) }}</strong>
                     </div>
                     <div class="setup-value">
@@ -362,6 +366,20 @@
                       <dd>{{ pct(s.rewardPct) }}</dd>
                       <dt>Stop distance</dt>
                       <dd>{{ num(s.stopDistanceAtr, 2) }} ATR</dd>
+                      @if (s.stopSource) {
+                        <dt>Stop source</dt>
+                        <dd data-testid="setup-stop-source">{{ s.stopSource }}</dd>
+                      }
+                      @if (s.structuralLevel !== null && s.structuralLevel !== undefined) {
+                        <dt>Structural invalidation</dt>
+                        <dd data-testid="setup-structural-level">
+                          {{ money(s.structuralLevel, s.currency) }}
+                        </dd>
+                      }
+                      @if (s.policyVersion) {
+                        <dt>Stop policy</dt>
+                        <dd>{{ s.policyVersion }}</dd>
+                      }
                       <dt>Currency</dt>
                       <dd>{{ s.currency ?? '—' }}</dd>
                       <dt>Target quality</dt>
@@ -376,8 +394,28 @@
                     }
                   </ul>
                 }
+                @if (
+                  s.kind === 'Unavailable' &&
+                  s.stopSource === 'Structural Swing Low' &&
+                  s.structuralLevel !== null &&
+                  s.structuralLevel !== undefined
+                ) {
+                  <p class="note" data-testid="setup-structural-rejected">
+                    The confirmed swing low at {{ money(s.structuralLevel, s.currency) }} was
+                    evaluated as the stop and rejected, so no stop is proposed.
+                  </p>
+                }
+                @if (s.policyVersion) {
+                  <p class="note" data-testid="setup-structural-note">
+                    With no staged RSI stop, the stop proposed for evaluation is the nearest
+                    confirmed, unbroken swing low below entry. It is an invalidation level, not an
+                    order: a stop placed exactly at support can be triggered by ordinary price
+                    fluctuation and may fill below the level when the price gaps through it.
+                  </p>
+                }
                 <p class="note">
-                  The candidate stop is the scanner DynamicStopLoss. The target is the nearest
+                  The candidate stop is the scanner DynamicStopLoss (or, only when none exists and
+                  the structural-stop policy is on, the confirmed swing low shown above). The target is the nearest
                   eligible scanner structural level (channel rail, open gap, or 52-week high) in the
                   analysis security's reported currency, as of the scan. The selected reference
                   level is used without additional target adjustment; target quality is not
