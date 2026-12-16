@@ -151,9 +151,10 @@ public sealed class DashboardService(
             .ToList();
 
         // ── Sector allocation vs targets ────────────────────────────────────────
-        var sectorTargets = await db.AllocationSectorTargets
-            .AsNoTracking()
-            .ToDictionaryAsync(t => t.Sector, t => t.TargetPct, StringComparer.OrdinalIgnoreCase, ct);
+        var sectorTargetRows = await db.AllocationSectorTargets.AsNoTracking().ToListAsync(ct);
+        var sectorTargets = sectorTargetRows
+            .GroupBy(t => t.Sector, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().TargetPct, StringComparer.OrdinalIgnoreCase);
         // Stocks + cash only; exclude Options-role items (manual positions classified as options)
         var sectorItems = portfolio
             .Where(s => s.Quote is not null
@@ -162,21 +163,7 @@ public sealed class DashboardService(
         var stocksValue = sectorItems.Sum(s => s.Quote!.CurrentPrice * s.Item.Shares);
         // Denominator = stocks only, matching the Allocation page anchor
         var portfolioTotal = stocksValue;
-        var allocation = sectorItems
-            .GroupBy(s => string.IsNullOrWhiteSpace(s.Item.Sector) ? "Unclassified" : s.Item.Sector)
-            .Select(group =>
-            {
-                var value = group.Sum(s => s.Quote!.CurrentPrice * s.Item.Shares);
-                var pct   = Percent(value, portfolioTotal);
-                sectorTargets.TryGetValue(group.Key, out var target);
-                var delta  = pct - target;
-                var status = target == 0m ? "no-target"
-                           : Math.Abs(delta) <= 2m  ? "good"
-                           : Math.Abs(delta) <= 5m  ? (delta > 0 ? "watch-over" : "watch-under")
-                           :                          (delta > 0 ? "over"        : "under");
-                return new DashboardAllocation(group.Key, value, pct, target, Math.Round(delta, 2), status);
-            })
-            .ToList();
+        var allocation = BuildSectorAllocation(sectorItems, sectorTargetRows);
 
         // Add Cash row — % of (stocks + cash) so it sums naturally alongside sector rows
         if (liveCashValue > 0m)
@@ -345,6 +332,36 @@ public sealed class DashboardService(
         }
         await db.SaveChangesAsync(ct);
         return response;
+    }
+
+    /// <summary>
+    /// Sector rows vs configured targets. Labels that denote the same configured sector (for example "Basic Materials" and "Materials")
+    /// share one row under the target's own name, each holding counted once; unmatched labels keep their own row.
+    /// </summary>
+    internal static List<DashboardAllocation> BuildSectorAllocation(
+        IEnumerable<PortfolioSummaryDto> sectorItems, IReadOnlyList<AllocationSectorTarget> targetRows)
+    {
+        var items = sectorItems.ToList();
+        var targets = targetRows
+            .GroupBy(t => t.Sector, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().TargetPct, StringComparer.OrdinalIgnoreCase);
+        var portfolioTotal = items.Sum(s => s.Quote!.CurrentPrice * s.Item.Shares);
+        return items
+            .GroupBy(s => string.IsNullOrWhiteSpace(s.Item.Sector) ? "Unclassified"
+                : FinalAction.AllocationSectorEvidence.Canonical(s.Item.Sector, targetRows), StringComparer.OrdinalIgnoreCase)
+            .Select(group =>
+            {
+                var value = group.Sum(s => s.Quote!.CurrentPrice * s.Item.Shares);
+                var pct   = Percent(value, portfolioTotal);
+                targets.TryGetValue(group.Key, out var target);
+                var delta  = pct - target;
+                var status = target == 0m ? "no-target"
+                           : Math.Abs(delta) <= 2m  ? "good"
+                           : Math.Abs(delta) <= 5m  ? (delta > 0 ? "watch-over" : "watch-under")
+                           :                          (delta > 0 ? "over"        : "under");
+                return new DashboardAllocation(group.Key, value, pct, target, Math.Round(delta, 2), status);
+            })
+            .ToList();
     }
 
     private static decimal Percent(decimal change, decimal? baseValue)

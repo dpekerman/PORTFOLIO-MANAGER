@@ -75,6 +75,11 @@
           @if (c.evaluationState) {
             <span class="fa-state">{{ stateLabel(c.evaluationState) }}</span>
           }
+          @if (c.category === 'Entry') {
+            <span class="fa-state" data-testid="candidate-setup-quality"
+              >Setup Quality: {{ setupQualityStatus(c.role) }}</span
+            >
+          }
           @if (c.role === perspective() && c.reason) {
             <p class="fa-reason">{{ c.reason }}</p>
           }
@@ -85,9 +90,21 @@
           candidate.</span
         >
       }
-      <p class="fa-reason">
+      @if (protectiveHolding(); as protective) {
+        @if (candidates().some((c) => c.category === 'Entry')) {
+          <p class="fa-reason" data-testid="candidate-protective-holding">
+            You hold this security and its Holding Action is "{{ protective }}". That protective action stands: the entry
+            candidate above is a hypothetical separate new position and does not override it.
+          </p>
+        }
+      }
+      <p class="fa-reason" data-testid="candidate-provenance">
         A candidate is a possible new, separate position. It never changes an existing holding and
-        is not tracked in the Signal Tracker.
+        is not tracked in the Signal Tracker. It is the end-of-day evaluation of the session
+        {{ r()?.freshness?.dataAsOfDate ?? 'unknown' }} and does not change intraday. An entry
+        candidate is not an order, and Setup Quality is advisory: it neither approves nor blocks it. A technical stop is
+        evidence; a valid setup also passes the ATR, risk and reward/risk checks; Swing entry readiness is this Candidate Action;
+        only FINAL ACTION authorizes a recommendation.
       </p>
     </div>
 

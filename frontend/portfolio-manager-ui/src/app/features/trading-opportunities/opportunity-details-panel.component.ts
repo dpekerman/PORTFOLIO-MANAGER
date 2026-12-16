@@ -112,6 +112,22 @@ export class OpportunityDetailsPanelComponent implements AfterViewInit {
     return this.perspective() === 'Swing' ? [c.swing, c.strategic] : [c.strategic, c.swing];
   });
   protected readonly fit = (row: OpportunityRow) => fitFor(row, this.perspective());
+  /** The protective Holding Action (exit, trim or stop review) of a held security, which a hypothetical new-entry candidate never overrides. */
+  protected readonly protectiveHolding = computed(() => {
+    const row = this.r();
+    if (!row?.owned) return null;
+    const protective = (id: string | null | undefined, category: string | null | undefined) =>
+      id !== 'TRIM/EXIT WATCH' && (category === 'TrimExit' || id === 'REVIEW STOP BREACH');
+    const single = row.finalAction;
+    if (single.kind === 'Single' && protective(single.finalActionId, single.category)) return single.label;
+    return (
+      this.decisions().find((d) => d.source === 'Portfolio' && protective(d.finalActionId, d.category))?.finalAction ?? null
+    );
+  });
+  protected setupQualityStatus(role: string): string {
+    const quality = role === 'Strategic' ? this.r()?.strategicSetupQuality : this.r()?.setupQuality;
+    return quality?.status ?? 'Unavailable';
+  }
   protected readonly intradayRoles = computed(() => {
     const result = this.intraday();
     if (!result) return [];

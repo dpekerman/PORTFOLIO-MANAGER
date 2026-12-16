@@ -335,7 +335,7 @@ public sealed class OpportunityService(
             plans[m.Symbol] = new RowPlan(m, scan, value, lots, classification, analysisTicker, exchange, mapping,
                 TradingCalendar.LastCompletedSession(nowUtc, exchange),
                 ResolveInstrumentType(scan, listingQuote?.InstrumentType),
-                listingQuote?.CompanyName, usProxy);
+                listingQuote?.CompanyName, usProxy, providerSector);
         }
         var historySymbols = plans.Values.Where(p => p.Scan is not null)
             .SelectMany(p => p.Mapping is null ? new[] { p.AnalysisTicker } : new[] { p.AnalysisTicker, p.Mapping.BenchmarkSymbol })
@@ -418,14 +418,19 @@ public sealed class OpportunityService(
     private static OpportunityCandidateDto BuildCandidate(
         RowPlan p, string role, IReadOnlyDictionary<string, ValueScreenerResult> valueByTicker, FinalActionPortfolioBasis basis, DateTime nowUtc)
     {
-        var decision = FinalActionService.EvaluateCandidate(p.Member.Symbol, role, p.Scan, valueByTicker, basis, nowUtc);
-        var exposure = FinalActionService.CandidateExposureFor(p.Member.Symbol, role, p.Classification.Sector ?? p.Scan?.Sector, basis);
+        // The sector Portfolio Fit uses is also the sector the ADD gate uses, so the two can never disagree about a sector limit.
+        // For a security that is not held it is first matched to the portfolio's own sector targets (ETFs/funds stay exempt).
+        var owned = basis.OpenHoldings.Any(h => string.Equals(h.Item.Symbol, p.Member.Symbol, StringComparison.OrdinalIgnoreCase));
+        var sector = p.Classification.Sector ?? p.ProviderSector ?? p.Scan?.Sector;
+        var fitSector = owned ? sector : FinalActionService.ResolveNewPositionSector(sector, null, basis.SectorTargets).Sector;
+        var decision = FinalActionService.EvaluateCandidate(p.Member.Symbol, role, p.Scan, valueByTicker, basis, nowUtc, sector);
+        var exposure = FinalActionService.CandidateExposureFor(p.Member.Symbol, role, fitSector, basis);
         var fit = PortfolioFitCalculator.Evaluate(new FitInput(exposure.Owned, exposure.AllocationReliable, exposure.PositionSizePct,
             exposure.PositionLimitPct, exposure.RolePolicyAmbiguous, exposure.SectorKnown, exposure.SectorPct, exposure.SectorTargetPct));
         var fitDto = new OpportunityFitDto(fit.Status.ToString(), fit.ReasonCodes, fit.WeightPct, fit.PositionLimitPct, fit.PositionHeadroomPct,
             fit.SectorWeightPct, fit.SectorTargetPct, fit.SectorHeadroomPct);
-        // Missing or unreliable allocation evidence must never read as an actionable entry.
-        var actionable = decision.IsActionable && fit.Status != FitStatus.Unavailable;
+        // Missing or unreliable allocation evidence, or a Portfolio Fit that forbids adding, must never read as an actionable entry.
+        var actionable = decision.IsActionable && fit.Status is not (FitStatus.Unavailable or FitStatus.NoAdd);
         return new OpportunityCandidateDto(role, decision.FinalAction, decision.FinalActionId, decision.Category, decision.FinalActionClass,
             actionable, decision.EvaluationState, decision.EvidenceHealth, decision.Reason, decision.ReasonCodes ?? [], fitDto);
     }
@@ -442,7 +447,8 @@ public sealed class OpportunityService(
         DateOnly ExpectedSession,
         string? InstrumentType,
         string? ListingCompanyName,
-        bool BenchmarkIsUsProxy = false);
+        bool BenchmarkIsUsProxy = false,
+        string? ProviderSector = null);
 
     // ── Row mapping ───────────────────────────────────────────────────────────
 

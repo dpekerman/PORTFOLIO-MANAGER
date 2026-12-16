@@ -114,6 +114,46 @@ public class PortfolioActionScoreServiceTests
         Assert.Equal(10.0m, row.FundamentalScore);
     }
 
+    [Fact]
+    public async Task GetScoresAsync_EquivalentSectorLabels_GiveIdenticalPortfolioNeedAndAllocationStatus()
+    {
+        await using var db = CreateDb();
+        db.AllocationSectorTargets.Add(new AllocationSectorTarget { Sector = "Materials", TargetPct = 10m });
+        foreach (var symbol in new[] { "NEEDA", "NEEDB" })
+            db.WatchlistItems.Add(new WatchlistItem { Symbol = symbol, Role = "Strategic", WatchlistTier = "Active", UserId = UserId });
+        db.ValueScreenerSnapshots.Add(new ValueScreenerSnapshot
+        {
+            Origin = "Watchlist",
+            RunAt = DateTime.UtcNow,
+            ResultsJson = JsonSerializer.Serialize(new List<ValueScreenerResult>
+            {
+                new() { Symbol = "NEEDA", Sector = "Basic Materials", Score = 4m },
+                new() { Symbol = "NEEDB", Sector = "Materials", Score = 4m },
+            }, JsonOpts),
+        });
+        // Half the portfolio is materials, split across both labels (counted once each): far above its 10 % target.
+        db.PortfolioSnapshots.Add(new PortfolioSnapshot
+        {
+            UserId = UserId,
+            SnapshotJson = JsonSerializer.Serialize(new List<PortfolioSummaryDto>
+            {
+                new(Item(1, "H1", null) with { Sector = "Basic Materials", Shares = 25m }, Quote("H1", 100m)),
+                new(Item(2, "H2", null) with { Sector = "Materials", Shares = 25m }, Quote("H2", 100m)),
+                new(Item(3, "H3", null) with { Sector = "Healthcare", Shares = 50m }, Quote("H3", 100m)),
+            }, JsonOpts),
+        });
+        await db.SaveChangesAsync();
+
+        var scores = await new PortfolioActionScoreService(db).GetScoresAsync(UserId);
+
+        var a = scores.Single(s => s.Symbol == "NEEDA");
+        var b = scores.Single(s => s.Symbol == "NEEDB");
+        Assert.Equal(0m, a.PortfolioNeedScore);
+        Assert.Equal(a.PortfolioNeedScore, b.PortfolioNeedScore);
+        Assert.Equal("over", a.AllocationStatus);
+        Assert.Equal(a.AllocationStatus, b.AllocationStatus);
+    }
+
     private static AppDbContext CreateDb() => new(new DbContextOptionsBuilder<AppDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString())
         .Options);

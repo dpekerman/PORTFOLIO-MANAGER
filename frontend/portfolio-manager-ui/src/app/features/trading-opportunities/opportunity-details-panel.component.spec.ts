@@ -59,6 +59,69 @@ function render(
 }
 
 describe('OpportunityDetailsPanelComponent', () => {
+  it('shows the Setup Quality and the EOD session beside an entry candidate, and neither for advisory candidates', () => {
+    const entry = opportunityRow('ENT.TO', {
+      candidateActions: candidateActions({ label: 'STARTER ENTRY', category: 'Entry' }, { label: 'BUY WATCH', category: 'Advisory' }),
+      setupQuality: setupQualityFixture({ status: 'Poor' }),
+      strategicSetupQuality: setupQualityFixture({ status: 'Caution' }),
+    });
+    const { el } = render(entry, opportunityDetail(entry));
+    const qualities = Array.from(el.querySelectorAll('[data-testid="candidate-setup-quality"]')).map((e) => e.textContent!.trim());
+    expect(qualities).toEqual(['Setup Quality: Poor']);
+    const note = el.querySelector('[data-testid="candidate-provenance"]')!.textContent!;
+    expect(note).toContain('end-of-day evaluation of the session');
+    expect(note).toContain('is not an order');
+    expect(note).toContain('Setup Quality is advisory');
+  });
+
+  it('keeps a protective Holding Action visible beside an entry candidate and never overrides it', () => {
+    const base = opportunityRow('HLD.TO');
+    const protectiveRow = (id: string, category: string, label: string) =>
+      opportunityRow('HLD.TO', {
+        owned: true,
+        roles: ['Swing'],
+        candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+        finalAction: { ...base.finalAction, label, finalActionId: id, category, isActionable: true },
+      });
+
+    for (const [id, category, label] of [
+      ['CONSIDER PARTIAL TRIM', 'TrimExit', 'Consider Partial Trim'],
+      ['REVIEW STOP BREACH', 'Advisory', 'Review Stop Breach'],
+    ]) {
+      const row = protectiveRow(id, category, label);
+      TestBed.resetTestingModule();
+      const { el } = render(row, opportunityDetail(row));
+      const note = el.querySelector('[data-testid="candidate-protective-holding"]')!.textContent!;
+      expect(note).toContain(`"${label}"`);
+      expect(note).toContain('does not override it');
+      // The Holding Action itself is untouched.
+      expect(el.querySelector('[data-testid="details-final-action"]')!.textContent).toContain(label);
+    }
+  });
+
+  it('shows no protective-holding note for passive holdings, unheld securities, or advisory-only candidates', () => {
+    const base = opportunityRow('HLD.TO');
+    const passive = opportunityRow('HLD.TO', {
+      owned: true,
+      candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+      finalAction: { ...base.finalAction, label: 'Trim / Exit Watch', finalActionId: 'TRIM/EXIT WATCH', category: 'TrimExit' },
+    });
+    const unheld = opportunityRow('NEW.TO', {
+      owned: false,
+      candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+    });
+    const advisoryOnly = opportunityRow('ADV.TO', {
+      owned: true,
+      candidateActions: candidateActions({ label: 'WATCH', category: 'Advisory' }, { label: 'AVOID', category: 'Advisory' }),
+      finalAction: { ...base.finalAction, label: 'Consider Partial Trim', finalActionId: 'CONSIDER PARTIAL TRIM', category: 'TrimExit' },
+    });
+    for (const row of [passive, unheld, advisoryOnly]) {
+      TestBed.resetTestingModule();
+      const { el } = render(row, opportunityDetail(row));
+      expect(el.querySelector('[data-testid="candidate-protective-holding"]')).toBeNull();
+    }
+  });
+
   it('shows "Not an entry" for a non-entry candidate while the underlying status stays N/A', () => {
     const row = opportunityRow('NOE.TO', {
       candidateActions: candidateActions(

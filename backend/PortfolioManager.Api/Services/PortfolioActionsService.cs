@@ -53,7 +53,7 @@ public sealed class PortfolioActionsService(AppDbContext db, IFinalActionService
             .Sum(p => MarketValue(p));
         var sectorActuals = portfolio
             .Where(p => !IsClose(p.Item.TransactionType))
-            .GroupBy(p => p.Item.Sector ?? "", StringComparer.OrdinalIgnoreCase)
+            .GroupBy(p => FinalAction.AllocationSectorEvidence.Canonical(p.Item.Sector, sectorTargets), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key,
                 g => totalValue > 0 ? g.Sum(p => MarketValue(p)) / totalValue * 100m : 0m,
                 StringComparer.OrdinalIgnoreCase);
@@ -259,10 +259,11 @@ public sealed class PortfolioActionsService(AppDbContext db, IFinalActionService
         List<AllocationSectorTarget> targets)
     {
         if (string.IsNullOrEmpty(sector)) return "";
+        var key = FinalAction.AllocationSectorEvidence.Canonical(sector, targets);
         var target = targets.FirstOrDefault(t =>
-            string.Equals(t.Sector, sector, StringComparison.OrdinalIgnoreCase));
+            string.Equals(t.Sector, key, StringComparison.OrdinalIgnoreCase));
         if (target is null) return "";
-        actuals.TryGetValue(sector, out var actual);
+        actuals.TryGetValue(key, out var actual);
         var delta = actual - target.TargetPct;
         return delta > 2m ? "over" : delta < -2m ? "under" : "on-target";
     }
