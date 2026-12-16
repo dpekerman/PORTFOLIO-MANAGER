@@ -2024,6 +2024,17 @@ export interface SignalContext {
   reason?: string;
   indicators?: string[];
   conflicts?: string[];
+  /** RSI-DIV-1 divergence evidence (Backlog #6): written once at capture, never rewritten. */
+  policy?: string;
+  technicalDirection?: string;
+  pivot1?: { date?: string; close?: number; rsi?: number };
+  pivot2?: { date?: string; close?: number; rsi?: number };
+  separation?: number;
+  priceDiffPct?: number;
+  rsiDiff?: number;
+  captureTiming?: string;
+  captureLagSessions?: number;
+  evidenceHealth?: string;
   score?: {
     total?: number;
     portfolioNeed?: number;

@@ -1,4 +1,5 @@
 ﻿import { isoDate } from './factories';
+import { rsiDetailContext } from './rsi-divergence';
 
 const horizon = (pct: number | null, daysAgo: number, status = 'Complete') => ({
   pct,
@@ -336,11 +337,14 @@ export function signalDetail(row: Row) {
   return {
     row,
     capturedAtUtc: `${row['signalDate']}T21:05:00Z`,
-    ruleVersion: 'priority-score-v1',
+    ruleVersion: String(row['signalType'] ?? '').startsWith('TE:RSI_') ? 'RSI-DIV-1' : 'priority-score-v1',
     note: row['hasNote'] ? 'Followed the score' : null,
     myActionUpdatedUtc: null,
-    episodeEndedDate: null,
-    context: row['recordKind'] === 'TechnicalEvent'
+    episodeEndedDate: String(row['signalType'] ?? '').startsWith('TE:RSI_') && row['status'] !== 'Active'
+      ? (row['status'] === 'Expired' ? '2026-11-18' : '2026-12-01') : null,
+    context: String(row['signalType'] ?? '').startsWith('TE:RSI_')
+      ? rsiDetailContext(row)
+      : row['recordKind'] === 'TechnicalEvent'
       ? {
           observedSession: row['confirmedSessionDate'],
           status: 'BearishTrendDamage',

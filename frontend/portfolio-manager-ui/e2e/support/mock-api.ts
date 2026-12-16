@@ -65,6 +65,7 @@ import {
   opportunityState,
   resetOpportunities,
 } from '../fixtures/opportunities';
+import { resetRsi, rsiResponse } from '../fixtures/rsi-divergence';
 
 /** Applies the server-side filters the real endpoint supports (enough for the e2e scenarios). */
 function filterSignalRows(q: URLSearchParams) {
@@ -456,6 +457,8 @@ on('POST', /^\/api\/portfoliovaluehistory\/backfill$/, () => []);
 // â”€â”€ Fire-and-forget writes the pages issue on load â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Portfolio publishes its computed Final Actions on every recompute; preferences write through.
 on('PATCH', /^\/api\/portfolio\/final-actions$/, () => NO_CONTENT);
+// RSI divergence evidence (Backlog #6): disabled unless a spec enables it, like RsiDivergence:PublishEnabled=false.
+get(/^\/api\/rsi-divergence\/evidence$/, (r) => rsiResponse(r.query));
 on('PUT', /^\/api\/users\/preferences\/.+$/, () => NO_CONTENT);
 
 /**
@@ -491,6 +494,7 @@ export async function installApiMocks(page: Page): Promise<ApiMocks> {
   resetSignalsAudit();
   resetSwing();
   resetOpportunities();
+  resetRsi();
 
   await page.route(
     (url) => url.pathname.startsWith('/api/') && url.hostname === 'localhost',

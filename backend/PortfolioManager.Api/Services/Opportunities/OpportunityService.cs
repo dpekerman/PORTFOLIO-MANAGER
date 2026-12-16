@@ -41,7 +41,8 @@ public sealed class OpportunityService(
     ValueScreenerService valueScreener,
     ValueScreenerPersistenceService valuePersistence,
     ILogger<OpportunityService> logger,
-    IConfiguration? configuration = null) : IOpportunityService
+    IConfiguration? configuration = null,
+    IRsiDivergenceEvidenceService? divergence = null) : IOpportunityService
 {
     public const string IndexCode = "TSX60";
     public const string SourceWatchlist = "Watchlist";
@@ -90,7 +91,24 @@ public sealed class OpportunityService(
             session < TradingCalendar.LastCompletedSession(DateTime.UtcNow, MarketExchange.Tsx),
             portfolioSnapshot?.UpdatedAt is { } now && payload.PortfolioUpdatedAtUtc is { } then ? now > then : portfolioSnapshot is not null && payload.PortfolioUpdatedAtUtc is null,
             inFlight,
-            payload.Records.Select(r => ProjectListingName(r.Row, listingNames)).ToList());
+            await WithDivergenceAsync(userId, payload.Records.Select(r => ProjectListingName(r.Row, listingNames)).ToList(), ct));
+    }
+
+    /// <summary>Attaches the shared RSI divergence evidence to each row. Read-only; a failure leaves the rows unchanged.</summary>
+    private async Task<List<OpportunityRowDto>> WithDivergenceAsync(string userId, List<OpportunityRowDto> rows, CancellationToken ct)
+    {
+        if (divergence is null || !divergence.Enabled || rows.Count == 0) return rows;
+        try
+        {
+            var evidence = (await divergence.GetAsync(userId, rows.Select(r => r.Symbol).ToList(), ct)).Items
+                .ToDictionary(i => i.Symbol, StringComparer.OrdinalIgnoreCase);
+            return rows.Select(r => evidence.TryGetValue(r.Symbol, out var e) ? r with { RsiDivergence = e } : r).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "[Opportunities] RSI divergence evidence unavailable; rows are shown without it.");
+            return rows;
+        }
     }
 
     public async Task<IReadOnlyList<OpportunityScanHistoryDto>> GetHistoryAsync(string userId, CancellationToken ct = default)
@@ -167,7 +185,8 @@ public sealed class OpportunityService(
         if (record is null) return null;
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
-        return record with { SnapshotId = snap.Id, Row = ProjectListingName(record.Row, listingNames) };
+        var projected = (await WithDivergenceAsync(userId, [ProjectListingName(record.Row, listingNames)], ct))[0];
+        return record with { SnapshotId = snap.Id, Row = projected };
     }
 
     // ── Refresh ───────────────────────────────────────────────────────────────

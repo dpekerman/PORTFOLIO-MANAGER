@@ -810,6 +810,7 @@ public sealed class RsiScannerService : IRsiScannerService
                 Volume = todayVol,
                 VolumeRatio = Math.Round(volRatio, 2),
                 TradingDate = DateOnly.FromDateTime(candles[^1].Date),
+                DailyCloseHistory = candles.Select(c => new DivergenceBar(DateOnly.FromDateTime(c.Date), c.Close)).ToList(),
                 VolumeProjection = Math.Round(ProjectIntradayVolume(todayVol), 0),
                 StochasticK = Math.Round(stochK, 1),
                 StochasticD = Math.Round(stochD, 1),
@@ -993,7 +994,7 @@ public sealed class RsiScannerService : IRsiScannerService
 
     // ── RSI full series (Wilder's smoothed method) ───────────────────────────
     /// <summary>Returns the complete RSI series for use in further calculations (e.g. RSI Signal EMA).</summary>
-    private static List<decimal> CalculateRsiSeries(List<decimal> closes, int period)
+    internal static List<decimal> CalculateRsiSeries(List<decimal> closes, int period)
     {
         var result = new List<decimal>();
         if (closes.Count < period + 1) return result;
@@ -1083,7 +1084,7 @@ public sealed class RsiScannerService : IRsiScannerService
         return (values[^1], values.Count >= 3 ? values.TakeLast(3).Average() : values.Average());
     }
 
-    private static string DetectRsiDivergence(
+    internal static string DetectRsiDivergence(
         List<decimal> closes, List<decimal> rsiSeries, List<decimal> highs, List<decimal> lows,
         int minBars = 20, int maxBars = 60)
     {

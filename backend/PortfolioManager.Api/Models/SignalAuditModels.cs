@@ -224,18 +224,37 @@ public static class SignalTypeCatalog
     public const string TechnicalEventPrefix = "TE:";
     public const string BullishConfirmationKey = TechnicalEventPrefix + "BULLISH_CONFIRMATION";
     public const string BearishTrendDamageKey = TechnicalEventPrefix + "BEARISH_TREND_DAMAGE";
+    /// <summary>RSI-DIV-1 divergence Technical Events (Backlog #6). Objective technical direction only; never an order intent.</summary>
+    public const string RsiBullishDivergenceKey = TechnicalEventPrefix + "RSI_BULLISH_DIVERGENCE";
+    public const string RsiBearishDivergenceKey = TechnicalEventPrefix + "RSI_BEARISH_DIVERGENCE";
+
+    /// <summary>Rule versions that own Technical Event rows. A producer may only create, validate or close rows of its own types.</summary>
+    public const string TechStatusRuleVersion = "TECH-STATUS-1";
+    public const string RsiDivergenceRuleVersion = "RSI-DIV-1";
 
     // Direction describes the objective technical direction. It is never an order intent and is not used to score success.
     public static readonly SignalTypeDefinition BullishConfirmation = new(
         BullishConfirmationKey, "Bullish Confirmation", SignalCategories.Advisory, SignalDirections.Buy);
     public static readonly SignalTypeDefinition BearishTrendDamage = new(
         BearishTrendDamageKey, "Bearish / Trend Damage", SignalCategories.Advisory, SignalDirections.Sell);
+    public static readonly SignalTypeDefinition RsiBullishDivergence = new(
+        RsiBullishDivergenceKey, "RSI Bullish Divergence", SignalCategories.Advisory, SignalDirections.Buy);
+    public static readonly SignalTypeDefinition RsiBearishDivergence = new(
+        RsiBearishDivergenceKey, "RSI Bearish Divergence", SignalCategories.Advisory, SignalDirections.Sell);
 
-    public static IReadOnlyList<SignalTypeDefinition> TechnicalEvents { get; } = [BullishConfirmation, BearishTrendDamage];
+    public static IReadOnlyList<SignalTypeDefinition> TechnicalEvents { get; } =
+        [BullishConfirmation, BearishTrendDamage, RsiBullishDivergence, RsiBearishDivergence];
+
+    /// <summary>Types managed by the TECH-STATUS-1 producer.</summary>
+    public static bool IsTechStatusType(string key) => key is BullishConfirmationKey or BearishTrendDamageKey;
+
+    /// <summary>Types managed by the RSI-DIV-1 producer.</summary>
+    public static bool IsRsiDivergenceType(string key) => key is RsiBullishDivergenceKey or RsiBearishDivergenceKey;
 
     public static bool IsTechnicalEvent(string key) => key.StartsWith(TechnicalEventPrefix, StringComparison.Ordinal);
 
-    public static IReadOnlyList<SignalTypeDefinition> All { get; } = [PriorityCandidate, BullishConfirmation, BearishTrendDamage];
+    public static IReadOnlyList<SignalTypeDefinition> All { get; } =
+        [PriorityCandidate, BullishConfirmation, BearishTrendDamage, RsiBullishDivergence, RsiBearishDivergence];
 
     /// <summary>Prefix of Final Action signal types: <c>FA:&lt;canonical action id&gt;</c>.</summary>
     public const string FinalActionPrefix = "FA:";

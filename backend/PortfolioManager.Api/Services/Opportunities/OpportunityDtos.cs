@@ -148,7 +148,9 @@ public sealed record OpportunityRowDto(
     SetupQualityResult? StrategicSetupQuality = null,
     FibonacciSwingEvidence? FibonacciSwing = null,
     /// <summary>Null on snapshots stored before #25: the grid shows "Not evaluated — refresh".</summary>
-    OpportunityCandidateActionsDto? CandidateActions = null);
+    OpportunityCandidateActionsDto? CandidateActions = null,
+    /// <summary>RSI-DIV-1 technical evidence, attached at read time from stored Technical Events (never stored in the snapshot, never scored). Null when the feature is off.</summary>
+    RsiDivergenceEvidenceDto? RsiDivergence = null);
 
 /// <summary>"Your saved risk plan" — display only, never scored, in the trading-security currency.</summary>
 public sealed record SavedRiskPlanDto(

@@ -32,6 +32,8 @@ import {
 import { FinalActionResult } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { FinalActionBadgeComponent } from '../../shared/final-action-badge/final-action-badge.component';
+import { RsiDivergenceChipComponent } from '../../shared/rsi-divergence-chip/rsi-divergence-chip.component';
+import { rsiDivergenceLabel, rsiDivergenceReason } from '../../core/models/rsi-divergence.models';
 import { FinalActionDetailsDialogComponent } from '../../shared/final-action-details-dialog/final-action-details-dialog.component';
 import { stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
 import { ScoreHeatCellComponent } from './cells/score-heat-cell.component';
@@ -75,6 +77,7 @@ const SETUP_LABELS: Record<string, string> = {
     MatTabsModule,
     MatTooltipModule,
     FinalActionBadgeComponent,
+    RsiDivergenceChipComponent,
     ScoreHeatCellComponent,
     SectorHeatBadgeComponent,
   ],
@@ -89,6 +92,16 @@ export class OpportunityDetailsPanelComponent implements AfterViewInit {
       : fibonacciDetails(fib, (value) => this.demo.maskValue(value));
   };
   private readonly dialog = inject(MatDialog);
+
+  protected readonly divergenceLabel = rsiDivergenceLabel;
+  protected readonly divergenceReason = rsiDivergenceReason;
+  /** Pivot evidence line; prices follow the same demo-mode masking as the rest of the panel. */
+  protected pivotText(date: string | null, close: number | null, rsi: number | null): string {
+    if (!date) return '—';
+    const price = this.demo.isDemoMode() && this.demo.demoStyle() === 'blur' ? 'hidden'
+      : close === null ? 'n/a' : this.demo.maskValue(close).toFixed(2);
+    return `${date} · close ${price} · RSI ${rsi === null ? 'n/a' : rsi.toFixed(1)}`;
+  }
 
   readonly row = input<OpportunityRow | null>(null);
   readonly detail = input<OpportunityDetail | null>(null);

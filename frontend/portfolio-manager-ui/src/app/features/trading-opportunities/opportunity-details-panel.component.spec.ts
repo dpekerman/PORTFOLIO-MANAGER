@@ -44,6 +44,7 @@ function render(
         provide: DemoModeStore,
         useValue: {
           isDemoMode: signal(demo),
+          demoStyle: signal('fake'),
           maskValue: (v: number) => (demo ? v * 2 : v),
           maskPercent: (v: number) => v,
         },
@@ -426,5 +427,64 @@ describe('OpportunityDetailsPanelComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector<HTMLInputElement>('[data-testid="manual-r-entry"]')?.value).toBe('');
     expect(el.querySelector('[data-testid="manual-r-result"]')?.textContent).toContain('—');
+  });
+
+  describe('RSI divergence evidence (technical evidence only)', () => {
+    const evidence = (over: Partial<NonNullable<OpportunityRow['rsiDivergence']>> = {}): NonNullable<OpportunityRow['rsiDivergence']> => ({
+      symbol: 'ABC.TO',
+      status: 'BearishDivergence',
+      direction: 'Bearish',
+      eventId: 9,
+      ruleVersion: 'RSI-DIV-1',
+      confirmedSession: '2026-12-08',
+      pivot1Date: '2026-11-16',
+      pivot1Close: 69.34,
+      pivot1Rsi: 77.8,
+      pivot2Date: '2026-12-03',
+      pivot2Close: 71.86,
+      pivot2Rsi: 74.7,
+      endedSession: null,
+      statusReason: null,
+      capturedAtUtc: null,
+      lastValidatedAtUtc: null,
+      evidenceHealth: 'Fresh',
+      unavailableReason: null,
+      isActionable: false,
+      kind: 'TechnicalEvent',
+      ...over,
+    });
+
+    it('shows confirmation session, pivots, RSI values, health and rule version without any buy/sell wording', () => {
+      const row = opportunityRow('ABC.TO', { rsiDivergence: evidence() });
+      const { el } = render(row, opportunityDetail(row));
+      const section = el.querySelector('[data-testid="details-rsi-divergence"]')!;
+      expect(section.textContent).toContain('Bearish Divergence');
+      expect(el.querySelector('[data-testid="rsi-div-confirmed"]')?.textContent).toContain('2026-12-08');
+      expect(el.querySelector('[data-testid="rsi-div-pivot1"]')?.textContent).toContain('2026-11-16 · close 69.34 · RSI 77.8');
+      expect(el.querySelector('[data-testid="rsi-div-pivot2"]')?.textContent).toContain('RSI 74.7');
+      expect(section.textContent).toContain('RSI-DIV-1');
+      expect(section.textContent).toContain('not a recommendation');
+      expect(section.textContent).not.toMatch(/\b(buy now|sell now)\b/i);
+    });
+
+    it('explains an unavailable CDR instead of showing a divergence', () => {
+      const row = opportunityRow('ABC.TO', {
+        rsiDivergence: evidence({ status: 'Unavailable', direction: null, unavailableReason: 'UnderlyingMappingNotApproved', pivot1Date: null, pivot2Date: null }),
+      });
+      const { el } = render(row, opportunityDetail(row));
+      expect(el.querySelector('[data-testid="rsi-div-unavailable"]')?.textContent).toContain('underlying');
+    });
+
+    it('shows nothing at all when the row carries no evidence (feature off)', () => {
+      const row = opportunityRow('ABC.TO');
+      const { el } = render(row, opportunityDetail(row));
+      expect(el.querySelector('[data-testid="details-rsi-divergence"]')).toBeNull();
+    });
+
+    it('masks the pivot prices in demo mode', () => {
+      const row = opportunityRow('ABC.TO', { rsiDivergence: evidence() });
+      const { el } = render(row, opportunityDetail(row), true);
+      expect(el.querySelector('[data-testid="rsi-div-pivot1"]')?.textContent).toContain('close 138.68');
+    });
   });
 });

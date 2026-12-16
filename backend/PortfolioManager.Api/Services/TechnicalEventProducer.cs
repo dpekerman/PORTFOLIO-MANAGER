@@ -68,7 +68,9 @@ public sealed class TechnicalEventProducer(AppDbContext db, ILogger<TechnicalEve
                 .Where(h => h.UserId == userId && symbols.Contains(h.Symbol))
                 .ToListAsync(ct);
             var events = await db.SignalAuditEvents
-                .Where(e => e.UserId == userId && e.RecordKind == SignalRecordKinds.TechnicalEvent)
+                .Where(e => e.UserId == userId && e.RecordKind == SignalRecordKinds.TechnicalEvent
+                    // Producer ownership: only rows of this producer's own types are ever validated, replaced or closed here.
+                    && (e.SignalType == SignalTypeCatalog.BullishConfirmationKey || e.SignalType == SignalTypeCatalog.BearishTrendDamageKey))
                 .ToListAsync(ct);
 
             int created = 0, closed = 0, validated = 0, observed = 0;
@@ -139,7 +141,8 @@ public sealed class TechnicalEventProducer(AppDbContext db, ILogger<TechnicalEve
             {
                 // A concurrent writer stored the same observation or episode. Nothing partial is kept: the next pass re-derives it.
                 foreach (var entry in db.ChangeTracker.Entries()
-                             .Where(x => x.Entity is TechnicalStatusHistory || (x.Entity is SignalAuditEvent se && se.RecordKind == SignalRecordKinds.TechnicalEvent)).ToList())
+                             .Where(x => x.Entity is TechnicalStatusHistory || (x.Entity is SignalAuditEvent se && se.RecordKind == SignalRecordKinds.TechnicalEvent
+                                 && SignalTypeCatalog.IsTechStatusType(se.SignalType))).ToList())
                     entry.State = EntityState.Detached;
                 logger.LogWarning(ex, "[TechnicalEvents] Duplicate observation or episode detected; treated as already captured.");
                 return new TechnicalEventCaptureResult(0, 0, 0, 0, true, "Duplicate suppressed.");

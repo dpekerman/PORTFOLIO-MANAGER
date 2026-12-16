@@ -18,6 +18,7 @@ import { GridColumnStore } from '../../core/store/grid-column.store';
 import { GRID_REGISTRY } from '../../core/store/grid-registry';
 import { OpportunitySort } from '../../core/store/opportunities.store';
 import { FinalActionBadgeComponent } from '../../shared/final-action-badge/final-action-badge.component';
+import { RsiDivergenceChipComponent } from '../../shared/rsi-divergence-chip/rsi-divergence-chip.component';
 import { MobileTableControlsComponent } from '../../shared/responsive-table/mobile-table-controls.component';
 import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { ROW_SELECTION, RowSelectionDirective } from '../../shared/row-selection/row-selection.directive';
@@ -114,6 +115,7 @@ const FIT_LABELS: Record<string, string> = { Eligible: 'Eligible', Review: 'Revi
     ResponsiveTableDirective,
     MobileTableControlsComponent,
     FinalActionBadgeComponent,
+    RsiDivergenceChipComponent,
     ScoreHeatCellComponent,
     SectorHeatBadgeComponent,
   ],

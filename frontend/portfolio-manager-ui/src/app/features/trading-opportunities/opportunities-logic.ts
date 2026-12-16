@@ -12,6 +12,7 @@ import {
   SetupQuality,
 } from '../../core/models/opportunities.models';
 import { FinalActionResult, SharedTechnicalFacts, StockQuote } from '../../core/models/portfolio.models';
+import { rsiDivergenceLabel } from '../../core/models/rsi-divergence.models';
 import {
   OpportunitySort,
   OpportunityView,
@@ -927,6 +928,8 @@ export function columnValue(
       return candidateFor(row, perspective)?.label ?? null;
     case 'intradayStatus':
       return INTRADAY_RANK[intradayStatusFor(row, perspective, intraday)];
+    case 'rsiDivergence':
+      return row.rsiDivergence ? rsiDivergenceLabel(row.rsiDivergence) : null;
     case 'finalAction':
       return !row.owned || row.finalAction.kind === 'None' ? null : finalActionFilterLabel(row);
     case 'heldRole':
@@ -1320,6 +1323,9 @@ const EXPORT_COLUMNS: readonly OpportunityExportColumn[] = [
     (r) => (r.owned && r.finalAction.kind === 'None' ? null : finalActionFilterLabel(r)),
     'finalAction',
   ),
+  xcol('RSI Divergence', 'text', (r) => (r.rsiDivergence ? rsiDivergenceLabel(r.rsiDivergence) : null), 'rsiDivergence'),
+  xcol('RSI Divergence Confirmed Session', 'date', (r) => r.rsiDivergence?.confirmedSession ?? null, 'rsiDivergence'),
+  xcol('RSI Divergence Evidence Health', 'text', (r) => r.rsiDivergence?.evidenceHealth ?? null, 'rsiDivergence'),
   xcol(
     'Holding Action Decisions',
     'text',
