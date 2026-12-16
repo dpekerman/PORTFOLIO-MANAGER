@@ -6,6 +6,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -51,8 +52,10 @@ import {
 } from '../../core/store/account-types.store';
 import { GapStatus } from '../../core/services/decision-engine.service';
 import { FinalActionStore } from '../../core/store/final-action.store';
+import { RsiDivergenceStore } from '../../core/store/rsi-divergence.store';
 import { FinalActionDetailsDialogComponent } from '../../shared/final-action-details-dialog/final-action-details-dialog.component';
 import { FinalActionBadgeComponent } from '../../shared/final-action-badge/final-action-badge.component';
+import { RsiDivergenceChipComponent } from '../../shared/rsi-divergence-chip/rsi-divergence-chip.component';
 import { ForwardDividendCellComponent } from '../../shared/forward-dividend-cell/forward-dividend-cell.component';
 import { forwardSortValue } from '../../core/forward-dividend.util';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
@@ -190,6 +193,7 @@ type CashSortCol = 'description' | 'amount' | 'addedAt' | 'cashAccountType';
   imports: [
     ...ROW_SELECTION,
     FinalActionBadgeComponent,
+    RsiDivergenceChipComponent,
     ForwardDividendCellComponent,
     FormsModule,
     CurrencyPipe,
@@ -226,7 +230,13 @@ export class PortfolioPageComponent {
   private readonly closer = inject(SwingClosePositionService);
   private readonly configService = inject(ConfigStore);
   private readonly finalActions = inject(FinalActionStore);
+  private readonly rsiDivergence = inject(RsiDivergenceStore);
   private readonly rsiAnalysis = inject(PortfolioRsiAnalysisService);
+
+  /** Backend-provided RSI divergence evidence for a held symbol (technical evidence only; null when the feature is off). */
+  protected divergenceFor(symbol: string) {
+    return this.rsiDivergence.evidenceFor(symbol);
+  }
 
   /** Returns masked value when fake mode is on, original value otherwise. */
   protected dv(v: number): number {
@@ -446,6 +456,13 @@ export class PortfolioPageComponent {
 
   constructor() {
     const accountTypes = inject(AccountTypesStore);
+    effect(() => {
+      const symbols = this.portfolio
+        .summaries()
+        .filter((s) => s.item.transactionType !== 'CLOSE' && !s.item.isManual)
+        .map((s) => s.item.symbol);
+      untracked(() => this.rsiDivergence.ensure(symbols));
+    });
     effect(() => {
       const rename = accountTypes.renamed();
       if (rename && this.filterAccount() === rename.oldName) this.filterAccount.set(rename.newName);

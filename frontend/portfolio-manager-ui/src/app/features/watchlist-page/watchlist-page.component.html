@@ -937,6 +937,7 @@
                     [attr.aria-label]="technicalStatusTooltip(ts)"
                     >{{ ts.label }}</span
                   >
+                  <app-rsi-divergence-chip class="wl-rsi-div" [evidence]="divergenceFor(w.item.symbol)" />
                 } @else if (rsiLoading() || finalActionsUiState() === 'loading') {
                   <span class="wl-cell-shimmer wl-cell-shimmer--wide" data-testid="fa-loading"></span>
                 } @else if (finalActionsUiState() === 'error') {

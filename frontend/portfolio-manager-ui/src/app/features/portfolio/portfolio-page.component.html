@@ -995,6 +995,7 @@
                         >
                           {{ dec.momentumShift }}
                         </div>
+                        <app-rsi-divergence-chip [evidence]="divergenceFor(msSym)" />
                       } @else {
                         <span class="pg-dim">—</span>
                       }

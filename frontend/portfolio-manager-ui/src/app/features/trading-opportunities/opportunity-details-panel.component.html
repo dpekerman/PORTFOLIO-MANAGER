@@ -556,6 +556,37 @@
               }
             </section>
 
+            @if (row.rsiDivergence; as dv) {
+            <section class="detail-section" data-testid="details-rsi-divergence">
+              <h3>RSI divergence — technical evidence only</h3>
+              <p class="kind"><app-rsi-divergence-chip [evidence]="dv" [showAll]="true" /></p>
+              <dl class="kv">
+                <dt>Status</dt>
+                <dd>{{ divergenceLabel(dv) }}</dd>
+                <dt>Confirmed session</dt>
+                <dd data-testid="rsi-div-confirmed">{{ dv.confirmedSession ?? '—' }}</dd>
+                <dt>Pivot 1</dt>
+                <dd data-testid="rsi-div-pivot1">{{ pivotText(dv.pivot1Date, dv.pivot1Close, dv.pivot1Rsi) }}</dd>
+                <dt>Pivot 2</dt>
+                <dd data-testid="rsi-div-pivot2">{{ pivotText(dv.pivot2Date, dv.pivot2Close, dv.pivot2Rsi) }}</dd>
+                @if (dv.endedSession) {
+                  <dt>Ended</dt>
+                  <dd>{{ dv.endedSession }}@if (dv.statusReason) { — {{ dv.statusReason }} }</dd>
+                }
+                <dt>Evidence health</dt>
+                <dd>{{ dv.evidenceHealth }}</dd>
+                <dt>Rule version</dt>
+                <dd>{{ dv.ruleVersion }}</dd>
+              </dl>
+              @if (dv.status === 'Unavailable') {
+                <p class="muted" data-testid="rsi-div-unavailable">{{ divergenceReason(dv) }}</p>
+              }
+              <p class="muted">
+                A technical event, not a recommendation. It does not change this row's scores, Candidate Action or Holding Action.
+              </p>
+            </section>
+            }
+
             <section class="detail-section" data-testid="details-portfolio-fit">
               <h3>Portfolio fit — {{ perspective() }} candidate</h3>
               <p class="kind">{{ fit(row).status }}</p>

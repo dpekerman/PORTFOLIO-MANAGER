@@ -40,7 +40,9 @@ public sealed class EodAutomationOrchestratorService(
     ISymbolDataIssueService symbolIssues,
     PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner swingAlerts,
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
-    ILogger<EodAutomationOrchestratorService> logger) : IEodAutomationOrchestratorService
+    ILogger<EodAutomationOrchestratorService> logger,
+    IRsiDivergenceShadowRunner? divergenceShadow = null,
+    IRsiDivergenceEventProducer? divergencePublisher = null) : IEodAutomationOrchestratorService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan SnapshotWindowStart = new(16, 30, 0); // matches PortfolioValueEodBackgroundService
@@ -288,6 +290,8 @@ public sealed class EodAutomationOrchestratorService(
                 log.ErrorMessage = Truncate(string.IsNullOrEmpty(log.ErrorMessage)
                     ? outcome.FailureSummary! : $"{log.ErrorMessage} | {outcome.FailureSummary}", 2000);
             }
+            await RunDivergenceShadowStepAsync(divergenceShadow, finalActions, ownerId, complete, logger, ct);
+            await RunDivergencePublishStepAsync(divergencePublisher, finalActions, ownerId, complete, logger, ct);
         }
         catch (OperationCanceledException)
         {
@@ -301,6 +305,67 @@ public sealed class EodAutomationOrchestratorService(
         }
     }
 
+
+    /// <summary>
+    /// Backlog #6 read-only RSI divergence shadow step. Runs only when <c>RsiDivergence:ShadowEnabled</c> is true, reuses the evaluation
+    /// the EOD run just computed (no scan, no provider call), writes local files only and can never fail or alter the EOD run.
+    /// </summary>
+    internal static async Task<ShadowRunSummary> RunDivergenceShadowStepAsync(
+        IRsiDivergenceShadowRunner? runner, PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
+        string ownerId, bool evaluationComplete, ILogger logger, CancellationToken ct)
+    {
+        if (runner is null || !runner.Enabled) return ShadowRunSummary.Skipped("Disabled");
+        try
+        {
+            var evaluation = finalActions.TryGetCachedEvaluation(ownerId);
+            if (evaluation is null)
+            {
+                logger.LogInformation("[RsiDivergenceShadow] No cached evaluation available; shadow step skipped without rescanning.");
+                return ShadowRunSummary.Skipped("NoCachedEvaluation");
+            }
+            return await runner.RunAsync(evaluation, evaluationComplete, DateTime.UtcNow, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[RsiDivergenceShadow] Shadow step failed; the EOD run is unaffected.");
+            return ShadowRunSummary.Skipped("Failed");
+        }
+    }
+
+    /// <summary>
+    /// Backlog #6 RSI divergence Technical Event publication. Runs only when <c>RsiDivergence:PublishEnabled</c> is true (default false);
+    /// otherwise it returns before touching the cache or database. It reuses the cached evaluation (no scan, no provider call), writes only
+    /// RSI divergence Technical Events, sends no notification, and a failure can never fail or alter the EOD run.
+    /// </summary>
+    internal static async Task<RsiDivergencePublishResult> RunDivergencePublishStepAsync(
+        IRsiDivergenceEventProducer? producer, PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
+        string ownerId, bool evaluationComplete, ILogger logger, CancellationToken ct)
+    {
+        if (producer is null || !producer.Enabled) return RsiDivergencePublishResult.Skipped("Disabled");
+        try
+        {
+            var evaluation = finalActions.TryGetCachedEvaluation(ownerId);
+            if (evaluation is null)
+            {
+                logger.LogInformation("[RsiDivergence] No cached evaluation available; publication skipped without rescanning.");
+                return RsiDivergencePublishResult.Skipped("NoCachedEvaluation");
+            }
+            return await producer.PublishAsync(ownerId, evaluation, evaluationComplete, DateTime.UtcNow, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[RsiDivergence] Publication step failed; the EOD run is unaffected.");
+            return RsiDivergencePublishResult.Skipped("Failed");
+        }
+    }
 
     private async Task<IReadOnlySet<string>> RecordSymbolIssuesAsync(string ownerId, PortfolioManager.Api.Services.FinalAction.FinalActionSnapshotDto snapshot, CancellationToken ct)
     {

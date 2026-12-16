@@ -11,6 +11,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PortfolioManager.Tests" />
     <InternalsVisibleTo Include="Phase14Verification" />
+    <InternalsVisibleTo Include="RsiDivergenceValidation" />
+    <InternalsVisibleTo Include="RsiDivergenceShadowAnalysis" />
   </ItemGroup>
 
   <ItemGroup>

@@ -75,7 +75,25 @@
       </section>
     }
 
-    @if (isTechnical(r)) {
+    @if (isTechnical(r) && isRsiDivergence()) {
+      <section class="block" aria-label="RSI divergence evidence" data-testid="rsi-divergence-evidence">
+        <h3>RSI divergence evidence</h3>
+        <dl class="grid">
+          <div><dt>Technical direction</dt><dd data-testid="rsi-div-direction">{{ text(context()?.technicalDirection) }}</dd></div>
+          <div><dt>Confirmation session</dt><dd>{{ text(r.confirmedSessionDate) }}</dd></div>
+          <div><dt>Status</dt><dd data-testid="rsi-div-status">{{ r.status }}</dd></div>
+          <div><dt>Rule version</dt><dd>{{ d.ruleVersion || 'Not Available' }}</dd></div>
+          <div class="wide"><dt>First pivot</dt><dd data-testid="rsi-div-pivot1">{{ pivotLine(context()?.pivot1) }}</dd></div>
+          <div class="wide"><dt>Second pivot</dt><dd data-testid="rsi-div-pivot2">{{ pivotLine(context()?.pivot2) }}</dd></div>
+          <div><dt>Pivot separation</dt><dd>{{ context()?.separation === undefined ? 'Not Available' : context()?.separation + ' sessions' }}</dd></div>
+          <div><dt>Price / RSI difference</dt><dd>{{ differenceLine() }}</dd></div>
+          <div><dt>Capture</dt><dd data-testid="rsi-div-capture">{{ captureLine() }}</dd></div>
+          <div><dt>Evidence health</dt><dd>{{ text(context()?.evidenceHealth) }}</dd></div>
+          <div class="wide"><dt>Invalidation / expiry</dt><dd data-testid="rsi-div-end">{{ endLine(r, d.episodeEndedDate) }}</dd></div>
+        </dl>
+        <p class="muted">A technical event: objective momentum evidence. The Buy / Sell direction stored with it is only the technical direction, never an instruction. It does not change any recommendation.</p>
+      </section>
+    } @else if (isTechnical(r)) {
       <section class="block" aria-label="Technical evidence" data-testid="technical-evidence">
         <h3>Technical evidence</h3>
         <dl class="grid">

@@ -184,6 +184,17 @@
       </td>
     </ng-container>
 
+    <ng-container matColumnDef="rsiDivergence">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header>{{ label('rsiDivergence') }}</th>
+      <td mat-cell *matCellDef="let row">
+        @if (row.rsiDivergence; as dv) {
+          <app-rsi-divergence-chip [evidence]="dv" [showAll]="true" />
+        } @else {
+          <span class="muted" matTooltip="RSI divergence evidence is not enabled or not available for this row.">—</span>
+        }
+      </td>
+    </ng-container>
+
     <ng-container matColumnDef="finalAction">
       <th mat-header-cell *matHeaderCellDef mat-sort-header>{{ label('finalAction') }}</th>
       <td mat-cell *matCellDef="let row">

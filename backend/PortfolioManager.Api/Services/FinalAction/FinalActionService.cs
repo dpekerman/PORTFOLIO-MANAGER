@@ -131,6 +131,9 @@ public interface IFinalActionService
     /// <summary>The cached evaluation, if any. Never scans: read-only consumers (Dashboard, Action Center rows) use it so a page load cannot trigger market-data calls or renew a recommendation.</summary>
     FinalActionSnapshotDto? TryGetCached(string userId) => null;
 
+    /// <summary>The cached evaluation bundle (decisions plus the scans they used), if any. Never scans and never calls a provider; used by read-only EOD side steps.</summary>
+    FinalActionEvaluation? TryGetCachedEvaluation(string userId) => null;
+
     /// <summary>
     /// PM-029: the same evaluation as <see cref="ComputeAsync"/>, returned as one immutable bundle together with the exact scans and
     /// portfolio basis the decisions were made from, so consumers never re-derive or re-scan. Fresh evaluations are single-flight per user.
@@ -267,6 +270,8 @@ public sealed class FinalActionService(
 
     private FinalActionEvaluation? TryGetBundle(string userId, DateTime nowUtc) =>
         cache.TryGetValue(BundleKey(userId), out FinalActionEvaluation? b) && b is not null && IsStillCurrent(b.Snapshot, nowUtc) ? b : null;
+
+    public FinalActionEvaluation? TryGetCachedEvaluation(string userId) => TryGetBundle(userId, DateTime.UtcNow);
 
     private sealed record ScanPass(
         Dictionary<string, RsiScanResult> Scans,

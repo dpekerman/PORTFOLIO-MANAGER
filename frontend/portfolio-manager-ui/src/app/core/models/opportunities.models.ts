@@ -1,6 +1,7 @@
 // PM-029 Trading Opportunities — mirrors backend Services/Opportunities/OpportunityDtos.cs + OpportunityModels.cs.
 // Every value is computed server-side per refresh and stored in an immutable snapshot; nothing here is a prototype literal.
 import { FibonacciSwingEvidence, FinalActionResult } from './portfolio.models';
+import { RsiDivergenceEvidence } from './rsi-divergence.models';
 
 export type ScoreStatus =
   'Verified' | 'Provisional' | 'Insufficient' | 'Unavailable' | 'NotEvaluated';
@@ -190,6 +191,8 @@ export interface OpportunityRow {
   strategicSetupQuality?: SetupQuality | null;
   /** Absent on snapshots stored before #25: the grid shows "Not evaluated — refresh". */
   candidateActions?: OpportunityCandidateActions | null;
+  /** RSI-DIV-1 technical evidence from the shared backend contract (null when the feature is off). Never scored. */
+  rsiDivergence?: RsiDivergenceEvidence | null;
   symbol: string;
   companyName: string;
   analysisTicker: string | null;

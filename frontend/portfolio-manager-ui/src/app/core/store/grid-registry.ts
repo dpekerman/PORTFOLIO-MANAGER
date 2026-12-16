@@ -634,6 +634,7 @@ export const GRID_REGISTRY: GridDef[] = [
       { key: 'fit', label: 'Portfolio Fit' },
       { key: 'candidateAction', label: 'Candidate Action', insertAfter: 'fit', priority: 'primary' },
       { key: 'intradayStatus', label: 'Intraday Status', insertAfter: 'candidateAction' },
+      { key: 'rsiDivergence', label: 'RSI Divergence', insertAfter: 'intradayStatus', defaultHidden: true },
       { key: 'finalAction', label: 'Holding Action', priority: 'primary' },
       { key: 'heldRole', label: 'Held Role', insertAfter: 'finalAction' },
       { key: 'sectorHeat', label: 'Sector / Theme Heat', priority: 'primary' },

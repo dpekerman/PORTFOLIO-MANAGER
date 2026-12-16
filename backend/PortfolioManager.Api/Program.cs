@@ -305,6 +305,11 @@ builder.Services.AddScoped<IPerformanceSummaryService, PerformanceSummaryService
 builder.Services.AddScoped<IPeriodChangeService, PeriodChangeService>();
 builder.Services.AddScoped<ISignalsAuditService, SignalsAuditService>();
 builder.Services.AddScoped<ITechnicalEventProducer, TechnicalEventProducer>();
+// Backlog #6: read-only RSI divergence shadow (file output only). RsiDivergence:ShadowEnabled defaults to false.
+builder.Services.AddSingleton(builder.Configuration.GetSection("RsiDivergence").Get<RsiDivergenceShadowOptions>() ?? new RsiDivergenceShadowOptions());
+builder.Services.AddSingleton<IRsiDivergenceShadowRunner, RsiDivergenceShadowRunner>();
+builder.Services.AddScoped<IRsiDivergenceEventProducer, RsiDivergenceEventProducer>();
+builder.Services.AddScoped<IRsiDivergenceEvidenceService, RsiDivergenceEvidenceService>();
 builder.Services.AddScoped<IOpenDecisionsService, OpenDecisionsService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.FinalAction.IFinalActionService, PortfolioManager.Api.Services.FinalAction.FinalActionService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.Opportunities.IOpportunityService, PortfolioManager.Api.Services.Opportunities.OpportunityService>();

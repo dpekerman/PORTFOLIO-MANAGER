@@ -41,6 +41,8 @@ import {
   PageDecision,
 } from '../../core/services/decision-engine.service';
 import { FinalActionStore } from '../../core/store/final-action.store';
+import { RsiDivergenceStore } from '../../core/store/rsi-divergence.store';
+import { RsiDivergenceChipComponent } from '../../shared/rsi-divergence-chip/rsi-divergence-chip.component';
 import { Router } from '@angular/router';
 import {
   TECHNICAL_STATUS_LABELS,
@@ -128,6 +130,7 @@ type SortDir = 'asc' | 'desc';
   imports: [
     ...ROW_SELECTION,
     ForwardDividendCellComponent,
+    RsiDivergenceChipComponent,
     FormsModule,
     CurrencyPipe,
     DatePipe,
@@ -170,6 +173,12 @@ export class WatchlistPageComponent {
   // Loaded from latest persisted DB snapshot to provide Technical / Value Score columns
   protected readonly vsMap = signal<Map<string, ValueScreenerResult>>(new Map());
   private readonly finalActions = inject(FinalActionStore);
+  private readonly rsiDivergence = inject(RsiDivergenceStore);
+
+  /** Backend-provided RSI divergence evidence (technical evidence only; null when the feature is off). */
+  protected divergenceFor(symbol: string) {
+    return this.rsiDivergence.evidenceFor(symbol);
+  }
   protected readonly rsiLoading = this.watchlistRsi.rsiLoading;
   /** loading | error | ready � decides what an empty Final Action cell means (never a decision). */
   protected readonly finalActionsUiState = this.finalActions.uiState;
@@ -216,6 +225,12 @@ export class WatchlistPageComponent {
     effect(() => {
       const key = symbolKey();
       untracked(() => this.watchlist.loadPeriodChanges(key ? key.split(',') : []));
+    });
+
+    // RSI divergence evidence (backend contract; the call is skipped once the backend reports the feature off).
+    effect(() => {
+      const key = symbolKey();
+      untracked(() => this.rsiDivergence.ensure(key ? key.split(',') : []));
     });
 
     // Bridge the RSI enrichment loading state into the mini-popup (indeterminate � no ticker count).

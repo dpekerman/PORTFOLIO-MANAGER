@@ -338,8 +338,12 @@ button[mat-icon-button] {
   color: var(--mat-sys-error, #b3261e);
 }
 
+.wl-rsi-div {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
 .wl-ts {
-  display: inline-block;
   font-size: 0.68rem;
   font-weight: 700;
   padding: 2px 8px;

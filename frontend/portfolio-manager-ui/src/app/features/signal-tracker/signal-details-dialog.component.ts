@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { SignalHorizon } from '../../core/models/portfolio.models';
+import { SignalAuditRow, SignalHorizon } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { SignalsAuditStore } from '../../core/store/signals-audit.store';
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
@@ -101,6 +101,42 @@ export class SignalDetailsDialogComponent {
   protected readonly stateLabel = stateLabel;
   protected readonly kindView = signalKindView;
   protected readonly isTechnical = isTechnicalEvent;
+
+  /** RSI-DIV-1 divergence events (by their catalog type); other Technical Events keep the status-transition evidence layout. */
+  protected readonly isRsiDivergence = computed(() => {
+    const type = this.detail()?.row.signalType ?? '';
+    return type === 'TE:RSI_BULLISH_DIVERGENCE' || type === 'TE:RSI_BEARISH_DIVERGENCE';
+  });
+
+  protected pivotLine(pivot: unknown): string {
+    const p = pivot as { date?: string; close?: number; rsi?: number } | null | undefined;
+    if (!p?.date) return 'Not Available';
+    const hidden = this.demoMode.isDemoMode() && this.demoMode.demoStyle() === 'blur';
+    const close = hidden ? 'hidden' : typeof p.close === 'number' ? this.price(p.close).toFixed(2) : 'n/a';
+    return `${p.date} · close ${close} · RSI ${typeof p.rsi === 'number' ? p.rsi.toFixed(1) : 'n/a'}`;
+  }
+
+  protected differenceLine(): string {
+    const c = this.context();
+    const price = c?.priceDiffPct;
+    const rsi = c?.rsiDiff;
+    if (typeof price !== 'number' || typeof rsi !== 'number') return 'Not Available';
+    return `price ${price.toFixed(2)}% · RSI ${rsi.toFixed(2)} points`;
+  }
+
+  protected captureLine(): string {
+    const c = this.context();
+    const lag = c?.captureLagSessions;
+    if (c?.captureTiming === 'LateCapture' && typeof lag === 'number')
+      return `Late capture: ${lag} completed sessions after confirmation (the confirmation date is unchanged)`;
+    return c?.captureTiming === 'SameSession' ? 'Captured in the confirmation session' : 'Not Available';
+  }
+
+  protected endLine(row: SignalAuditRow, ended: string | null | undefined): string {
+    if (row.status === 'Invalidated') return `Invalidated${ended ? ' on ' + ended : ''}: ${row.statusReason ?? 'a close beyond the second pivot'}.`;
+    if (row.status === 'Expired') return `Expired${ended ? ' on ' + ended : ''}: 20 completed sessions after confirmation.`;
+    return 'Still active: it ends on a close beyond the second pivot, or after 20 completed sessions.';
+  }
 
   protected listText(value: unknown): string {
     return Array.isArray(value) && value.length > 0 ? value.join('; ') : 'None';
