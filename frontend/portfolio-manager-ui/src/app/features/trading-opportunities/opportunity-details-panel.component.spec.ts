@@ -8,11 +8,12 @@ import { FinalActionResult } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { OpportunityDetailsPanelComponent } from './opportunity-details-panel.component';
 import {
+  candidateActions,
   opportunityDetail,
   opportunityRow,
   setupQualityFixture,
 } from './testing/opportunity-fixtures';
-import { EMPTY_MANUAL_R } from './opportunities-logic';
+import { EMPTY_MANUAL_R, evaluateIntraday, IntradayResult, NO_INTRADAY } from './opportunities-logic';
 
 const decision = (overrides: Partial<FinalActionResult>): FinalActionResult =>
   ({
@@ -28,7 +29,12 @@ const decision = (overrides: Partial<FinalActionResult>): FinalActionResult =>
     ...overrides,
   }) as FinalActionResult;
 
-function render(row: OpportunityRow, detail: OpportunityDetail | null, demo = false) {
+function render(
+  row: OpportunityRow,
+  detail: OpportunityDetail | null,
+  demo = false,
+  intraday: Record<'Swing' | 'Strategic', IntradayResult> | null = null,
+) {
   const open = vi.fn();
   TestBed.configureTestingModule({
     providers: [
@@ -47,11 +53,146 @@ function render(row: OpportunityRow, detail: OpportunityDetail | null, demo = fa
   const fixture = TestBed.createComponent(OpportunityDetailsPanelComponent);
   fixture.componentRef.setInput('row', row);
   fixture.componentRef.setInput('detail', detail);
+  if (intraday) fixture.componentRef.setInput('intraday', intraday);
   fixture.detectChanges();
   return { el: fixture.nativeElement as HTMLElement, fixture, open };
 }
 
 describe('OpportunityDetailsPanelComponent', () => {
+  it('shows the Setup Quality and the EOD session beside an entry candidate, and neither for advisory candidates', () => {
+    const entry = opportunityRow('ENT.TO', {
+      candidateActions: candidateActions({ label: 'STARTER ENTRY', category: 'Entry' }, { label: 'BUY WATCH', category: 'Advisory' }),
+      setupQuality: setupQualityFixture({ status: 'Poor' }),
+      strategicSetupQuality: setupQualityFixture({ status: 'Caution' }),
+    });
+    const { el } = render(entry, opportunityDetail(entry));
+    const qualities = Array.from(el.querySelectorAll('[data-testid="candidate-setup-quality"]')).map((e) => e.textContent!.trim());
+    expect(qualities).toEqual(['Setup Quality: Poor']);
+    const note = el.querySelector('[data-testid="candidate-provenance"]')!.textContent!;
+    expect(note).toContain('end-of-day evaluation of the session');
+    expect(note).toContain('is not an order');
+    expect(note).toContain('Setup Quality is advisory');
+  });
+
+  it('keeps a protective Holding Action visible beside an entry candidate and never overrides it', () => {
+    const base = opportunityRow('HLD.TO');
+    const protectiveRow = (id: string, category: string, label: string) =>
+      opportunityRow('HLD.TO', {
+        owned: true,
+        roles: ['Swing'],
+        candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+        finalAction: { ...base.finalAction, label, finalActionId: id, category, isActionable: true },
+      });
+
+    for (const [id, category, label] of [
+      ['CONSIDER PARTIAL TRIM', 'TrimExit', 'Consider Partial Trim'],
+      ['REVIEW STOP BREACH', 'Advisory', 'Review Stop Breach'],
+    ]) {
+      const row = protectiveRow(id, category, label);
+      TestBed.resetTestingModule();
+      const { el } = render(row, opportunityDetail(row));
+      const note = el.querySelector('[data-testid="candidate-protective-holding"]')!.textContent!;
+      expect(note).toContain(`"${label}"`);
+      expect(note).toContain('does not override it');
+      // The Holding Action itself is untouched.
+      expect(el.querySelector('[data-testid="details-final-action"]')!.textContent).toContain(label);
+    }
+  });
+
+  it('shows no protective-holding note for passive holdings, unheld securities, or advisory-only candidates', () => {
+    const base = opportunityRow('HLD.TO');
+    const passive = opportunityRow('HLD.TO', {
+      owned: true,
+      candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+      finalAction: { ...base.finalAction, label: 'Trim / Exit Watch', finalActionId: 'TRIM/EXIT WATCH', category: 'TrimExit' },
+    });
+    const unheld = opportunityRow('NEW.TO', {
+      owned: false,
+      candidateActions: candidateActions({ label: 'ENTRY CANDIDATE', category: 'Entry' }, { label: 'WATCH', category: 'Advisory' }),
+    });
+    const advisoryOnly = opportunityRow('ADV.TO', {
+      owned: true,
+      candidateActions: candidateActions({ label: 'WATCH', category: 'Advisory' }, { label: 'AVOID', category: 'Advisory' }),
+      finalAction: { ...base.finalAction, label: 'Consider Partial Trim', finalActionId: 'CONSIDER PARTIAL TRIM', category: 'TrimExit' },
+    });
+    for (const row of [passive, unheld, advisoryOnly]) {
+      TestBed.resetTestingModule();
+      const { el } = render(row, opportunityDetail(row));
+      expect(el.querySelector('[data-testid="candidate-protective-holding"]')).toBeNull();
+    }
+  });
+
+  it('shows "Not an entry" for a non-entry candidate while the underlying status stays N/A', () => {
+    const row = opportunityRow('NOE.TO', {
+      candidateActions: candidateActions(
+        { label: 'WATCH', category: 'Advisory' },
+        { label: 'AVOID', category: 'Advisory' },
+      ),
+    });
+    const swing = evaluateIntraday(row, 'Swing', NO_INTRADAY);
+    const strategic = evaluateIntraday(row, 'Strategic', NO_INTRADAY);
+    expect(swing.status).toBe('N/A');
+    const { el } = render(row, opportunityDetail(row), false, { Swing: swing, Strategic: strategic });
+    const text = el.querySelector('[data-testid="details-intraday"]')!.textContent!;
+    expect(text).toContain('Not an entry');
+    expect(text).toContain('WATCH is not an entry recommendation.');
+    expect(text).not.toContain('N/A');
+    expect(swing.status).toBe('N/A');
+  });
+
+  it('shows the stop source, structural level, policy and limitations for a structural swing-low stop', () => {
+    const base = opportunityRow('STR.TO');
+    const row = opportunityRow('STR.TO', {
+      setup: {
+        ...base.setup,
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 95,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+      },
+    });
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).toContain(
+      'Structural swing-low stop (proposed)',
+    );
+    expect(el.querySelector('[data-testid="setup-stop-source"]')!.textContent).toContain(
+      'Structural Swing Low',
+    );
+    expect(el.querySelector('[data-testid="setup-structural-level"]')!.textContent).toContain('95.00');
+    expect(el.querySelector('[data-testid="setup-structural-note"]')!.textContent).toContain(
+      'not an order',
+    );
+  });
+
+  it('keeps the scanner stop wording and no structural lines for setups without a stop source', () => {
+    const row = opportunityRow('OLD.TO');
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).toContain(
+      'Scanner Dynamic stop',
+    );
+    expect(el.querySelector('[data-testid="setup-stop-source"]')).toBeNull();
+    expect(el.querySelector('[data-testid="setup-structural-note"]')).toBeNull();
+  });
+
+  it('shows a rejected structural level without proposing a stop', () => {
+    const base = opportunityRow('REJ.TO');
+    const row = opportunityRow('REJ.TO', {
+      setup: {
+        ...base.setup,
+        kind: 'Unavailable',
+        stop: null,
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 99.5,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+        reasonCodes: ['StopOutsideVolatilityBand'],
+      },
+    });
+    const { el } = render(row, opportunityDetail(row));
+    expect(el.querySelector('[data-testid="setup-structural-rejected"]')!.textContent).toContain(
+      'rejected',
+    );
+    expect(el.querySelector('[data-testid="setup-values"]')!.textContent).not.toContain('Structural swing-low stop');
+  });
+
   it('uses the structural analysis currency and masks prices even when listing currency differs', () => {
     const row = opportunityRow('CDR.NE', {
       currency: 'CAD',

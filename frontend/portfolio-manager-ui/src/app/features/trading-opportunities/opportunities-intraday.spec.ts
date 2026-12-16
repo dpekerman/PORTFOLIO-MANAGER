@@ -34,6 +34,7 @@ function quote(symbol: string, price: number, over: Partial<StockQuote> = {}): S
     timestamp: sec('2026-11-16T14:55:00Z'),
     sourcePriceTimestamp: sec('2026-11-16T14:54:00Z'),
     currency: 'CAD',
+    marketState: 'REGULAR',
     ...over,
   } as StockQuote;
 }
@@ -184,7 +185,10 @@ describe('Intraday Status (#29)', () => {
     const aged = quote('AAA', 100, { timestamp: sec('2026-11-16T14:00:00Z') });
     expect(evaluateIntraday(row(), 'Swing', ctx(aged)).reason).toContain('stale');
     const oldSession = quote('AAA', 100, { sourcePriceTimestamp: sec('2026-11-12T21:00:00Z') });
-    expect(evaluateIntraday(row(), 'Swing', ctx(oldSession)).reason).toContain('older than the EOD');
+    expect(evaluateIntraday(row(), 'Swing', ctx(oldSession)).reason).toContain('older than 30 minutes');
+    const base = row();
+    const futureEod = row('AAA', { freshness: { ...base.freshness, dataAsOfDate: '2026-11-20' } });
+    expect(evaluateIntraday(futureEod, 'Swing', ctx(quote('AAA', 100))).reason).toContain('older than the EOD');
     expect(evaluateIntraday(row(), 'Swing', ctx(quote('AAA', 0))).status).toBe('Unverified');
   });
 
@@ -198,6 +202,71 @@ describe('Intraday Status (#29)', () => {
     expect(evaluateIntraday(watch, 'Swing', ctx(quote('AAA', 10))).status).toBe('N/A');
     expect(evaluateIntraday(watch, 'Strategic', ctx(quote('AAA', 10))).status).toBe('N/A');
     expect(evaluateIntraday(row('AAA', { candidateActions: null }), 'Swing', ctx()).status).toBe('N/A');
+  });
+
+  it('keeps a non-entry candidate N/A even when its setup carries a structural swing-low stop', () => {
+    const withStructuralStop = row('AAA', {
+      candidateActions: candidateActions(
+        { label: 'BUY WATCH', category: 'Advisory' },
+        { label: 'WATCH', category: 'Advisory' },
+      ),
+      setup: {
+        ...opportunityRow('AAA').setup,
+        kind: 'ValidCandidate',
+        stopSource: 'Structural Swing Low',
+        structuralLevel: 95,
+        policyVersion: 'pm029-swing-structural-stop-v1',
+      },
+      setupQuality: setupQualityFixture({
+        currency: 'CAD',
+        proposedStop: 95,
+        support: 95,
+        stopSource: 'Structural Swing Low',
+      }),
+    });
+    const c = ctx(quote('AAA', 100));
+    expect(evaluateIntraday(withStructuralStop, 'Swing', c).status).toBe('N/A');
+    expect(evaluateIntraday(withStructuralStop, 'Strategic', c).status).toBe('N/A');
+    expect(candidateActionLabel(withStructuralStop, 'Swing')).toBe('BUY WATCH');
+  });
+
+  it('verifies the provider price time, not the app fetch time, and only trusts a regular session', () => {
+    const r = row('AAA');
+    const status = (over: Partial<StockQuote>) => evaluateIntraday(r, 'Swing', ctx(quote('AAA', 100, over)));
+
+    // Fresh provider price during the regular session.
+    expect(status({}).status).toBe('Entry Intact');
+    // Exactly 30 minutes old is still inside the compatibility baseline; one second more is stale.
+    expect(status({ sourcePriceTimestamp: sec('2026-11-16T14:30:00Z') }).status).toBe('Entry Intact');
+    const old = status({ sourcePriceTimestamp: sec('2026-11-16T14:29:59Z') });
+    expect(old.status).toBe('Unverified');
+    expect(old.reason).toContain('older than 30 minutes');
+    // Fetched a minute ago but the underlying provider price is hours old (delayed or halted).
+    expect(status({ sourcePriceTimestamp: sec('2026-11-16T11:00:00Z') }).status).toBe('Unverified');
+    // No provider price time: the fetch time cannot prove the price is current.
+    const missing = status({ sourcePriceTimestamp: null });
+    expect(missing.status).toBe('Unverified');
+    expect(missing.reason).toContain('provider price time is unavailable');
+  });
+
+  it.each([
+    ['PRE', 'pre-market'],
+    ['POST', 'after-hours'],
+    ['POSTPOST', 'late after-hours'],
+    ['CLOSED', 'a weekend or market holiday'],
+    [undefined, 'an unknown session'],
+  ])('is Unverified when the provider market state is %s (%s)', (state, _why) => {
+    const result = evaluateIntraday(row('AAA'), 'Swing', ctx(quote('AAA', 100, { marketState: state as string })));
+    expect(result.status).toBe('Unverified');
+    expect(result.reason).toContain('not in its regular session');
+  });
+
+  it('stays downgrade-only: a regular-session check never promotes a non-entry or advisory candidate', () => {
+    for (const label of ['BUY WATCH', 'WAIT FOR PULLBACK', 'WAIT FOR RECLAIM']) {
+      const advisory = row('AAA', { candidateActions: candidateActions({ label, category: 'Advisory' }, { label, category: 'Advisory' }) });
+      expect(evaluateIntraday(advisory, 'Swing', ctx(quote('AAA', 100))).status).toBe('N/A');
+      expect(evaluateIntraday(advisory, 'Strategic', ctx(quote('AAA', 100))).status).toBe('N/A');
+    }
   });
 
   it('differs between Swing and Strategic for the same ticker', () => {

@@ -420,7 +420,7 @@ public sealed class FinalActionService(
             if (category == "Entry")
             {
                 var evidence = BuildNewPositionEvidence(symbol, role, scan!, summaries, grandTotal, stockTotal,
-                    positionLimits, sectorTargets, valuation);
+                    positionLimits, sectorTargets, valuation, requireSectorEvidence: false);
                 var conditioned = PortfolioEvidenceGate.ConditionEntry(decision, evidence);
                 decision = conditioned.Decision;
                 originalAction = conditioned.OriginalAction;
@@ -443,7 +443,7 @@ public sealed class FinalActionService(
     /// </summary>
     internal static FinalActionResultDto EvaluateCandidate(
         string symbol, string role, RsiScanResult? scan, IReadOnlyDictionary<string, ValueScreenerResult> valueByTicker,
-        FinalActionPortfolioBasis basis, DateTime nowUtc)
+        FinalActionPortfolioBasis basis, DateTime nowUtc, string? sector = null)
     {
         var rejections = new Dictionary<string, string>();
         var decision = WatchlistDecision(scan, symbol, role, valueByTicker);
@@ -457,7 +457,7 @@ public sealed class FinalActionService(
         string? original = null;
         if (category == "Entry")
         {
-            var conditioned = PortfolioEvidenceGate.ConditionEntry(decision, BuildCandidateEvidence(symbol, role, scan!, lots, basis));
+            var conditioned = PortfolioEvidenceGate.ConditionEntry(decision, BuildCandidateEvidence(symbol, role, scan!, lots, basis, sector));
             decision = conditioned.Decision;
             original = conditioned.OriginalAction;
             codes = conditioned.ReasonCodes.Concat(lots.Count > 0 ? ["CANDIDATE_SEPARATE_POSITION"] : []).Concat(codes).ToList();
@@ -466,10 +466,26 @@ public sealed class FinalActionService(
             OwnershipOf(lots, basis.GrandTotal, basis.Valuation), basis.Valuation.Status, null, null);
     }
 
+    /// <summary>
+    /// The scanner never fills <c>RsiScanResult.Sector</c> for live scans, so an unowned symbol's sector must come from the caller
+    /// (the same classified sector Portfolio Fit uses); otherwise the sector-over-target ADD gate silently cannot apply.
+    /// </summary>
+    private static string SectorForGate(string? classified, string? scanSector) =>
+        !string.IsNullOrWhiteSpace(classified) ? classified.Trim() : scanSector ?? "";
+
+    /// <summary>Sector (matched to the allocation targets) and evidence gap for a security that is not held.</summary>
+    internal static (string Sector, string? Gap) ResolveNewPositionSector(
+        string? classified, string? scanSector, IReadOnlyList<AllocationSectorTarget> targets) =>
+        AllocationSectorEvidence.ForNewPosition(SectorForGate(classified, scanSector), targets);
+
     private static PortfolioEvidence BuildCandidateEvidence(
-        string symbol, string role, RsiScanResult scan, IReadOnlyList<PortfolioSummaryDto> lots, FinalActionPortfolioBasis basis)
+        string symbol, string role, RsiScanResult scan, IReadOnlyList<PortfolioSummaryDto> lots, FinalActionPortfolioBasis basis, string? sector = null)
     {
-        var exposure = CandidateExposureFor(symbol, role, scan.Sector, basis);
+        // A held symbol keeps its lots' own sector label (authoritative); only a new position needs the sector matched to a target.
+        var (gateSector, gap) = lots.Count == 0
+            ? ResolveNewPositionSector(sector, scan.Sector, basis.SectorTargets)
+            : (SectorForGate(sector, scan.Sector), null);
+        var exposure = CandidateExposureFor(symbol, role, gateSector, basis);
         var owned = lots.Count > 0;
         var (_, _, sectorOver) = SectorExposure(symbol, exposure.Sector, basis.Summaries, basis.StockTotal, basis.SectorTargets,
             basis.Valuation.Reliable, basis.Valuation);
@@ -480,6 +496,7 @@ public sealed class FinalActionService(
             SectorKnown: exposure.SectorKnown, Valuation: basis.Valuation)
         {
             AllocationDenominatorAvailable = basis.GrandTotal > 0,
+            SectorEvidenceGap = gap,
         };
         // A candidate on an already-held symbol gets the same reversal safeguard an ADD to that symbol gets.
         return owned ? evidence with { TargetRole = role, Reversal = FinalActionEngine.ReversalConfirmation(ToInput(scan)) } : evidence;
@@ -511,12 +528,16 @@ public sealed class FinalActionService(
         // Watchlist quotes come from the already-stored Watchlist snapshot (same source holdings use): no new requests.
         var watchQuoteUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var watchFetchedUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var watchSector = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var watchSnap = await db.WatchlistSnapshots.AsNoTracking().SingleOrDefaultAsync(s => s.UserId == userId, ct);
         foreach (var w in Deserialize<List<WatchlistSummaryDto>>(watchSnap?.SnapshotJson) ?? [])
         {
             var (sourceUtc, fetchedUtc) = QuoteTimes(w.Quote);
             if (sourceUtc is { } su) watchQuoteUtc[w.Item.Symbol] = su;
             if (fetchedUtc is { } fu) watchFetchedUtc[w.Item.Symbol] = fu;
+            // Raw provider sector (including "ETFs & Funds"); the evidence builder matches it to the portfolio's sector targets.
+            if (string.Equals(w.Quote?.Symbol, w.Item.Symbol, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(w.Quote?.Sector))
+                watchSector[w.Item.Symbol] = w.Quote!.Sector;
         }
 
         // Evidence must be usable before any decision is kept: otherwise the symbol is "Awaiting Data" — a visible,
@@ -607,7 +628,7 @@ public sealed class FinalActionService(
             else if (category == "Entry")
             {
                 var evidence = BuildNewPositionEvidence(item.Symbol, role, scan!, summaries, grandTotal, stockTotal,
-                    positionLimits, sectorTargets, valuation);
+                    positionLimits, sectorTargets, valuation, watchSector.GetValueOrDefault(item.Symbol));
                 var conditioned = PortfolioEvidenceGate.ConditionEntry(decision, evidence);
                 decision = conditioned.Decision;
                 wlOriginal = conditioned.OriginalAction;
@@ -811,9 +832,10 @@ public sealed class FinalActionService(
     private static PortfolioEvidence BuildNewPositionEvidence(
         string symbol, string role, RsiScanResult scan, IReadOnlyList<PortfolioSummaryDto> summaries,
         double grandTotal, decimal stockTotal, IReadOnlyList<SinglePositionLimit> limits,
-        IReadOnlyList<AllocationSectorTarget> sectorTargets, ValuationCheck valuation)
+        IReadOnlyList<AllocationSectorTarget> sectorTargets, ValuationCheck valuation, string? classifiedSector = null,
+        bool requireSectorEvidence = true)
     {
-        var sector = scan.Sector ?? "";
+        var (sector, gap) = ResolveNewPositionSector(classifiedSector, scan.Sector, sectorTargets);
         var (sectorPct, target, sectorOver) = SectorExposure(symbol, sector, summaries, stockTotal, sectorTargets, valuation.Reliable, valuation);
         var limit = limits.FirstOrDefault(l => string.Equals(l.Role, role, StringComparison.OrdinalIgnoreCase));
         var positionSize = valuation.Reliable && grandTotal > 0 ? 0d : (double?)null;
@@ -826,6 +848,7 @@ public sealed class FinalActionService(
             SectorKnown: !string.IsNullOrWhiteSpace(sector), Valuation: valuation)
         {
             AllocationDenominatorAvailable = grandTotal > 0,
+            SectorEvidenceGap = requireSectorEvidence ? gap : null,
         };
     }
 
@@ -837,11 +860,12 @@ public sealed class FinalActionService(
         string symbol, string sector, IReadOnlyList<PortfolioSummaryDto> all, decimal stockTotal,
         IReadOnlyList<AllocationSectorTarget> sectorTargets, bool reliable, ValuationCheck? valuation = null)
     {
-        var target = string.IsNullOrEmpty(sector) ? null
-            : sectorTargets.FirstOrDefault(t => string.Equals(t.Sector, sector, StringComparison.OrdinalIgnoreCase));
+        var canonical = AllocationSectorEvidence.Canonical(sector, sectorTargets);
+        var target = string.IsNullOrEmpty(canonical) ? null
+            : sectorTargets.FirstOrDefault(t => string.Equals(t.Sector, canonical, StringComparison.OrdinalIgnoreCase));
         if (!reliable || target is null || stockTotal <= 0) return (null, target, false);
         var actual = all.Where(s => !IsClose(s.Item.TransactionType)
-                && (string.Equals(s.Item.Sector ?? "", sector, StringComparison.OrdinalIgnoreCase)
+                && (AllocationSectorEvidence.SameSector(s.Item.Sector, canonical, sectorTargets)
                     || (string.IsNullOrWhiteSpace(s.Item.Sector)
                         && string.Equals(s.Item.Symbol, symbol, StringComparison.OrdinalIgnoreCase)))).Sum(s => MarketValue(s, valuation)) / stockTotal * 100m;
         return (Dbl(actual), target, actual - target.TargetPct > 2m);

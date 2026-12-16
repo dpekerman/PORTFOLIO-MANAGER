@@ -176,9 +176,9 @@
             [class.chip-high]="intraday.status === 'Blocked'"
             [class.chip-na]="intraday.status === 'Unverified' || intraday.status === 'N/A'"
             [matTooltip]="intradayTooltip(row)"
-            [attr.aria-label]="'Intraday status for ' + row.symbol + ': ' + intraday.status + '. ' + intraday.reason"
+            [attr.aria-label]="'Intraday status for ' + row.symbol + ': ' +             (intraday.status === 'N/A' ? 'Not an entry' : intraday.status) + '. ' + intraday.reason"
             data-testid="intraday-status"
-            >{{ intraday.status }}</span
+                        >{{ intraday.status === 'N/A' ? 'Not an entry' : intraday.status }}</span
           >
         }
       </td>

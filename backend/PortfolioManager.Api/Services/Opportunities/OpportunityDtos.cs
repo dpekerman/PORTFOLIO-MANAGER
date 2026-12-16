@@ -35,7 +35,10 @@ public sealed record OpportunitySetupDto(
     decimal? RewardPct,
     decimal? StopDistanceAtr,
     string? Currency,
-    IReadOnlyList<string> ReasonCodes);
+    IReadOnlyList<string> ReasonCodes,
+    string? StopSource = null,
+    decimal? StructuralLevel = null,
+    string? PolicyVersion = null);
 
 public sealed record OpportunityRiskDto(string Category, decimal? RiskToStopPct, decimal? AtrPct, bool HardStructuralNegative, string Basis);
 

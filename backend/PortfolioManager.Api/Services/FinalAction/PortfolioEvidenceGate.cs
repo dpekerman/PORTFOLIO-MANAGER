@@ -74,6 +74,12 @@ public sealed record PortfolioEvidence(
     public bool AllocationDenominatorAvailable { get; init; } = true;
 
     public bool AllocationReliable => (Valuation?.Reliable ?? true) && AllocationDenominatorAvailable;
+
+    /// <summary>
+    /// Set only for a new position (symbol not held) whose sector cannot be matched to an allocation target: "SectorUnknown" or
+    /// "SectorTargetUnrecognized". New capital then needs review instead of an unchecked Entry. Null = verified, exempt or not required.
+    /// </summary>
+    public string? SectorEvidenceGap { get; init; }
 }
 
 public sealed record GateOutcome(FinalActionDecision Decision, IReadOnlyList<string> ReasonCodes, string? OriginalAction);
@@ -89,6 +95,9 @@ public static class GateReasons
     public const string TechnicalExitPostEntry = "TECHNICAL_EXIT_POST_ENTRY";
     public const string AddBlockedPositionLimit = "ADD_BLOCKED_POSITION_LIMIT";
     public const string AddBlockedSectorOver = "ADD_BLOCKED_SECTOR_OVER";
+    public const string AddNeedsSectorEvidence = "ADD_NEEDS_REVIEW_SECTOR_EVIDENCE";
+    /// <summary>Informational: a known sector with no configured allocation target. No restriction is applied.</summary>
+    public const string SectorHasNoTarget = "SECTOR_HAS_NO_TARGET";
     public const string AddRolePolicyAmbiguous = "ADD_ROLE_POLICY_AMBIGUOUS";
     public const string ProfitNoIndependentTrigger = "PROFIT_SIGNAL_NO_INDEPENDENT_TRIGGER";
     public const string OverboughtCaution = "OVERBOUGHT_CAUTION_NO_ADD";
@@ -484,6 +493,22 @@ public static class PortfolioEvidenceGate
 
         string? code = null;
         string? text = null;
+        if (e.SectorEvidenceGap is AllocationSectorEvidence.Unknown or AllocationSectorEvidence.Unrecognized)
+        {
+            var gap = e.SectorEvidenceGap;
+            var why = gap == "SectorUnknown"
+                ? "the security's sector is unknown"
+                : "its sector does not match any configured sector allocation target";
+            var review = d with
+            {
+                FinalAction = "Add / Needs Review",
+                FinalActionClass = "ma-standby",
+                FinalActionReason = Join(d.FinalActionReason,
+                    $"New capital cannot be checked against the sector target: {why}. Not an instruction to buy. Original technical action: {d.FinalAction}."),
+            };
+            return new GateOutcome(review, [GateReasons.AddNeedsSectorEvidence], d.FinalAction);
+        }
+
         if (e.PositionSizePct is { } size && e.PositionLimitPct is { } limit && size >= limit)
         {
             code = GateReasons.AddBlockedPositionLimit;
@@ -495,7 +520,8 @@ public static class PortfolioEvidenceGate
             text = "Sector exposure is above its configured target.";
         }
 
-        if (code is null) return new GateOutcome(d, [], null);
+        if (code is null)
+            return new GateOutcome(d, e.SectorEvidenceGap == AllocationSectorEvidence.NoTarget ? [GateReasons.SectorHasNoTarget] : [], null);
         const string replacement = "Hold / No Add";
         var gated = d with
         {

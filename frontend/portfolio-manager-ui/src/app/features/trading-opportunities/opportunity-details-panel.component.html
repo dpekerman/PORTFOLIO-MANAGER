@@ -75,6 +75,11 @@
           @if (c.evaluationState) {
             <span class="fa-state">{{ stateLabel(c.evaluationState) }}</span>
           }
+          @if (c.category === 'Entry') {
+            <span class="fa-state" data-testid="candidate-setup-quality"
+              >Setup Quality: {{ setupQualityStatus(c.role) }}</span
+            >
+          }
           @if (c.role === perspective() && c.reason) {
             <p class="fa-reason">{{ c.reason }}</p>
           }
@@ -85,9 +90,21 @@
           candidate.</span
         >
       }
-      <p class="fa-reason">
+      @if (protectiveHolding(); as protective) {
+        @if (candidates().some((c) => c.category === 'Entry')) {
+          <p class="fa-reason" data-testid="candidate-protective-holding">
+            You hold this security and its Holding Action is "{{ protective }}". That protective action stands: the entry
+            candidate above is a hypothetical separate new position and does not override it.
+          </p>
+        }
+      }
+      <p class="fa-reason" data-testid="candidate-provenance">
         A candidate is a possible new, separate position. It never changes an existing holding and
-        is not tracked in the Signal Tracker.
+        is not tracked in the Signal Tracker. It is the end-of-day evaluation of the session
+        {{ r()?.freshness?.dataAsOfDate ?? 'unknown' }} and does not change intraday. An entry
+        candidate is not an order, and Setup Quality is advisory: it neither approves nor blocks it. A technical stop is
+        evidence; a valid setup also passes the ATR, risk and reward/risk checks; Swing entry readiness is this Candidate Action;
+        only FINAL ACTION authorizes a recommendation.
       </p>
     </div>
 
@@ -97,7 +114,7 @@
         @for (i of intradayRoles(); track i.role) {
           <div class="candidate-line" [attr.data-testid]="'intraday-' + i.role.toLowerCase()">
             <span class="decision-src">{{ i.role }}</span>
-            <strong>{{ i.result.status }}</strong>
+            <strong>{{ i.result.status === 'N/A' ? 'Not an entry' : i.result.status }}</strong>
             @if (i.role === perspective()) {
               <ul class="fa-reason">
                 @for (line of i.lines; track $index) {
@@ -310,7 +327,11 @@
                       <strong>{{ money(s.entry, s.currency) }}</strong>
                     </div>
                     <div class="setup-value">
-                      <span class="setup-label">Scanner Dynamic stop</span>
+                      <span class="setup-label">{{
+                        s.stopSource === 'Structural Swing Low'
+                          ? 'Structural swing-low stop (proposed)'
+                          : 'Scanner Dynamic stop'
+                      }}</span>
                       <strong>{{ money(s.stop, s.currency) }}</strong>
                     </div>
                     <div class="setup-value">
@@ -362,6 +383,20 @@
                       <dd>{{ pct(s.rewardPct) }}</dd>
                       <dt>Stop distance</dt>
                       <dd>{{ num(s.stopDistanceAtr, 2) }} ATR</dd>
+                      @if (s.stopSource) {
+                        <dt>Stop source</dt>
+                        <dd data-testid="setup-stop-source">{{ s.stopSource }}</dd>
+                      }
+                      @if (s.structuralLevel !== null && s.structuralLevel !== undefined) {
+                        <dt>Structural invalidation</dt>
+                        <dd data-testid="setup-structural-level">
+                          {{ money(s.structuralLevel, s.currency) }}
+                        </dd>
+                      }
+                      @if (s.policyVersion) {
+                        <dt>Stop policy</dt>
+                        <dd>{{ s.policyVersion }}</dd>
+                      }
                       <dt>Currency</dt>
                       <dd>{{ s.currency ?? '—' }}</dd>
                       <dt>Target quality</dt>
@@ -376,8 +411,28 @@
                     }
                   </ul>
                 }
+                @if (
+                  s.kind === 'Unavailable' &&
+                  s.stopSource === 'Structural Swing Low' &&
+                  s.structuralLevel !== null &&
+                  s.structuralLevel !== undefined
+                ) {
+                  <p class="note" data-testid="setup-structural-rejected">
+                    The confirmed swing low at {{ money(s.structuralLevel, s.currency) }} was
+                    evaluated as the stop and rejected, so no stop is proposed.
+                  </p>
+                }
+                @if (s.policyVersion) {
+                  <p class="note" data-testid="setup-structural-note">
+                    With no staged RSI stop, the stop proposed for evaluation is the nearest
+                    confirmed, unbroken swing low below entry. It is an invalidation level, not an
+                    order: a stop placed exactly at support can be triggered by ordinary price
+                    fluctuation and may fill below the level when the price gaps through it.
+                  </p>
+                }
                 <p class="note">
-                  The candidate stop is the scanner DynamicStopLoss. The target is the nearest
+                  The candidate stop is the scanner DynamicStopLoss (or, only when none exists and
+                  the structural-stop policy is on, the confirmed swing low shown above). The target is the nearest
                   eligible scanner structural level (channel rail, open gap, or 52-week high) in the
                   analysis security's reported currency, as of the scan. The selected reference
                   level is used without additional target adjustment; target quality is not

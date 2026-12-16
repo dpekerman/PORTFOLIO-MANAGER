@@ -328,7 +328,7 @@
           (selectionChange)="update({ intradayStatuses: $event.value })"
         >
           @for (s of intradayOptions; track s) {
-            <mat-option [value]="s">{{ s }}</mat-option>
+            <mat-option [value]="s">{{ s === 'N/A' ? 'Not an entry' : s }}</mat-option>
           }
         </mat-select>
       </mat-form-field>

@@ -40,7 +40,8 @@ public sealed class OpportunityService(
     ISecurityAnalysisResolver analysisResolver,
     ValueScreenerService valueScreener,
     ValueScreenerPersistenceService valuePersistence,
-    ILogger<OpportunityService> logger) : IOpportunityService
+    ILogger<OpportunityService> logger,
+    IConfiguration? configuration = null) : IOpportunityService
 {
     public const string IndexCode = "TSX60";
     public const string SourceWatchlist = "Watchlist";
@@ -53,6 +54,9 @@ public sealed class OpportunityService(
     private const string UsdCadSymbol = "CAD=X";
     private const string UsProxySuffix = " (US proxy, converted to CAD)";
     private const int SnapshotsKept = 5;
+
+    /// <summary>Activation switch for the Swing structural-stop policy (<see cref="SwingStopSources.PolicyVersion"/>). Off unless explicitly enabled.</summary>
+    internal const string SwingStructuralStopSetting = "Opportunities:SwingStructuralStop:Enabled";
 
     internal static readonly JsonSerializerOptions Json = new()
     {
@@ -331,7 +335,7 @@ public sealed class OpportunityService(
             plans[m.Symbol] = new RowPlan(m, scan, value, lots, classification, analysisTicker, exchange, mapping,
                 TradingCalendar.LastCompletedSession(nowUtc, exchange),
                 ResolveInstrumentType(scan, listingQuote?.InstrumentType),
-                listingQuote?.CompanyName, usProxy);
+                listingQuote?.CompanyName, usProxy, providerSector);
         }
         var historySymbols = plans.Values.Where(p => p.Scan is not null)
             .SelectMany(p => p.Mapping is null ? new[] { p.AnalysisTicker } : new[] { p.AnalysisTicker, p.Mapping.BenchmarkSymbol })
@@ -347,6 +351,7 @@ public sealed class OpportunityService(
         // 7. Calculators and decisions per row.
         var faRows = evaluation.Snapshot.Watchlist.Concat(evaluation.Snapshot.Portfolio).Concat(universe.Rows).ToList();
         var records = new List<OpportunityDetailDto>(plans.Count);
+        var structuralStop = configuration?.GetValue<bool>(SwingStructuralStopSetting) == true;
         foreach (var p in plans.Values.OrderBy(p => p.Member.Symbol, StringComparer.Ordinal))
         {
             var benchInfo = p.Mapping is null ? null
@@ -363,6 +368,7 @@ public sealed class OpportunityService(
                 analysisBars, benchBars,
                 p.ExpectedSession, p.Exchange, p.Scan.AnalysisCurrency, benchInfo, p.Classification.IsClassified);
             var setup = TradeSetupResolver.Resolve(p.Scan, p.ExpectedSession);
+            // Risk, scoring and every other field keep the original setup; the structural stop only enriches the setup card and Setup Quality.
             var risk = TradeSetupResolver.AssessRisk(p.Scan, setup, p.ExpectedSession);
             var input = new OpportunityScoringInput(p.Scan, p.ExpectedSession, sector, setup, p.Value, DateTime.UtcNow,
                 IdentityResolved: !unresolved.Contains(p.Member.Symbol), InstrumentType: p.InstrumentType);
@@ -374,21 +380,29 @@ public sealed class OpportunityService(
                 exposure.PositionLimitPct, exposure.RolePolicyAmbiguous, exposure.SectorKnown, exposure.SectorPct, exposure.SectorTargetPct));
 
             var decisions = faRows.Where(r => string.Equals(r.Symbol, p.Member.Symbol, StringComparison.OrdinalIgnoreCase)).ToList();
-            var row = BuildRow(p, swing, strategic, sector, setup, risk, fit, decisions, unresolved.Contains(p.Member.Symbol), valueOrigins);
             var structuralHistory = histories.GetValueOrDefault(p.AnalysisTicker.Trim().ToUpperInvariant());
+            var evaluatedAtUtc = DateTime.UtcNow;
+            // Confirmed structure is computed once and shared by the Swing setup, Swing and Strategic Setup Quality.
+            var structure = SetupQualityCalculator.ConfirmStructure(p.Scan, structuralHistory, p.ExpectedSession, evaluatedAtUtc);
+            var displaySetup = structuralStop
+                ? TradeSetupResolver.Resolve(p.Scan, p.ExpectedSession,
+                    new StructuralStopEvidence(structure.Support, structure.SupportSession, p.Scan?.AnalysisCurrency))
+                : setup;
+            var row = BuildRow(p, swing, strategic, sector, displaySetup, risk, fit, decisions, unresolved.Contains(p.Member.Symbol), valueOrigins);
             // The Good/Caution/Poor policy was approved by the owner on 2026-11-15; it remains advisory and never changes scores, FINAL ACTION or stops.
-            // Swing grades the staged-signal setup; Strategic grades the confirmed-structure setup (no signal stop required).
+            // Swing grades the staged-signal setup (or, with the structural-stop policy on, the confirmed swing low when no staged stop exists);
+            // Strategic grades the confirmed-structure setup (no signal stop required).
             row = row with
             {
-                SetupQuality = SetupQualityCalculator.Evaluate(p.Scan, structuralHistory, p.ExpectedSession, DateTime.UtcNow,
-                    classificationApproved: true),
-                StrategicSetupQuality = SetupQualityCalculator.EvaluateStrategic(p.Scan, structuralHistory, p.ExpectedSession, DateTime.UtcNow),
+                SetupQuality = SetupQualityCalculator.Evaluate(p.Scan, structuralHistory, p.ExpectedSession, evaluatedAtUtc,
+                    classificationApproved: true, structuralStopPolicy: structuralStop, structure: structure),
+                StrategicSetupQuality = SetupQualityCalculator.EvaluateStrategic(p.Scan, structuralHistory, p.ExpectedSession, evaluatedAtUtc, structure),
                 CandidateActions = new OpportunityCandidateActionsDto(
                     BuildCandidate(p, "Swing", valueByTicker, basis, nowUtc),
                     BuildCandidate(p, "Strategic", valueByTicker, basis, nowUtc)),
             };
             var evidence = BuildEvidence(p, valueOrigins, basis, evaluation, decisions);
-            records.Add(new OpportunityDetailDto(0, row, swing, strategic, sector, setup, decisions,
+            records.Add(new OpportunityDetailDto(0, row, swing, strategic, sector, displaySetup, decisions,
                 savedPlans.GetValueOrDefault(p.Member.Symbol) ?? [], evidence));
         }
 
@@ -404,14 +418,19 @@ public sealed class OpportunityService(
     private static OpportunityCandidateDto BuildCandidate(
         RowPlan p, string role, IReadOnlyDictionary<string, ValueScreenerResult> valueByTicker, FinalActionPortfolioBasis basis, DateTime nowUtc)
     {
-        var decision = FinalActionService.EvaluateCandidate(p.Member.Symbol, role, p.Scan, valueByTicker, basis, nowUtc);
-        var exposure = FinalActionService.CandidateExposureFor(p.Member.Symbol, role, p.Classification.Sector ?? p.Scan?.Sector, basis);
+        // The sector Portfolio Fit uses is also the sector the ADD gate uses, so the two can never disagree about a sector limit.
+        // For a security that is not held it is first matched to the portfolio's own sector targets (ETFs/funds stay exempt).
+        var owned = basis.OpenHoldings.Any(h => string.Equals(h.Item.Symbol, p.Member.Symbol, StringComparison.OrdinalIgnoreCase));
+        var sector = p.Classification.Sector ?? p.ProviderSector ?? p.Scan?.Sector;
+        var fitSector = owned ? sector : FinalActionService.ResolveNewPositionSector(sector, null, basis.SectorTargets).Sector;
+        var decision = FinalActionService.EvaluateCandidate(p.Member.Symbol, role, p.Scan, valueByTicker, basis, nowUtc, sector);
+        var exposure = FinalActionService.CandidateExposureFor(p.Member.Symbol, role, fitSector, basis);
         var fit = PortfolioFitCalculator.Evaluate(new FitInput(exposure.Owned, exposure.AllocationReliable, exposure.PositionSizePct,
             exposure.PositionLimitPct, exposure.RolePolicyAmbiguous, exposure.SectorKnown, exposure.SectorPct, exposure.SectorTargetPct));
         var fitDto = new OpportunityFitDto(fit.Status.ToString(), fit.ReasonCodes, fit.WeightPct, fit.PositionLimitPct, fit.PositionHeadroomPct,
             fit.SectorWeightPct, fit.SectorTargetPct, fit.SectorHeadroomPct);
-        // Missing or unreliable allocation evidence must never read as an actionable entry.
-        var actionable = decision.IsActionable && fit.Status != FitStatus.Unavailable;
+        // Missing or unreliable allocation evidence, or a Portfolio Fit that forbids adding, must never read as an actionable entry.
+        var actionable = decision.IsActionable && fit.Status is not (FitStatus.Unavailable or FitStatus.NoAdd);
         return new OpportunityCandidateDto(role, decision.FinalAction, decision.FinalActionId, decision.Category, decision.FinalActionClass,
             actionable, decision.EvaluationState, decision.EvidenceHealth, decision.Reason, decision.ReasonCodes ?? [], fitDto);
     }
@@ -428,7 +447,8 @@ public sealed class OpportunityService(
         DateOnly ExpectedSession,
         string? InstrumentType,
         string? ListingCompanyName,
-        bool BenchmarkIsUsProxy = false);
+        bool BenchmarkIsUsProxy = false,
+        string? ProviderSector = null);
 
     // ── Row mapping ───────────────────────────────────────────────────────────
 
@@ -464,7 +484,8 @@ public sealed class OpportunityService(
                 (sector?.Status ?? SectorHeatStatus.Stale).ToString(), (d20?.Direction ?? SectorHeatDirection.None).ToString(), d20?.Intensity ?? 0,
                 sector?.BenchmarkSymbol),
             new OpportunitySetupDto(setup.Kind.ToString(), setup.Entry, setup.Stop, setup.Target, setup.TargetSource, setup.RewardRisk,
-                setup.RiskPct, setup.RewardPct, setup.StopDistanceAtr, setup.Currency, setup.ReasonCodes),
+                setup.RiskPct, setup.RewardPct, setup.StopDistanceAtr, setup.Currency, setup.ReasonCodes,
+                setup.StopSource, setup.StructuralLevel, setup.PolicyVersion),
             new OpportunityRiskDto(risk.Category.ToString(), risk.RiskToStopPct, risk.AtrPct, risk.HardStructuralNegative, risk.Basis),
             new OpportunityFitDto(fit.Status.ToString(), fit.ReasonCodes, fit.WeightPct, fit.PositionLimitPct, fit.PositionHeadroomPct,
                 fit.SectorWeightPct, fit.SectorTargetPct, fit.SectorHeadroomPct),

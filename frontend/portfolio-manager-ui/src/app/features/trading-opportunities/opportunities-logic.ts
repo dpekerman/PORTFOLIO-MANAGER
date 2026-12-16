@@ -122,6 +122,7 @@ export const REASON_CATEGORY_LABELS: Record<ReasonCategory, string> = {
 const SETUP_CODES = new Set([
   'NoValidStop',
   'DynamicStopMissing',
+  'StructuralStopUnavailable',
   'StopAtOrAboveEntry',
   'StopOutsideVolatilityBand',
   'NoStructuralTarget',
@@ -164,6 +165,7 @@ const REASON_LABELS: Record<string, string> = {
   MarketSetupUnavailable: 'A market-derived entry, stop and target are required',
   NoValidStop: 'No valid stop',
   DynamicStopMissing: 'No active signal stop (none is invented)',
+  StructuralStopUnavailable: 'No confirmed, unbroken swing low is available as a structural stop',
   StopAtOrAboveEntry: 'Signal stop at or above entry',
   StopOutsideVolatilityBand: 'Stop outside volatility band',
   NoStructuralTarget: 'No structural target',
@@ -268,9 +270,13 @@ function matchesReasonFilter(codes: readonly string[], filter: string): boolean 
 /** Latest successfully refreshed listing quote (already fetched by the app refresh; no extra market-data call). */
 export interface IntradayQuote {
   price: number;
+  /** When the app fetched the quote. Proves nothing about the price itself. */
   fetchedAtMs: number | null;
+  /** The provider's own price time (regularMarketTime): the only evidence of how old the price is. */
   priceTimeMs: number | null;
   currency: string | null;
+  /** Provider market state (REGULAR | PRE | POST | CLOSED …), which follows the exchange calendar and holidays. */
+  marketState: string | null;
 }
 
 export type IntradayQuotes = ReadonlyMap<string, IntradayQuote>;
@@ -302,6 +308,11 @@ export interface IntradayContext {
   live: IntradayLiveEvidenceMap;
 }
 
+/**
+ * Compatibility baseline carried over from the #29 Intraday Status implementation (docs/p1-29-intraday-status-correction-2026-12-02.md:
+ * "stale quote (>30 min) shows Unverified"). It is not a separately approved investment threshold; it now applies to the provider
+ * price time, and only during the regular session.
+ */
 export const QUOTE_MAX_AGE_MS = 30 * 60 * 1000;
 /** Same minimum Buy Score the Final Action engine requires for any entry decision. */
 const ENTRY_MIN_BUY_SCORE = 4;
@@ -356,6 +367,7 @@ export function intradayQuoteFrom(quote: StockQuote | null | undefined): Intrada
     fetchedAtMs: secondsToMs(quote.timestamp),
     priceTimeMs: secondsToMs(quote.sourcePriceTimestamp),
     currency: quote.currency?.trim().toUpperCase() || null,
+    marketState: quote.marketState?.trim().toUpperCase() || null,
   };
 }
 
@@ -483,7 +495,17 @@ export function evaluateIntraday(
   if (quote.fetchedAtMs === null) return done('Unverified', 'The quote has no refresh timestamp.');
   if (ctx.nowMs - quote.fetchedAtMs > QUOTE_MAX_AGE_MS)
     return done('Unverified', 'The quote is stale (older than 30 minutes).');
-  const priceMs = quote.priceTimeMs ?? quote.fetchedAtMs;
+  // The app's fetch time cannot show how old the price is; without the provider's price time the price is unverified.
+  if (quote.priceTimeMs === null)
+    return done('Unverified', 'The provider price time is unavailable, so the price cannot be verified as current.');
+  if (quote.marketState !== 'REGULAR')
+    return done(
+      'Unverified',
+      `The market is not in its regular session (${quote.marketState ?? 'state unavailable'}); the latest price is not a live regular-session price.`,
+    );
+  if (ctx.nowMs - quote.priceTimeMs > QUOTE_MAX_AGE_MS)
+    return done('Unverified', 'The provider price is older than 30 minutes (delayed or halted).');
+  const priceMs = quote.priceTimeMs;
   if (base.evaluationSession && torontoDateString(new Date(priceMs)) < base.evaluationSession)
     return done('Unverified', 'The quote is older than the EOD evaluation session.');
 

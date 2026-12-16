@@ -26,6 +26,9 @@ export interface SetupQuality {
   expectedSession: string;
   evidenceAsOfUtc: string | null;
   reasonCodes: string[];
+  /** Swing only, present when pm029-swing-structural-stop-v1 supplied or recorded the stop source. */
+  stopSource?: string | null;
+  structuralLevel?: number | null;
 }
 export type ScoreBand = 'None' | 'Weak' | 'Caution' | 'Moderate' | 'Attractive' | 'Strong';
 export type ComponentState = 'Observed' | 'Partial' | 'Missing';
@@ -86,10 +89,13 @@ export interface OpportunitySetup {
   stopDistanceAtr: number | null;
   currency: string | null;
   reasonCodes: string[];
+  /** 'Staged RSI' | 'Structural Swing Low'; absent on snapshots stored before pm029-swing-structural-stop-v1 or while the policy is off. */
+  stopSource?: string | null;
+  structuralLevel?: number | null;
+  policyVersion?: string | null;
 }
 
-export interface OpportunityRisk {
-  category: RiskCategory;
+export interface OpportunityRisk {  category: RiskCategory;
   riskToStopPct: number | null;
   atrPct: number | null;
   hardStructuralNegative: boolean;
