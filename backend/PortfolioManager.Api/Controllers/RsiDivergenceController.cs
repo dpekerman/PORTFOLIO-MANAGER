@@ -23,4 +23,9 @@ public sealed class RsiDivergenceController(IRsiDivergenceEvidenceService servic
         var list = (symbols ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return Ok(await service.GetAsync(CurrentUserId(), list, ct));
     }
+
+    /// <summary>Last post-settle pass: evaluated session, refresh time, freshness, confirmed and recorded counts, skip reason. Read-only, no provider call.</summary>
+    [HttpGet("status")]
+    public async Task<ActionResult<RsiDivergenceStatusDto>> GetStatus(CancellationToken ct) =>
+        Ok(await service.GetStatusAsync(CurrentUserId(), ct));
 }

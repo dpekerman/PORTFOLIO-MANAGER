@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { FinalActionResult, TechnicalStatusResult } from '../src/app/core/models/portfolio.models';
 import { opportunityState } from './fixtures/opportunities';
-import { enableRsi, rsiEvidence, seedRsiTechnicalEvents } from './fixtures/rsi-divergence';
+import { enableRsi, rsiEvidence, rsiState, seedRsiTechnicalEvents } from './fixtures/rsi-divergence';
 import { expectNoHorizontalPageOverflow, settle } from './support/overflow';
 import { expect, test } from './support/test';
 
@@ -236,6 +236,59 @@ test.describe('Backlog #6 RSI divergence: Watchlist and Portfolio', () => {
     await expect(chip).toHaveCount(1);
     await expect(chip).toHaveText('Bearish Divergence');
     await expect(page.getByText('Hold / Monitor').first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('computed evidence is labelled as computed (not recorded) next to the existing chip', async ({ page, errors }, testInfo) => {
+    test.skip(isPhone(testInfo.project.name), 'Phones use cards without the technical-status column.');
+    enableRsi([rsiEvidence('SHOP', { source: 'Computed', eventId: null, capturedAtUtc: null })]);
+    await mockFinalActions(page, [], [fa('SHOP', 'Watchlist')], { SHOP: technical() });
+    await page.goto('/watchlist');
+    const chip = page.getByTestId('rsi-divergence-chip');
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toHaveAttribute('data-source', 'Computed');
+    await expect(chip).toContainText('computed');
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('Backlog #6 RSI divergence: Automation status', () => {
+  test('shows the last pass, freshness, computed and recorded counts and the retry reason in the existing Automation tab', async ({ page, errors }) => {
+    enableRsi([]);
+    await page.goto('/config');
+    await page.getByRole('tab', { name: /Automation/ }).click();
+    const status = page.getByTestId('rsi-divergence-status');
+    await expect(status).toBeVisible();
+    await expect(status.getByTestId('rsi-status-session')).toHaveText('2026-12-15');
+    await expect(status.getByTestId('rsi-status-freshness')).toHaveText('Stale');
+    await expect(status.getByTestId('rsi-status-confirmed')).toHaveText('7 bullish / 2 bearish');
+    await expect(status.getByTestId('rsi-status-published')).toHaveText('0');
+    await expect(status.getByTestId('rsi-status-reason')).toContainText('retrying automatically');
+    await settle(page);
+    await expectNoHorizontalPageOverflow(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('shows a status recovered after a restart without claiming a fresh evaluation', async ({ page, errors }) => {
+    enableRsi([]);
+    rsiState.status = {
+      status: 'Published', reason: 'RecoveredFromEvents', reconstructed: true, dataFreshness: 'Fresh', lastEvaluatedSession: '2026-12-16',
+      confirmedBullish: 1, confirmedBearish: 0, publishedEventCount: 1, activeEventCount: 1, symbols: 0, evaluable: 0, staleSession: 0, attempts: 0,
+    };
+    await page.goto('/config');
+    await page.getByRole('tab', { name: /Automation/ }).click();
+    const status = page.getByTestId('rsi-divergence-status');
+    await expect(status.getByTestId('rsi-status-session')).toHaveText('2026-12-16');
+    await expect(status.getByTestId('rsi-status-published')).toHaveText('1');
+    await expect(status.getByTestId('rsi-status-recovered')).toContainText('Recovered after a restart');
+    expect(errors).toEqual([]);
+  });
+
+  test('is absent when the feature is off', async ({ page, errors }) => {
+    await page.goto('/config');
+    await page.getByRole('tab', { name: /Automation/ }).click();
+    await expect(page.getByRole('heading', { level: 2, name: /EOD Automation/ })).toBeVisible();
+    await expect(page.getByTestId('rsi-divergence-status')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

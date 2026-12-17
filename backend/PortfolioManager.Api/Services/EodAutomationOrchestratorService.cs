@@ -343,7 +343,7 @@ public sealed class EodAutomationOrchestratorService(
     /// </summary>
     internal static async Task<RsiDivergencePublishResult> RunDivergencePublishStepAsync(
         IRsiDivergenceEventProducer? producer, PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
-        string ownerId, bool evaluationComplete, ILogger logger, CancellationToken ct)
+        string ownerId, bool evaluationComplete, ILogger logger, CancellationToken ct, DateTime? nowUtc = null)
     {
         if (producer is null || !producer.Enabled) return RsiDivergencePublishResult.Skipped("Disabled");
         try
@@ -354,7 +354,22 @@ public sealed class EodAutomationOrchestratorService(
                 logger.LogInformation("[RsiDivergence] No cached evaluation available; publication skipped without rescanning.");
                 return RsiDivergencePublishResult.Skipped("NoCachedEvaluation");
             }
-            return await producer.PublishAsync(ownerId, evaluation, evaluationComplete, DateTime.UtcNow, ct);
+            // The EOD run normally finishes before the session has settled; publishing then would evaluate stale scans and could set the baseline.
+            // The post-settle pass publishes it later; this step only publishes when the cached evaluation is already current.
+            var now = nowUtc ?? DateTime.UtcNow;
+            var window = RsiDivergencePostSettle.Window(now);
+            if (!window.Open)
+            {
+                logger.LogInformation("[RsiDivergence] Session {Session} has not settled; publication deferred to the post-settle pass.", window.TargetSession);
+                return RsiDivergencePublishResult.Skipped("BeforeSettleWindow");
+            }
+            var freshness = RsiDivergencePostSettle.Assess(evaluation, now, window);
+            if (!freshness.Fresh)
+            {
+                logger.LogInformation("[RsiDivergence] Cached evaluation is not current ({Reason}); publication deferred to the post-settle pass.", freshness.Reason);
+                return RsiDivergencePublishResult.Skipped(freshness.Reason!);
+            }
+            return await producer.PublishAsync(ownerId, evaluation, evaluationComplete, now, ct, requireVerifiedBaseline: true);
         }
         catch (OperationCanceledException)
         {

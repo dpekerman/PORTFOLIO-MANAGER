@@ -195,3 +195,65 @@
     }
   </div>
 }
+
+@if (rsiDivergence.runStatus(); as rsi) {
+  @if (rsi.enabled) {
+    <div class="automation-run-detail" data-testid="rsi-divergence-status">
+      <div class="eod-toggle-row">
+        <span class="section-header-badge">RSI Divergence: {{ rsi.status ?? 'Not evaluated yet' }}</span>
+        <span class="eod-toggle-hint">Post-settle pass, retried automatically; technical evidence only</span>
+      </div>
+      <div class="automation-steps">
+        <div class="automation-step">
+          <mat-icon class="automation-step-icon">event</mat-icon>
+          <span>Last evaluated session: <strong data-testid="rsi-status-session">{{ rsi.lastEvaluatedSession ?? 'none' }}</strong></span>
+        </div>
+        <div class="automation-step">
+          <mat-icon class="automation-step-icon">sync</mat-icon>
+          <span>
+            Last successful refresh:
+            <strong data-testid="rsi-status-refresh">{{
+              rsi.lastSuccessfulRefreshUtc ? (rsi.lastSuccessfulRefreshUtc | date: 'MMM d, h:mm a') : 'never'
+            }}</strong>
+          </span>
+        </div>
+        <div class="automation-step">
+          <mat-icon class="automation-step-icon">fact_check</mat-icon>
+          <span>
+            Data freshness: <strong data-testid="rsi-status-freshness">{{ rsi.dataFreshness }}</strong>
+            @if (rsi.symbols > 0) {
+              ({{ rsi.evaluable }} of {{ rsi.symbols }} symbols current{{ rsi.staleSession > 0 ? ', ' + rsi.staleSession + ' awaiting final data' : '' }})
+            }
+          </span>
+        </div>
+        <div class="automation-step">
+          <mat-icon class="automation-step-icon">timeline</mat-icon>
+          <span>
+            Confirmed divergences (computed):
+            <strong data-testid="rsi-status-confirmed">{{ rsi.confirmedBullish }} bullish / {{ rsi.confirmedBearish }} bearish</strong>
+          </span>
+        </div>
+        <div class="automation-step">
+          <mat-icon class="automation-step-icon">history</mat-icon>
+          <span>
+            Recorded Signal Tracker events:
+            <strong data-testid="rsi-status-published">{{ rsi.publishedEventCount }}</strong>
+            ({{ rsi.activeEventCount }} active)
+          </span>
+        </div>
+        @if (rsi.reconstructed && rsi.reason) {
+          <div class="automation-step" data-testid="rsi-status-recovered">
+            <mat-icon class="automation-step-icon">restore</mat-icon>
+            <span>{{ rsiReason(rsi.reason) }}</span>
+          </div>
+        }
+        @if (rsi.status === 'Skipped' && rsi.reason) {
+          <div class="automation-step automation-step--warn" data-testid="rsi-status-reason">
+            <mat-icon class="automation-step-icon">hourglass_top</mat-icon>
+            <span>{{ rsiReason(rsi.reason) }}@if (rsi.attempts > 0) { (attempt {{ rsi.attempts }}) }</span>
+          </div>
+        }
+      </div>
+    </div>
+  }
+}

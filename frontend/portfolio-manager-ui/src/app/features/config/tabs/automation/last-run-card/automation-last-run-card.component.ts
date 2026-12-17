@@ -4,6 +4,8 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AutomationStore } from '../../../../../core/store/automation.store';
+import { RsiDivergenceStore } from '../../../../../core/store/rsi-divergence.store';
+import { rsiDivergenceSkipReason } from '../../../../../core/models/rsi-divergence.models';
 import { SymbolDataIssuesStore } from '../../../../../core/store/symbol-data-issues.store';
 import { automationStatusClass, valueScreenerStatusLabel } from '../automation-status';
 
@@ -18,6 +20,11 @@ import { automationStatusClass, valueScreenerStatusLabel } from '../automation-s
 export class AutomationLastRunCardComponent {
   protected readonly automationState = inject(AutomationStore);
   protected readonly issues = inject(SymbolDataIssuesStore);
+  protected readonly rsiDivergence = inject(RsiDivergenceStore);
+  protected readonly rsiReason = rsiDivergenceSkipReason;
+
+  /** Reads the last RSI divergence pass once when the card appears. */
+  private readonly loadRsiStatus = effect(() => untracked(() => this.rsiDivergence.loadStatus()));
   protected readonly statusClass = automationStatusClass;
   protected readonly valueScreenerLabel = valueScreenerStatusLabel;
 

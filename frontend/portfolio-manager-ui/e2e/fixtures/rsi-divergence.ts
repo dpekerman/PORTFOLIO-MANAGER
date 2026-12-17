@@ -5,11 +5,36 @@ import { signalState } from './signals-audit';
 export const rsiState = {
   enabled: false,
   items: [] as Record<string, unknown>[],
+  status: null as Record<string, unknown> | null,
 };
 
 export function resetRsi(): void {
   rsiState.enabled = false;
   rsiState.items = [];
+  rsiState.status = null;
+}
+
+/** What `GET /api/rsi-divergence/status` returns (the Automation tab). Defaults to a skipped pass on stale provider data. */
+export function rsiStatusResponse() {
+  return {
+    enabled: rsiState.enabled,
+    status: 'Skipped',
+    reason: 'StaleProviderData',
+    targetSession: '2026-12-16',
+    lastEvaluatedSession: '2026-12-15',
+    lastAttemptUtc: '2026-12-17T01:46:00Z',
+    lastSuccessfulRefreshUtc: '2026-12-16T23:10:00Z',
+    dataFreshness: 'Stale',
+    confirmedBullish: 7,
+    confirmedBearish: 2,
+    publishedEventCount: 0,
+    activeEventCount: 0,
+    attempts: 2,
+    symbols: 195,
+    evaluable: 102,
+    staleSession: 91,
+    ...(rsiState.status ?? {}),
+  };
 }
 
 export function rsiEvidence(symbol: string, over: Record<string, unknown> = {}): Record<string, unknown> {

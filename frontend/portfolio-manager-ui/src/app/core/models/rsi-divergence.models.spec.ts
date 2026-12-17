@@ -1,4 +1,4 @@
-import { RsiDivergenceEvidence, rsiDivergenceLabel, rsiDivergenceReason, rsiDivergenceTone, rsiDivergenceTooltip } from './rsi-divergence.models';
+import { RsiDivergenceEvidence, rsiDivergenceLabel, rsiDivergenceReason, rsiDivergenceSkipReason, rsiDivergenceTone, rsiDivergenceTooltip } from './rsi-divergence.models';
 
 const base: RsiDivergenceEvidence = {
   symbol: 'CP.TO',
@@ -55,5 +55,14 @@ describe('RSI divergence evidence helpers', () => {
     const text = rsiDivergenceTooltip({ ...base, status: 'Invalidated', endedSession: '2026-12-10', statusReason: 'Close beyond the second pivot', evidenceHealth: 'Stale' });
     expect(text).toContain('Ended 2026-12-10: Close beyond the second pivot');
     expect(text).toContain('stale');
+  });
+
+  it('marks computed evidence as not recorded and explains skip reasons in plain language', () => {
+    expect(rsiDivergenceTooltip({ ...base, source: 'Computed', eventId: null })).toContain('not recorded in the Signal Tracker');
+    expect(rsiDivergenceTooltip({ ...base, source: 'Recorded' })).not.toContain('not recorded');
+    expect(rsiDivergenceSkipReason('StaleProviderData')).toContain('retrying automatically');
+    expect(rsiDivergenceSkipReason('RecoveredFromMarker')).toContain('not verified');
+    expect(rsiDivergenceSkipReason('SomethingNew')).toBe('SomethingNew');
+    expect(rsiDivergenceSkipReason(null)).toBe('');
   });
 });

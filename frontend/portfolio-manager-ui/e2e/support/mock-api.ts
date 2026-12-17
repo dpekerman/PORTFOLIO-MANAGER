@@ -65,7 +65,7 @@ import {
   opportunityState,
   resetOpportunities,
 } from '../fixtures/opportunities';
-import { resetRsi, rsiResponse } from '../fixtures/rsi-divergence';
+import { resetRsi, rsiResponse, rsiStatusResponse } from '../fixtures/rsi-divergence';
 
 /** Applies the server-side filters the real endpoint supports (enough for the e2e scenarios). */
 function filterSignalRows(q: URLSearchParams) {
@@ -459,6 +459,7 @@ on('POST', /^\/api\/portfoliovaluehistory\/backfill$/, () => []);
 on('PATCH', /^\/api\/portfolio\/final-actions$/, () => NO_CONTENT);
 // RSI divergence evidence (Backlog #6): disabled unless a spec enables it, like RsiDivergence:PublishEnabled=false.
 get(/^\/api\/rsi-divergence\/evidence$/, (r) => rsiResponse(r.query));
+get(/^\/api\/rsi-divergence\/status$/, () => rsiStatusResponse());
 on('PUT', /^\/api\/users\/preferences\/.+$/, () => NO_CONTENT);
 
 /**
