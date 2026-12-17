@@ -34,6 +34,52 @@ export interface RsiDivergenceEvidence {
   /** Always false: a divergence never authorises a trade. */
   isActionable: boolean;
   kind: string;
+  /** Recorded = a stored Signal Tracker event; Computed = the detector's current result, not (yet) recorded. Absent on older responses. */
+  source?: 'Recorded' | 'Computed';
+}
+
+/** The last post-settle pass, as returned by `GET /api/rsi-divergence/status` (shown in the Automation tab). */
+export interface RsiDivergenceRunStatus {
+  enabled: boolean;
+  /** Published | Skipped; null until a pass has run. */
+  status: string | null;
+  reason: string | null;
+  targetSession: string | null;
+  lastEvaluatedSession: string | null;
+  lastAttemptUtc: string | null;
+  lastSuccessfulRefreshUtc: string | null;
+  /** Fresh | Stale | Incomplete | Unknown. */
+  dataFreshness: string;
+  /** Computed by the detector from the latest evaluation. */
+  confirmedBullish: number;
+  confirmedBearish: number;
+  /** Recorded Signal Tracker events. */
+  publishedEventCount: number;
+  activeEventCount: number;
+  attempts: number;
+  symbols: number;
+  evaluable: number;
+  staleSession: number;
+  /** True when the status was rebuilt after a restart from persisted events or the session marker rather than from a live pass. */
+  reconstructed?: boolean;
+}
+
+const SKIP_REASONS: Record<string, string> = {
+  RecoveredFromEvents: 'Recovered after a restart from recorded events validated after the session settled. Computed evidence refreshes on the next evaluation.',
+  RecoveredFromMarker: 'Recovered after a restart from the published-session marker only; the evaluation itself is not verified.',
+  StaleProviderData: 'Market data is not final for many symbols yet; retrying automatically.',
+  NoCurrentSessionData: 'No symbol has data for the last completed session yet; retrying automatically.',
+  EvaluationIncomplete: 'The evaluation was incomplete; retrying automatically.',
+  EvaluatedBeforeSettle: 'The evaluation predates the session settling; retrying automatically.',
+  EvaluationFailed: 'The evaluation failed; retrying automatically.',
+  BaselineUnverified: 'The publication baseline is not verified, so nothing is recorded. Evidence is still computed.',
+  NothingToEvaluate: 'There was nothing to evaluate.',
+  DuplicateSuppressed: 'Events were already recorded for this session.',
+  Failed: 'Publication failed and will be re-derived on the next pass.',
+};
+
+export function rsiDivergenceSkipReason(reason: string | null): string {
+  return reason ? (SKIP_REASONS[reason] ?? reason) : '';
 }
 
 export interface RsiDivergenceEvidenceResponse {
@@ -116,6 +162,7 @@ export function rsiDivergenceTooltip(e: RsiDivergenceEvidence, price: PriceForma
   if (e.confirmedSession) parts.push(`Confirmed ${e.confirmedSession}.`);
   if (e.endedSession) parts.push(`Ended ${e.endedSession}${e.statusReason ? `: ${e.statusReason}` : ''}.`);
   if (e.evidenceHealth === 'Stale') parts.push('Evidence is stale: not revalidated recently.');
+  if (e.source === 'Computed') parts.push('Computed from the latest evaluation; not recorded in the Signal Tracker.');
   parts.push('Technical evidence only: not a recommendation to buy or sell.');
   return parts.join(' ');
 }

@@ -12,14 +12,26 @@ public sealed record RsiDivergencePublishResult(
     bool Ran, string? SkippedReason, int Evaluated, int Unavailable, int Created, int Updated, int Validated, int Duplicates,
     int BaselineSkipped, double DurationMs)
 {
+    /// <summary>"Created", "Existing" or "Unverified" (a stored baseline that was never validated; nothing is published).</summary>
+    public string? BaselineStatus { get; init; }
+
+    /// <summary>Divergences the detector currently reports (Active, or ended recently) from the scans this pass used. Computed evidence, not recorded events.</summary>
+    public IReadOnlyList<RsiDivergenceEvidenceDto> Evidence { get; init; } = [];
+
     public static RsiDivergencePublishResult Skipped(string reason) => new(false, reason, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
 public interface IRsiDivergenceEventProducer
 {
     bool Enabled { get; }
+
+    /// <param name="requireVerifiedBaseline">
+    /// Used by the post-settle publication path. A baseline is then created only together with its verification marker, and a stored
+    /// baseline without that marker (for example one set by an earlier, unvalidated pass) is never trusted or rewritten: nothing is published.
+    /// </param>
     Task<RsiDivergencePublishResult> PublishAsync(
-        string userId, FinalActionEvaluation evaluation, bool evaluationComplete, DateTime nowUtc, CancellationToken ct = default);
+        string userId, FinalActionEvaluation evaluation, bool evaluationComplete, DateTime nowUtc, CancellationToken ct = default,
+        bool requireVerifiedBaseline = false);
 }
 
 /// <summary>
@@ -39,12 +51,15 @@ public sealed class RsiDivergenceEventProducer(AppDbContext db, RsiDivergenceSha
     : IRsiDivergenceEventProducer
 {
     public const string BaselinePreferenceKey = "rsiDivergence.publishBaseline";
+    /// <summary>Holds the baseline date it vouches for; written only by a pass that passed the completed-session and completeness checks.</summary>
+    public const string BaselineVerifiedPreferenceKey = "rsiDivergence.publishBaselineVerified";
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     public bool Enabled => options.PublishEnabled;
 
     public async Task<RsiDivergencePublishResult> PublishAsync(
-        string userId, FinalActionEvaluation evaluation, bool evaluationComplete, DateTime nowUtc, CancellationToken ct = default)
+        string userId, FinalActionEvaluation evaluation, bool evaluationComplete, DateTime nowUtc, CancellationToken ct = default,
+        bool requireVerifiedBaseline = false)
     {
         if (!Enabled) return RsiDivergencePublishResult.Skipped("Disabled");
         if (!evaluationComplete) return RsiDivergencePublishResult.Skipped("EvaluationIncomplete");
@@ -54,27 +69,36 @@ public sealed class RsiDivergenceEventProducer(AppDbContext db, RsiDivergenceSha
         var evaluable = plan.Where(p => p.Listing is not null).ToList();
         if (evaluable.Count == 0) return RsiDivergencePublishResult.Skipped("NothingToEvaluate");
 
+        // Detection is pure CPU on the scans already held: it runs once and feeds both the current-evidence list and the publication below.
+        var evaluations = new List<(RsiDivergenceEvaluationPlan.Item Item, ShadowEvaluation Eval)>();
+        var unavailable = plan.Count - evaluable.Count;
+        foreach (var item in evaluable)
+        {
+            // A wide look-back lets a late run still end an open episode whose structural end passed many sessions ago; the baseline keeps old history out.
+            var eval = Evaluate(item.Listing!, item.Expected, null, nowUtc, lookbackSessions: 250);
+            if (!eval.Available) unavailable++;
+            else evaluations.Add((item, eval));
+        }
+        var currentEvidence = CurrentEvidence(evaluations, nowUtc);
+
         await Gate.WaitAsync(ct);
         try
         {
             var symbols = plan.Select(p => p.Symbol.ToUpperInvariant()).Distinct().ToList();
+            var (baseline, baselineStatus) = await LoadOrCreateBaselineAsync(userId, evaluable.Min(p => p.Expected), nowUtc, requireVerifiedBaseline, ct);
+            if (baselineStatus == "Unverified")
+                return RsiDivergencePublishResult.Skipped("BaselineUnverified") with { BaselineStatus = baselineStatus, Evidence = currentEvidence, Evaluated = evaluations.Count, Unavailable = unavailable };
+
             var existing = await db.SignalAuditEvents
                 .Where(e => e.UserId == userId && e.RecordKind == SignalRecordKinds.TechnicalEvent
                     && (e.SignalType == SignalTypeCatalog.RsiBullishDivergenceKey || e.SignalType == SignalTypeCatalog.RsiBearishDivergenceKey)
                     && symbols.Contains(e.Symbol))
                 .ToListAsync(ct);
 
-            var baseline = await LoadOrCreateBaselineAsync(userId, evaluable.Min(p => p.Expected), nowUtc, ct);
-            int evaluated = 0, unavailable = 0, created = 0, updated = 0, validated = 0, duplicates = 0, skipped = 0;
+            int evaluated = evaluations.Count, created = 0, updated = 0, validated = 0, duplicates = 0, skipped = 0;
 
-            foreach (var item in plan)
+            foreach (var (item, eval) in evaluations)
             {
-                if (item.Listing is null) { unavailable++; continue; }
-                // A wide look-back lets a late run still end an open episode whose structural end passed many sessions ago; the baseline keeps old history out.
-                var eval = Evaluate(item.Listing, item.Expected, null, nowUtc, lookbackSessions: 250);
-                if (!eval.Available) { unavailable++; continue; }
-                evaluated++;
-
                 foreach (var e in eval.Events)
                 {
                     if (e.ConfirmedSessionDate < baseline) { skipped++; continue; }
@@ -126,7 +150,11 @@ public sealed class RsiDivergenceEventProducer(AppDbContext db, RsiDivergenceSha
             started.Stop();
             logger.LogInformation("[RsiDivergence] Published: {Created} new, {Updated} ended, {Validated} validated, {Duplicates} duplicate, {Skipped} baseline-skipped, {Unavailable} unavailable ({Ms:0.0} ms).",
                 created, updated, validated, duplicates, skipped, unavailable, started.Elapsed.TotalMilliseconds);
-            return new RsiDivergencePublishResult(true, null, evaluated, unavailable, created, updated, validated, duplicates, skipped, started.Elapsed.TotalMilliseconds);
+            return new RsiDivergencePublishResult(true, null, evaluated, unavailable, created, updated, validated, duplicates, skipped, started.Elapsed.TotalMilliseconds)
+            {
+                BaselineStatus = baselineStatus,
+                Evidence = currentEvidence,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -141,15 +169,39 @@ public sealed class RsiDivergenceEventProducer(AppDbContext db, RsiDivergenceSha
         }
     }
 
-    private async Task<DateOnly> LoadOrCreateBaselineAsync(string userId, DateOnly firstSession, DateTime nowUtc, CancellationToken ct)
+    private static List<RsiDivergenceEvidenceDto> CurrentEvidence(
+        List<(RsiDivergenceEvaluationPlan.Item Item, ShadowEvaluation Eval)> evaluations, DateTime nowUtc)
     {
-        var pref = await db.UserPreferences.FirstOrDefaultAsync(p => p.UserId == userId && p.PreferenceKey == BaselinePreferenceKey, ct);
-        if (pref is not null && DateOnly.TryParse(pref.PreferenceValue, out var stored)) return stored;
-        db.UserPreferences.Add(new UserPreference
+        var cutoff = DateOnly.FromDateTime(nowUtc).AddDays(-RsiDivergenceEvidenceService.TerminalVisibleDays);
+        var list = new List<RsiDivergenceEvidenceDto>();
+        foreach (var (item, eval) in evaluations)
+            foreach (var group in eval.Events.GroupBy(e => e.Direction))
+            {
+                var latest = group.OrderByDescending(e => e.ConfirmedSessionDate).First();
+                if (latest.Status != "Active" && (latest.EpisodeEndedDate ?? latest.ConfirmedSessionDate) < cutoff) continue;
+                list.Add(RsiDivergenceEvidenceService.FromProposed(latest, item.EvidenceHealth));
+            }
+        return list;
+    }
+
+    private async Task<(DateOnly Baseline, string Status)> LoadOrCreateBaselineAsync(
+        string userId, DateOnly firstSession, DateTime nowUtc, bool requireVerified, CancellationToken ct)
+    {
+        var prefs = await db.UserPreferences
+            .Where(p => p.UserId == userId && (p.PreferenceKey == BaselinePreferenceKey || p.PreferenceKey == BaselineVerifiedPreferenceKey))
+            .ToListAsync(ct);
+        var pref = prefs.FirstOrDefault(p => p.PreferenceKey == BaselinePreferenceKey);
+        if (pref is not null && DateOnly.TryParse(pref.PreferenceValue, out var stored))
         {
-            UserId = userId, PreferenceKey = BaselinePreferenceKey, PreferenceValue = firstSession.ToString("yyyy-MM-dd"), UpdatedAt = nowUtc,
-        });
-        return firstSession;
+            // A stored baseline is never rewritten. In verified mode it is only trusted when its verification marker names the same date.
+            var verified = prefs.Any(p => p.PreferenceKey == BaselineVerifiedPreferenceKey && p.PreferenceValue == pref.PreferenceValue);
+            return (stored, requireVerified && !verified ? "Unverified" : "Existing");
+        }
+        var value = firstSession.ToString("yyyy-MM-dd");
+        db.UserPreferences.Add(new UserPreference { UserId = userId, PreferenceKey = BaselinePreferenceKey, PreferenceValue = value, UpdatedAt = nowUtc });
+        if (requireVerified)
+            db.UserPreferences.Add(new UserPreference { UserId = userId, PreferenceKey = BaselineVerifiedPreferenceKey, PreferenceValue = value, UpdatedAt = nowUtc });
+        return (firstSession, "Created");
     }
 
     private static void ApplyTerminal(SignalAuditEvent ev, ProposedTechnicalEvent e, DateTime nowUtc)
@@ -214,7 +266,7 @@ public sealed class RsiDivergenceEventProducer(AppDbContext db, RsiDivergenceSha
             var own = entry.Entity switch
             {
                 SignalAuditEvent se => SignalTypeCatalog.IsRsiDivergenceType(se.SignalType),
-                UserPreference up => up.PreferenceKey == BaselinePreferenceKey,
+                UserPreference up => up.PreferenceKey is BaselinePreferenceKey or BaselineVerifiedPreferenceKey,
                 _ => false,
             };
             if (!own) continue;

@@ -37,10 +37,11 @@ const response = (enabled: boolean, items: RsiDivergenceEvidence[]): RsiDivergen
 });
 
 describe('RsiDivergenceStore', () => {
-  const api = { getEvidence: vi.fn() };
+  const api = { getEvidence: vi.fn(), getStatus: vi.fn() };
 
   beforeEach(() => {
     api.getEvidence.mockReset();
+    api.getStatus.mockReset();
     TestBed.configureTestingModule({ providers: [{ provide: RsiDivergenceApiService, useValue: api }] });
   });
 
@@ -101,5 +102,21 @@ describe('RsiDivergenceStore', () => {
     s.ensure([]);
     s.ensure(['  ']);
     expect(api.getEvidence).not.toHaveBeenCalled();
+  });
+
+  it('loads the last pass status for the Automation tab and tolerates a failure', () => {
+    const status = {
+      enabled: true, status: 'Skipped', reason: 'StaleProviderData', targetSession: '2026-12-16', lastEvaluatedSession: '2026-12-15',
+      lastAttemptUtc: null, lastSuccessfulRefreshUtc: null, dataFreshness: 'Stale', confirmedBullish: 7, confirmedBearish: 2,
+      publishedEventCount: 0, activeEventCount: 0, attempts: 1, symbols: 195, evaluable: 102, staleSession: 91,
+    };
+    api.getStatus.mockReturnValue(of(status));
+    const s = store();
+    s.loadStatus();
+    expect(s.runStatus()?.confirmedBullish).toBe(7);
+
+    api.getStatus.mockReturnValue(throwError(() => new Error('boom')));
+    s.loadStatus();
+    expect(s.runStatus()).toBeNull();
   });
 });

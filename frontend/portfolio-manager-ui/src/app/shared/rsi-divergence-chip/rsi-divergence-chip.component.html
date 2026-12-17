@@ -3,12 +3,13 @@
     class="rsi-div"
     [class]="'rsi-div rsi-div--' + tone()"
     [class.rsi-div--stale]="stale()"
+    [attr.data-source]="evidence()?.source ?? 'Recorded'"
     role="note"
     tabindex="0"
     data-testid="rsi-divergence-chip"
     [attr.data-status]="evidence()?.status"
     [matTooltip]="tooltip()"
     [attr.aria-label]="'RSI divergence: ' + label() + '. Technical evidence, not a recommendation.'"
-    >{{ label() }}@if (stale()) { <span class="rsi-div-flag" aria-hidden="true"> · stale</span> }</span
+    >{{ label() }}@if (computedOnly()) { <span class="rsi-div-flag" aria-hidden="true"> - computed</span> }@if (stale()) { <span class="rsi-div-flag" aria-hidden="true"> · stale</span> }</span
   >
 }

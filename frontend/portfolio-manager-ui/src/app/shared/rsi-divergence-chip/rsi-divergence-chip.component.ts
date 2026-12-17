@@ -49,4 +49,6 @@ export class RsiDivergenceChipComponent {
     });
   });
   protected readonly stale = computed(() => this.evidence()?.evidenceHealth === 'Stale');
+  /** Computed by the detector from the latest evaluation, not (yet) a recorded Signal Tracker event. */
+  protected readonly computedOnly = computed(() => this.evidence()?.source === 'Computed');
 }

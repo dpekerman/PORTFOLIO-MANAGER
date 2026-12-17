@@ -263,6 +263,80 @@ public sealed class RsiDivergenceScratchSqlTests(ITestOutputHelper output)
         output.WriteLine($"[15] existing data intact: fingerprint unchanged for all pre-existing rows; {created} synthetic rows added; 0 RSI rows for real users");
     }
 
+    [RsiScratchSqlFact]
+    public async Task Post_settle_pass_publishes_once_and_preserves_an_unverified_baseline_on_the_restored_scratch_catalog()
+    {
+        var builder = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("PM_RSI_SCRATCH_CONNECTION")
+            ?? throw new InvalidOperationException("A scratch connection string is required."));
+        builder.DataSource.Should().Be("localhost");
+        builder.InitialCatalog.Should().StartWith("PortfolioManager_RsiDivTest_");
+        builder.InitialCatalog.Should().Be(Environment.GetEnvironmentVariable("PM_RSI_SCRATCH_APPROVED_DATABASE"));
+        builder.TrustServerCertificate = true;
+        var cs = builder.ConnectionString;
+        DbContextOptions<AppDbContext> Options() => new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(cs).Options;
+        const string stale = "rsi-scratch-user-PS-stale", fresh = "rsi-scratch-user-PS-fresh", legacy = "rsi-scratch-user-PS-legacy";
+
+        var existing = await FingerprintAsync(cs, "rsi-scratch-user");
+        var target = new DateOnly(2026, 12, 16);
+        var closes = RsiRig.Closes();
+        var full = RsiRig.BarsEndingOn(closes, target);
+        var truncated = closes.Take(full.FindIndex(b => b.Date == RsiDivergenceDetector.Detect(full).Signals.First().ConfirmationDate) + 1).ToList();
+        var (_, template) = await RsiRig.EvaluateAsync();
+        FinalActionEvaluation Eval(DateOnly session, DateTime computedAt) => template with
+        {
+            Scans = new Dictionary<string, RsiScanResult>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["HELD.TO"] = RsiRig.Scan("HELD.TO", session, RsiRig.BarsEndingOn(truncated, session)),
+                ["NVDA.TO"] = RsiRig.Scan("NVDA.TO", session, RsiRig.BarsEndingOn(truncated, session), cdr: true),
+            },
+            Snapshot = template.Snapshot with { ComputedAtUtc = computedAt, Meta = new FinalActionEvaluationMeta(new HashSet<string>(), null, true) },
+        };
+        DateTime Et(int h, int m) => TimeZoneInfo.ConvertTimeToUtc(new DateTime(2026, 12, 16, h, m, 0), TradingCalendar.TorontoZone());
+        RsiDivergencePostSettlePublisher Publisher(AppDbContext db, FinalActionEvaluation? cached) => new(db, new ScratchFinalActions(cached),
+            new RsiDivergenceEventProducer(db, new RsiDivergenceShadowOptions { PublishEnabled = true }, NullLogger<RsiDivergenceEventProducer>.Instance),
+            NullLogger<RsiDivergencePostSettlePublisher>.Instance);
+
+        // 16:31 ET: the stale 4:31 PM evaluation (prior-session scans) is rejected; no baseline, no events.
+        await using (var db = new AppDbContext(Options()))
+        {
+            var o = await Publisher(db, Eval(target, Et(16, 31))).RunAsync(stale, Et(16, 31), false);
+            o.Reason.Should().Be("NoCurrentSessionData");
+        }
+        ((int)(await Scalar(cs, $"SELECT COUNT(*) FROM UserPreferences WHERE UserId = '{stale}'"))!).Should().Be(0);
+        output.WriteLine("[PS1] 16:31 ET: cached scans are for an unsettled session -> skipped; zero preferences and zero events written");
+
+        // 18:06 ET: publishes once, creates the verified baseline and the session marker; a repeat creates nothing.
+        await using (var db = new AppDbContext(Options()))
+            (await Publisher(db, Eval(target, Et(18, 6).AddSeconds(-30))).RunAsync(fresh, Et(18, 6), false)).Status.Should().Be("Published");
+        await using (var db = new AppDbContext(Options()))
+            (await Publisher(db, Eval(target, Et(18, 6).AddSeconds(-30))).RunAsync(fresh, Et(18, 7), false)).Reason.Should().Be("AlreadyPublished");
+        ((int)(await Scalar(cs, $"SELECT COUNT(*) FROM SignalAuditEvents WHERE UserId = '{fresh}' AND SignalType LIKE 'TE:RSI%'"))!).Should().Be(1);
+        ((int)(await Scalar(cs, $"SELECT COUNT(*) FROM UserPreferences WHERE UserId = '{fresh}' AND PreferenceKey IN ('rsiDivergence.publishBaseline','rsiDivergence.publishBaselineVerified','rsiDivergence.postSettleSession') AND PreferenceValue = '2026-12-16'"))!).Should().Be(3);
+        output.WriteLine("[PS2] 18:06 ET: 1 event, baseline + verification + session marker = 2026-12-16; repeat run skipped (AlreadyPublished)");
+
+        // A pre-existing unverified baseline is preserved byte-for-byte and blocks publication.
+        await using (var seed = new AppDbContext(Options()))
+        {
+            seed.UserPreferences.Add(new UserPreference { UserId = legacy, PreferenceKey = RsiDivergenceEventProducer.BaselinePreferenceKey, PreferenceValue = "2026-12-15" });
+            await seed.SaveChangesAsync();
+        }
+        await using (var db = new AppDbContext(Options()))
+            (await Publisher(db, Eval(target, Et(18, 6))).RunAsync(legacy, Et(18, 6), false)).Reason.Should().Be("BaselineUnverified");
+        ((string)(await Scalar(cs, $"SELECT PreferenceValue FROM UserPreferences WHERE UserId = '{legacy}' AND PreferenceKey = 'rsiDivergence.publishBaseline'"))!).Should().Be("2026-12-15");
+        ((int)(await Scalar(cs, $"SELECT COUNT(*) FROM SignalAuditEvents WHERE UserId = '{legacy}'"))!).Should().Be(0);
+        output.WriteLine("[PS3] unverified baseline 2026-12-15 preserved unchanged; BaselineUnverified; 0 events");
+
+        (await FingerprintAsync(cs, "rsi-scratch-user")).Should().Be(existing);
+        output.WriteLine("[PS4] fingerprint of all pre-existing rows unchanged");
+    }
+
+    private sealed class ScratchFinalActions(FinalActionEvaluation? cached) : IFinalActionService
+    {
+        public Task<FinalActionSnapshotDto> ComputeAsync(string userId, bool fresh = false, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> PublishPortfolioActionsAsync(string userId, FinalActionSnapshotDto snapshot, CancellationToken ct = default) => throw new NotSupportedException();
+        public FinalActionEvaluation? TryGetCachedEvaluation(string userId) => cached;
+    }
+
     private static int confirm0(List<decimal> closes)
     {
         var probe = RsiRig.BarsEndingOn(closes, RsiRig.Today());

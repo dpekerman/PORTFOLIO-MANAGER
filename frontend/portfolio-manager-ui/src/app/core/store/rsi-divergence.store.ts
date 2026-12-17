@@ -3,7 +3,7 @@ import { tapResponse } from '@ngrx/operators';
 import { patchState, signalStore, withComputed, withMethods, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { filter, pipe, switchMap, tap } from 'rxjs';
-import { RsiDivergenceEvidence } from '../models/rsi-divergence.models';
+import { RsiDivergenceEvidence, RsiDivergenceRunStatus } from '../models/rsi-divergence.models';
 import { RsiDivergenceApiService } from '../services/rsi-divergence-api.service';
 import { setError, setLoaded, setLoading, withRequestStatus } from './features/request-status.feature';
 
@@ -14,6 +14,8 @@ interface RsiDivergenceState {
   checked: boolean;
   items: Record<string, RsiDivergenceEvidence>;
   generatedAtUtc: string | null;
+  /** The last post-settle pass (Automation tab). Null until loaded. */
+  runStatus: RsiDivergenceRunStatus | null;
 }
 
 /**
@@ -23,7 +25,7 @@ interface RsiDivergenceState {
  */
 export const RsiDivergenceStore = signalStore(
   { providedIn: 'root' },
-  withState<RsiDivergenceState>({ enabled: false, checked: false, items: {}, generatedAtUtc: null }),
+  withState<RsiDivergenceState>({ enabled: false, checked: false, items: {}, generatedAtUtc: null, runStatus: null }),
   withRequestStatus(),
   withComputed(({ items }) => ({
     count: computed(() => Object.keys(items()).length),
@@ -62,6 +64,13 @@ export const RsiDivergenceStore = signalStore(
     let lastKey = '';
     return {
       load,
+      /** Reads the last post-settle pass for the Automation tab. A failure leaves the previous value; the card then shows nothing. */
+      loadStatus(): void {
+        api.getStatus().subscribe({
+          next: (runStatus) => patchState(store, { runStatus: runStatus && typeof runStatus === 'object' ? runStatus : null }),
+          error: () => patchState(store, { runStatus: null }),
+        });
+      },
       /** Loads evidence for these symbols unless the backend already said the feature is off or the same set was just requested. */
       ensure(symbols: readonly string[]): void {
         if (store.checked() && !store.enabled()) return;

@@ -76,6 +76,15 @@ describe('RsiDivergenceChipComponent', () => {
     expect(chip!.getAttribute('role')).toBe('note');
   });
 
+  it('flags computed evidence as not recorded, and recorded evidence plainly', () => {
+    const computed = create({ evidence: evidence({ source: 'Computed', eventId: null }) }).chip!;
+    expect(computed.getAttribute('data-source')).toBe('Computed');
+    expect(computed.textContent).toContain('computed');
+    const recorded = create({ evidence: evidence({ source: 'Recorded' }) }).chip!;
+    expect(recorded.getAttribute('data-source')).toBe('Recorded');
+    expect(recorded.textContent).not.toContain('computed');
+  });
+
   it('masks pivot prices in the tooltip in demo mode', () => {
     TestBed.inject(DemoModeStore);
     const { fixture } = create({ evidence: evidence() });
