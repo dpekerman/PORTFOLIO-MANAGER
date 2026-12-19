@@ -75,7 +75,7 @@ public sealed class RsiDivergencePostSettleTests : IAsyncLifetime
     }
 
     private RsiDivergencePostSettlePublisher Publisher(AppDbContext db, FakeFinalActions fa, bool enabled = true, Func<DateTime>? clock = null) =>
-        new(db, fa, Producer(db, enabled), NullLogger<RsiDivergencePostSettlePublisher>.Instance, clock);
+        new(db, fa, Producer(db, enabled), NullLogger<RsiDivergencePostSettlePublisher>.Instance, clock ?? (() => EtOnTarget(20, 0)));
 
     private static async Task<int> Events(AppDbContext db) => await db.SignalAuditEvents.CountAsync(e => SignalTypeCatalog.RsiBullishDivergenceKey == e.SignalType || SignalTypeCatalog.RsiBearishDivergenceKey == e.SignalType);
     private static Task<string?> Pref(AppDbContext db, string key) =>
