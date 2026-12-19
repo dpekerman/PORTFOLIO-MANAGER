@@ -142,7 +142,8 @@ function Send-FailureAlert {
 
         $cfgPath = Join-Path $PublishDir "appsettings.Development.json"
         if (-not (Test-Path $cfgPath)) { $cfgPath = Join-Path $PublishDir "appsettings.json" }
-        $recipientsPath = Join-Path $PublishDir "notification-recipients.json"
+        $recipientsPath = Join-Path $env:LOCALAPPDATA "PortfolioManager\config\notification-recipients.json"
+        if (-not (Test-Path $recipientsPath)) { $recipientsPath = Join-Path $PublishDir "notification-recipients.json" }
 
         if (-not (Test-Path $cfgPath) -or -not (Test-Path $recipientsPath)) {
             Write-Log "WARNING: Cannot send failure alert - config not found ($cfgPath or $recipientsPath)."
@@ -284,6 +285,12 @@ try {
         -Headers @{ "X-Automation-Key" = $secretBase64; "X-Automation-Correlation-Id" = $correlationId } `
         -UseBasicParsing -TimeoutSec 15
     Write-Log "Trigger POST returned $($resp.StatusCode): $($resp.Content)"
+    if ($resp.Content -match '"reason"\s*:\s*"disabled"') {
+        $reason = "The backend accepted the trigger but Automation is DISABLED, so no EOD run started. Enable it in Configuration -> Automation."
+        Write-Log "ERROR: $reason"
+        Send-FailureAlert -Reason $reason
+        exit 1
+    }
 } catch {
     $reason = "Trigger POST failed: $($_.Exception.Message)"
     Write-Log "ERROR: $reason"

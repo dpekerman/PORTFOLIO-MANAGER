@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Tests: Watchlist #27 (fast)",
+      "type": "shell",
+      "command": "powershell -NoProfile -File scripts/run-tests.ps1 -Scope Watchlist",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Tests: Backend (filter…)",
+      "type": "shell",
+      "command": "powershell -NoProfile -File scripts/run-tests.ps1 -Scope Backend -Filter '${input:filter}'",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Tests: Frontend (file pattern…)",
+      "type": "shell",
+      "command": "powershell -NoProfile -File scripts/run-tests.ps1 -Scope Frontend -Filter '${input:filter}'",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Tests: Full + build (slow)",
+      "type": "shell",
+      "command": "powershell -NoProfile -File scripts/run-tests.ps1 -Scope Full",
+      "group": "test",
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "filter",
+      "type": "promptString",
+      "description": "Test name/file fragment (leave empty for all)",
+      "default": ""
+    }
+  ]
+}

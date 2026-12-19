@@ -1,0 +1,23 @@
+<h2 mat-dialog-title>{{ data.title }}</h2>
+<mat-dialog-content class="ad-content" data-testid="details-dialog">
+  @if (data.subtitle) {
+    <p class="ad-sub">{{ data.subtitle }}</p>
+  }
+  @for (section of data.sections; track section.heading) {
+    <section class="ad-section">
+      <h3>{{ section.heading }}</h3>
+      <dl class="ad-list">
+        @for (line of section.lines; track line.label) {
+          <dt>{{ line.label }}</dt>
+          <dd [class.demo-redact]="line.sensitive && fmt.isBlurred()" [attr.data-testid]="line.testId">{{ line.value }}</dd>
+        }
+      </dl>
+      @if (section.note) {
+        <p class="ad-note">{{ section.note }}</p>
+      }
+    </section>
+  }
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  <button mat-button type="button" mat-dialog-close cdkFocusInitial>Close</button>
+</mat-dialog-actions>

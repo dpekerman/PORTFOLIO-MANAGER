@@ -55,9 +55,10 @@ public sealed class MissedDataRecoveryService(
         try
         {
             logger.LogInformation("[MissedDataRecovery] Starting recovery run with {TimeoutMinutes}-minute deadline.", timeoutMinutes);
-            tradingDate = await tradingSessionGuard.GetLatestTradingDateAsync(runCt);
+            var latestTradingDate = await tradingSessionGuard.GetLatestTradingDateAsync(runCt);
+            tradingDate = latestTradingDate;
             eodStep = await RunEodSignalsStepAsync(runCt);
-            snapshotStep = await RunSnapshotStepAsync(tradingDate.Value, runCt);
+            snapshotStep = await RunSnapshotStepAsync(latestTradingDate ?? throw new InvalidOperationException("No trading date available."), runCt);
             screenerStep = await RunValueScreenerStepAsync(runCt);
             logger.LogInformation("[MissedDataRecovery] Recovery run finished.");
             return new MissedDataRecoveryResult(true, "Completed", eodStep, snapshotStep, screenerStep, tradingDate);

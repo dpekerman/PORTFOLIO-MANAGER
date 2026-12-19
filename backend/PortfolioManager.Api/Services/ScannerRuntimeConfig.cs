@@ -7,7 +7,7 @@ namespace PortfolioManager.Api.Services;
 /// Singleton that holds runtime-overridable scanner settings (e.g. EOD confirmation window).
 /// Configured initially from appsettings via constructor injection; overridden at runtime via
 /// the PUT /api/scanner/eod-settings endpoint.
-/// Settings are also persisted to scanner-eod-config.json in AppContext.BaseDirectory so they
+/// Settings are also persisted to scanner-eod-config.json in RuntimeStatePaths.StateDirectory so they
 /// survive server restarts.
 /// </summary>
 public sealed class ScannerRuntimeConfig
@@ -33,8 +33,7 @@ public sealed class ScannerRuntimeConfig
     private static readonly string[] EasternTzIds =
         ["Eastern Standard Time", "America/New_York"];
 
-    private static readonly string ConfigFilePath =
-        Path.Combine(AppContext.BaseDirectory, "scanner-eod-config.json");
+    private static readonly string ConfigFilePath = RuntimeStatePaths.Resolve("scanner-eod-config.json");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
