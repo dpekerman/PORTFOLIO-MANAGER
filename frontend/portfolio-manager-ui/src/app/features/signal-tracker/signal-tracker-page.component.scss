@@ -330,28 +330,24 @@
   justify-content: center;
 }
 
-/* Same colours as the Final Action badges on the Watchlist. */
 .sig-type {
   display: inline-block;
   padding: 2px 9px;
-  border: 1px solid transparent;
+  border: 1px solid hsl(var(--signal-hue) 55% 48%);
   border-radius: 20px;
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.3px;
   white-space: nowrap;
+  background: hsl(var(--signal-hue) 72% 90%);
+  color: hsl(var(--signal-hue) 55% 20%);
 }
 
-.sig-buy {
-  background: rgba(0, 200, 83, 0.82);
-  color: #000;
-  border-color: rgba(0, 200, 83, 0.9);
-}
-
-.sig-sell {
-  background: rgba(255, 23, 68, 0.14);
-  color: #ff5252;
-  border-color: rgba(255, 23, 68, 0.3);
+.sig-starter-entry {
+  background: #bbf7d0;
+  border-color: #15803d;
+  color: #14532d;
+  box-shadow: inset 0 0 0 1px rgba(21, 128, 61, 0.15);
 }
 
 .symbol {
@@ -595,13 +591,6 @@
 .act-na {
   color: var(--mat-sys-on-surface-variant);
   font-style: italic;
-}
-
-/* Technical Events use a neutral tint so they never read as a Buy / Sell recommendation. */
-.sig-event {
-  background: rgba(0, 131, 143, 0.14);
-  color: var(--mat-sys-on-surface);
-  border-color: rgba(0, 131, 143, 0.5);
 }
 
 .kind-badge {

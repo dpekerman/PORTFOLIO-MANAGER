@@ -63,6 +63,7 @@ import {
 import { describeReasonCode, stateLabel } from '../../shared/final-action-details-dialog/final-action-labels';
 import { SignalDetailsDialogComponent } from './signal-details-dialog.component';
 import { buildEffectivenessChart } from './signal-effectiveness-chart';
+import { isStarterEntrySignalType, signalTypeHue } from './signal-type-color';
 
 const TICKER_DEBOUNCE_MS = 350;
 const PRIORITY_CANDIDATE_KEY = 'PRIORITY_CANDIDATE';
@@ -350,6 +351,9 @@ export class SignalTrackerPageComponent implements OnInit {
   /** Lifecycle badge: Active rows the latest evaluation did not confirm show as Revalidation Required. */
   protected readonly statusMeta = signalLifecycleMeta;
   protected readonly evidenceWarning = signalEvidenceWarning;
+  protected readonly signalTypeHue = signalTypeHue;
+  protected readonly isStarterEntrySignalType = isStarterEntrySignalType;
+  protected readonly signalTypeCatalog = this.store.signalTypes;
 
   protected statusTooltip(row: SignalAuditRow): string {
     const meta = signalLifecycleMeta(row);

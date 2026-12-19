@@ -29,7 +29,8 @@ public sealed class PortfolioService(
     AppDbContext db,
     IMarketDataProvider marketData,
     IMutationClock mutationClock,
-    IHttpContextAccessor httpCtx) : IPortfolioService
+    IHttpContextAccessor httpCtx,
+    IPortfolioSnapshotService? portfolioSnapshots = null) : IPortfolioService
 {
     private string? CurrentUserId() => httpCtx.HttpContext?.User.FindFirstValue(ClaimTypes.NameIdentifier);
     private bool IsAdmin() => httpCtx.HttpContext?.User.IsInRole("Admin") ?? false;
@@ -125,7 +126,8 @@ public sealed class PortfolioService(
         db.PortfolioItems.Add(item);
         await db.SaveChangesAsync(ct);
         // A closing transaction needs its row id first; the snapshot is saved in the same unit of work.
-        var fa = await FinalActionAtTradeCapture.StageAsync(db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct);
+        var fa = await FinalActionAtTradeCapture.StageAsync(
+            db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct, CurrentUserId());
         if (fa is not null) await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
         mutationClock.Touch();
@@ -166,6 +168,16 @@ public sealed class PortfolioService(
             ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct) : null;
         var item = await OwnedItems().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (item is null) return null;
+        var attributionUserId = CurrentUserId() ?? item.UserId;
+        PortfolioItemDto? publishedBadge = null;
+        if (!string.Equals(item.TransactionType, "CLOSE", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(request.TransactionType, "CLOSE", StringComparison.OrdinalIgnoreCase)
+            && attributionUserId is not null
+            && portfolioSnapshots is not null)
+        {
+            publishedBadge = (await portfolioSnapshots.GetLatestAsync(attributionUserId, ct))
+                ?.FirstOrDefault(s => s.Item.Id == item.Id)?.Item;
+        }
         // Legacy CLOSE rows saved without a date stay correctable; only an unchanged type/quantity qualifies.
         var legacyIncompleteClose = string.Equals(item.TransactionType, "CLOSE", StringComparison.OrdinalIgnoreCase)
             && item.CloseDate is null
@@ -249,7 +261,9 @@ public sealed class PortfolioService(
 
         // Only the transition into CLOSE records a new closing transaction; later edits never touch the snapshot.
         if (!wasClose && IsCloseRow(item))
-            await FinalActionAtTradeCapture.StageAsync(db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct);
+            await FinalActionAtTradeCapture.StageAsync(
+                db, item, TransactionFinalActionSnapshot.AtRecording, DateTime.UtcNow, ct,
+                attributionUserId, publishedBadge);
 
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);

@@ -87,32 +87,42 @@ public static class FinalActionAtTradeCapture
     /// evidence yields an Unavailable snapshot.
     /// </summary>
     public static async Task<TransactionFinalActionSnapshot?> StageAsync(
-        AppDbContext db, PortfolioItem item, string method, DateTime nowUtc, CancellationToken ct)
+        AppDbContext db, PortfolioItem item, string method, DateTime nowUtc, CancellationToken ct,
+        string? attributionUserId = null, PortfolioItemDto? publishedBadge = null)
     {
         if (!IsClose(item) || item.CloseDate is null || item.Id == 0 || item.IsManual) return null;
         if (await db.TransactionFinalActionSnapshots.AnyAsync(s => s.TransactionId == item.Id, ct)
             || db.TransactionFinalActionSnapshots.Local.Any(s => s.TransactionId == item.Id)) return null;
 
         var execution = DateOnly.FromDateTime(item.CloseDate.Value);
+        var effectiveUserId = attributionUserId ?? item.UserId;
         FinalActionAttribution result;
-        try
+        var badge = ResolvePublishedBadge(item, publishedBadge, effectiveUserId, execution);
+        if (badge is not null)
         {
-            var events = await db.SignalAuditEvents.AsNoTracking()
-                .Where(e => e.UserId == (item.UserId ?? string.Empty) && e.Symbol == item.Symbol
-                    && e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix))
-                .ToListAsync(ct);
-            result = FinalActionAtTradeResolver.Resolve(
-                new FinalActionTradeContext(item.UserId, item.Symbol, item.HoldingRole, execution), events);
+            result = new FinalActionAttribution(TransactionFinalActionSnapshot.Captured, null, null);
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        else
         {
-            result = new FinalActionAttribution(TransactionFinalActionSnapshot.Unavailable, "EvidenceReadFailed", null);
+            try
+            {
+                var events = await db.SignalAuditEvents.AsNoTracking()
+                    .Where(e => e.UserId == (effectiveUserId ?? string.Empty) && e.Symbol == item.Symbol
+                        && e.SignalType.StartsWith(SignalTypeCatalog.FinalActionPrefix))
+                    .ToListAsync(ct);
+                result = FinalActionAtTradeResolver.Resolve(
+                    new FinalActionTradeContext(effectiveUserId, item.Symbol, item.HoldingRole, execution), events);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                result = new FinalActionAttribution(TransactionFinalActionSnapshot.Unavailable, "EvidenceReadFailed", null);
+            }
         }
 
         var snapshot = new TransactionFinalActionSnapshot
         {
             TransactionId = item.Id,
-            UserId = item.UserId,
+            UserId = effectiveUserId,
             Symbol = item.Symbol,
             AccountType = item.AccountType,
             RoleAtTrade = item.HoldingRole,
@@ -123,7 +133,15 @@ public static class FinalActionAtTradeCapture
             Status = result.Status,
             UnavailableReason = result.Reason,
         };
-        if (result.Source is { } src)
+        if (badge is not null)
+        {
+            snapshot.FinalActionId = FinalActionCatalog.CanonicalId(badge.FinalAction!);
+            snapshot.FinalActionLabel = badge.FinalAction;
+            snapshot.EvaluatedAtUtc = badge.FinalActionUpdatedAt;
+            snapshot.EvaluationSession = DateOnly.ParseExact(badge.FinalActionSession!, "yyyy-MM-dd");
+            snapshot.SourceOrigin = "PortfolioBadge";
+        }
+        else if (result.Source is { } src)
         {
             var id = src.SignalType[SignalTypeCatalog.FinalActionPrefix.Length..];
             snapshot.FinalActionId = id;
@@ -135,6 +153,26 @@ public static class FinalActionAtTradeCapture
         }
         db.TransactionFinalActionSnapshots.Add(snapshot);
         return snapshot;
+    }
+
+    private static PortfolioItemDto? ResolvePublishedBadge(
+        PortfolioItem item, PortfolioItemDto? badge, string? effectiveUserId, DateOnly executionDate)
+    {
+        if (effectiveUserId is null
+            || badge is null
+            || badge.Id != item.Id
+            || !string.Equals(badge.Symbol, item.Symbol, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals((badge.HoldingRole ?? string.Empty).Trim(), (item.HoldingRole ?? string.Empty).Trim(),
+                StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(badge.FinalAction)
+            || badge.FinalActionUpdatedAt is null
+            || string.IsNullOrWhiteSpace(badge.FinalActionSession)
+            || !DateOnly.TryParseExact(badge.FinalActionSession, "yyyy-MM-dd", out var session)
+            || session >= executionDate
+            || badge.FinalActionUpdatedAt.Value >= FinalActionAtTradeResolver.ExecutionDayStartUtc(executionDate))
+            return null;
+
+        return badge;
     }
 
     public static FinalActionAtTradeDto ToDto(PortfolioItem item, TransactionFinalActionSnapshot? s)
