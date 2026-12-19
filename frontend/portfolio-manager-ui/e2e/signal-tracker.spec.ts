@@ -33,6 +33,30 @@ test.describe('signal tracker', () => {
     await expectNoHorizontalPageOverflow(page);
   });
 
+  test('uses a distinct color for each signal type and reuses it for the same type', async ({ page }) => {
+    seedLifecycleHistory();
+    await page.goto('/signal-tracker');
+
+    const priorityBadges = page
+      .locator('tr.signal-row:visible')
+      .filter({ hasText: 'Priority Candidate' })
+      .getByTestId('signal-type-badge');
+    const starterBadge = page.locator('tr.signal-row:visible', { hasText: 'WMT.TO' }).getByTestId('signal-type-badge');
+    const starterRepeat = page.locator('tr.signal-row:visible', { hasText: 'BMO.TO' }).getByTestId('signal-type-badge');
+
+    await expect(priorityBadges.first()).toBeVisible();
+    await expect(starterBadge).toBeVisible();
+
+    const priorityColor = await priorityBadges.first().evaluate((badge) => getComputedStyle(badge).backgroundColor);
+    const starterColor = await starterBadge.evaluate((badge) => getComputedStyle(badge).backgroundColor);
+    const starterRepeatColor = await starterRepeat.evaluate((badge) => getComputedStyle(badge).backgroundColor);
+
+    expect(starterColor).not.toBe(priorityColor);
+    expect(starterRepeatColor).toBe(starterColor);
+    await expect(starterBadge).toHaveClass(/sig-starter-entry/);
+    await expect(starterBadge).toHaveCSS('--signal-hue', '140');
+  });
+
   test('the old Audit address redirects to the Signal Tracker', async ({ page }) => {
     await page.goto('/audit/signals');
     await expect(page).toHaveURL(/\/signal-tracker$/);

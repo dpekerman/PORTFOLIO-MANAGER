@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services;
@@ -206,6 +207,66 @@ public class Pm003CloseDecisionTests
         result!.Updated.FinalActionAtTrade!.Id.Should().Be("TRIM");
         result.NewOpenItem!.FinalActionAtTrade.Should().BeNull();
         (await db.TransactionFinalActionSnapshots.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Open_to_close_captures_the_published_portfolio_badge_without_an_audit_event()
+    {
+        await using var db = NewDb();
+        var snapshots = new PortfolioSnapshotService(db, NullLogger<PortfolioSnapshotService>.Instance);
+        var svc = new PortfolioService(db, null!, new MutationClock(), Trader(), snapshots);
+        var open = await svc.AddAsync(new(
+            "SYNTH.TO", "Synthetic", 100, 10, "OPEN", "A",
+            new DateTime(2026, 1, 5), null, null, "Manual", "Swing", null));
+        await snapshots.SaveAsync("u1",
+            [new PortfolioSummaryDto(open with
+            {
+                FinalAction = "Trim / Review",
+                FinalActionUpdatedAt = new DateTime(2026, 3, 9, 21, 0, 0, DateTimeKind.Utc),
+                FinalActionSession = "2026-03-09",
+            }, null)]);
+
+        var result = await svc.UpdateAsync(open.Id, new UpdatePortfolioItemRequest(
+            "Synthetic", 100, 10, TransactionType: "CLOSE", AccountType: "A",
+            OpenDate: new DateTime(2026, 1, 5), CloseDate: new DateTime(2026, 3, 10),
+            ClosingPrice: 12m, HoldingRole: "Swing"));
+
+        result!.Updated.FinalActionAtTrade.Should().Match<FinalActionAtTradeDto>(fa =>
+            fa.Status == "Captured" && fa.Id == "TRIM/REVIEW" && fa.Label == "Trim / Review");
+        var stored = await db.TransactionFinalActionSnapshots.SingleAsync();
+        stored.SourceOrigin.Should().Be("PortfolioBadge");
+        stored.SourceEventId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Legacy_null_user_close_uses_authenticated_user_for_signal_attribution()
+    {
+        await using var db = NewDb();
+        db.SignalAuditEvents.Add(Fa("EXIT", D(2026, 3, 9)));
+        db.PortfolioItems.Add(new PortfolioItem
+        {
+            Symbol = "SYNTH.TO",
+            CompanyName = "Synthetic",
+            Shares = 100,
+            AverageCostBasis = 10,
+            TransactionType = "OPEN",
+            AccountType = "A",
+            OpenDate = new DateTime(2026, 1, 5),
+            HoldingRole = "Swing",
+            UserId = null,
+        });
+        await db.SaveChangesAsync();
+        var svc = new PortfolioService(db, null!, new MutationClock(), Trader());
+        var item = await db.PortfolioItems.SingleAsync();
+
+        var result = await svc.UpdateAsync(item.Id, new UpdatePortfolioItemRequest(
+            "Synthetic", 100, 10, TransactionType: "CLOSE", AccountType: "A",
+            OpenDate: new DateTime(2026, 1, 5), CloseDate: new DateTime(2026, 3, 10),
+            ClosingPrice: 12m, HoldingRole: "Swing"));
+
+        result!.Updated.FinalActionAtTrade.Should().Match<FinalActionAtTradeDto>(fa =>
+            fa.Status == "Captured" && fa.Id == "EXIT");
+        (await db.TransactionFinalActionSnapshots.SingleAsync()).UserId.Should().Be("u1");
     }
 
     [Fact]

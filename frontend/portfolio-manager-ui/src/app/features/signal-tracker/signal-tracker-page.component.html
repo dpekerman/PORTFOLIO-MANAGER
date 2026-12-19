@@ -284,9 +284,9 @@
             <div class="type-cell">
             <span
               class="sig-type"
-              [class.sig-buy]="row.direction === 'Buy' && !isTechnicalEvent(row)"
-              [class.sig-sell]="row.direction === 'Sell' && !isTechnicalEvent(row)"
-              [class.sig-event]="isTechnicalEvent(row)"
+              data-testid="signal-type-badge"
+              [style.--signal-hue]="signalTypeHue(row.signalType, signalTypeCatalog())"
+              [class.sig-starter-entry]="isStarterEntrySignalType(row.signalType)"
             >{{ row.signalTypeLabel }}</span>
             <span class="kind-badge" [class]="'kind-badge ' + kindView(row).cls" data-testid="kind-badge" [matTooltip]="kindView(row).tip">{{ kindView(row).short }}</span>
             </div>
