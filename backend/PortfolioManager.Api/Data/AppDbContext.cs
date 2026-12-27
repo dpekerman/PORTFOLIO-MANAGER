@@ -64,6 +64,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<OpportunitySnapshot> OpportunitySnapshots => Set<OpportunitySnapshot>();
     public DbSet<OpportunityRefreshState> OpportunityRefreshStates => Set<OpportunityRefreshState>();
     public DbSet<SymbolDataIssue> SymbolDataIssues => Set<SymbolDataIssue>();
+    public DbSet<TradingDecisionPlan> TradingDecisionPlans => Set<TradingDecisionPlan>();
+    public DbSet<TradingDecisionTechnicalSnapshot> TradingDecisionTechnicalSnapshots => Set<TradingDecisionTechnicalSnapshot>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -404,6 +406,70 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(e => e.PreferenceKey).IsRequired().HasMaxLength(100);
             entity.Property(e => e.PreferenceValue).IsRequired().HasDefaultValue("");
             entity.HasIndex(e => new { e.UserId, e.PreferenceKey }).IsUnique();
+        });
+
+        modelBuilder.Entity<TradingDecisionPlan>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.CompanyName).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.AnalysisSymbol).HasMaxLength(20);
+            entity.Property(e => e.AnalysisMarket).HasMaxLength(40);
+            entity.Property(e => e.AnalysisCurrency).HasMaxLength(10);
+            entity.Property(e => e.IdentityStatus).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.IdentityDetail).HasMaxLength(500);
+            entity.Property(e => e.Role).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Intent).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.ManualAction).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.EntryPrice).HasPrecision(18, 4);
+            entity.Property(e => e.TargetPrice).HasPrecision(18, 4);
+            entity.Property(e => e.StopPrice).HasPrecision(18, 4);
+            entity.Property(e => e.Currency).IsRequired().HasMaxLength(3);
+            entity.Property(e => e.Percentage).HasPrecision(9, 4);
+            entity.Property(e => e.Quantity).HasPrecision(18, 4);
+            entity.Property(e => e.NextCondition).HasMaxLength(500);
+            entity.Property(e => e.Notes).HasMaxLength(2000);
+            entity.Property(e => e.ArchiveReason).HasMaxLength(500);
+            entity.Property(e => e.RelationshipKey).HasMaxLength(100);
+            entity.Property(e => e.LastQuotePrice).HasPrecision(18, 4);
+            entity.Property(e => e.LastQuoteChangePct).HasPrecision(18, 4);
+            entity.Property(e => e.LastQuoteCurrency).HasMaxLength(3);
+            entity.Property(e => e.LastQuoteMarketState).HasMaxLength(40);
+            entity.Property(e => e.RowVersion).IsRowVersion();
+            entity.HasIndex(e => new { e.UserId, e.IsActive, e.UpdatedAtUtc });
+            entity.HasIndex(e => new { e.UserId, e.RelationshipKey });
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.Role, e.Intent, e.ManualAction })
+                .IsUnique()
+                .HasFilter("[IsActive] = 1");
+            entity.HasOne(e => e.RelatedPlan)
+                .WithMany()
+                .HasForeignKey(e => e.RelatedPlanId)
+                .OnDelete(DeleteBehavior.NoAction);
+            entity.ToTable(tb => tb.HasCheckConstraint(
+                "CK_TradingDecisionPlans_Prices",
+                "([EntryPrice] IS NULL OR [EntryPrice] > 0) AND ([TargetPrice] IS NULL OR [TargetPrice] > 0) AND ([StopPrice] IS NULL OR [StopPrice] > 0)"));
+            entity.ToTable(tb => tb.HasCheckConstraint(
+                "CK_TradingDecisionPlans_Sizing",
+                "([Percentage] IS NULL OR ([Percentage] > 0 AND [Percentage] <= 100)) AND ([Quantity] IS NULL OR [Quantity] > 0)"));
+        });
+
+        modelBuilder.Entity<TradingDecisionTechnicalSnapshot>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.AnalysisSymbol).HasMaxLength(20);
+            entity.Property(e => e.AnalysisMarket).HasMaxLength(40);
+            entity.Property(e => e.AnalysisCurrency).HasMaxLength(10);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.EvidenceVersion).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.InputHash).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.SnapshotJson).IsRequired();
+            entity.Property(e => e.ErrorSummary).HasMaxLength(1000);
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.EvidenceSession, e.InputHash })
+                .IsUnique();
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.EvidenceSession }).IsDescending(false, false, true);
         });
 
         modelBuilder.Entity<MarketLeadershipTracker>(entity =>

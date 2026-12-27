@@ -1,0 +1,161 @@
+<main class="decisions-page">
+  <header class="page-header">
+    <div class="title-wrap">
+      <span class="title-icon"><mat-icon>trending_up</mat-icon></span>
+      <div>
+        <h1>Trading Decisions</h1>
+        <p>Daily decision board — what to buy, what to review, and technical watch candidates</p>
+      </div>
+    </div>
+    <div class="page-actions" aria-label="Trading Decisions actions">
+      <button
+        mat-stroked-button
+        type="button"
+        [disabled]="store.refreshingQuotes()"
+        (click)="refreshQuotes()"
+        matTooltip="Refresh latest quotes only. FINAL ACTION and technical evidence remain unchanged."
+        data-testid="refresh-quotes"
+      >
+        @if (store.refreshingQuotes()) {
+          <mat-spinner diameter="18" />
+        } @else {
+          <mat-icon>refresh</mat-icon>
+        }
+        Refresh Quotes
+      </button>
+      <button
+        mat-stroked-button
+        type="button"
+        [disabled]="store.rebuildingTechnical()"
+        (click)="store.rebuildTechnical()"
+        matTooltip="Rebuild completed-session technical evidence only for manual symbols outside the current Opportunity snapshot."
+        data-testid="rebuild-technical"
+      >
+        @if (store.rebuildingTechnical()) {
+          <mat-spinner diameter="18" />
+        } @else {
+          <mat-icon>query_stats</mat-icon>
+        }
+        Rebuild Technical Evidence
+      </button>
+      <button mat-flat-button type="button" (click)="addManualPlan()" data-testid="add-manual-plan">
+        <mat-icon>add_task</mat-icon>
+        Add Ad-hoc
+      </button>
+      <button mat-stroked-button type="button" (click)="showArchivedPlans()">
+        <mat-icon>inventory_2</mat-icon>
+        Archived plans
+      </button>
+      <button mat-stroked-button type="button" (click)="export('csv')" [disabled]="matchingCount() === 0">
+        <mat-icon>download</mat-icon>
+        Export CSV
+      </button>
+      <button mat-stroked-button type="button" (click)="export('xlsx')" [disabled]="matchingCount() === 0">
+        <mat-icon>table_view</mat-icon>
+        Export XLSX
+      </button>
+    </div>
+  </header>
+
+  @if (store.response(); as response) {
+    <div class="source-note" role="note">
+      <mat-icon>info</mat-icon>
+      <span>
+        Board date {{ response.tradingDate }} · Validation {{ response.validationState }}
+        @if (response.quotesRefreshed) {
+          · Quotes refreshed without recomputing FINAL ACTION
+        }
+      </span>
+    </div>
+  }
+
+  @if (store.error(); as error) {
+    <div class="error-banner" role="alert">{{ error }}</div>
+  }
+  @if (store.technicalMessage(); as technicalMessage) {
+    <div class="source-note" role="status">{{ technicalMessage }}</div>
+  }
+
+  <app-trading-decision-summary-cards
+    [summary]="store.summary()"
+    [selected]="store.filter()"
+    (selectedChanged)="setFilter($event)"
+  />
+
+  <section class="board">
+    <div class="board-toolbar">
+      <mat-form-field appearance="outline" class="search-field" subscriptSizing="dynamic">
+        <mat-icon matPrefix>search</mat-icon>
+        <input
+          matInput
+          [value]="store.search()"
+          (input)="search($event)"
+          placeholder="Search ticker or company..."
+          aria-label="Search trading decisions"
+        />
+      </mat-form-field>
+
+      <div class="filter-chips" aria-label="Decision filters">
+        <button type="button" [class.active]="store.filter() === 'All'" [attr.aria-pressed]="store.filter() === 'All'"
+          (click)="store.setFilter('All')">
+          All
+        </button>
+        <button type="button" [class.active]="store.filter() === 'Watch'" [attr.aria-pressed]="store.filter() === 'Watch'"
+          (click)="store.setFilter('Watch')">
+          WATCH
+          @if (store.summary().watchCandidates) {
+            <span>{{ store.summary().watchCandidates }}</span>
+          }
+        </button>
+      </div>
+
+      <mat-button-toggle-group [value]="store.roleFilter()" (valueChange)="setRole($event)" aria-label="Role filter">
+        <mat-button-toggle value="All">All roles</mat-button-toggle>
+        <mat-button-toggle value="Swing">Swing</mat-button-toggle>
+        <mat-button-toggle value="Non-Swing">Non-Swing</mat-button-toggle>
+      </mat-button-toggle-group>
+
+      <mat-form-field appearance="outline" class="limit-field" subscriptSizing="dynamic">
+        <mat-label>Rows</mat-label>
+        <mat-select [value]="store.limit()" (valueChange)="setLimit($event)">
+          <mat-option [value]="10">Top 10</mat-option>
+          <mat-option [value]="20">Top 20</mat-option>
+          <mat-option value="All">All</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+
+    <div class="board-count" data-testid="decision-count">
+      Showing {{ filteredCount() }} of {{ matchingCount() }} {{ visibleLabel() }}
+      @if (store.filter() === 'Manual') {
+        <span>· Persistent advisory plans, never app-generated FINAL ACTIONs</span>
+      }
+    </div>
+
+    @if (store.loading() && !store.response()) {
+      <div class="loading-state" role="status">
+        <mat-spinner diameter="32" />
+        <span>Loading Trading Decisions...</span>
+      </div>
+    } @else {
+      <app-trading-decisions-grid
+        [rows]="store.rows()"
+        [selectedRowKey]="store.selectedRowKey()"
+        [sortKey]="store.sortKey()"
+        [sortDirection]="store.sortDirection()"
+        [emptyMessage]="store.filter() === 'Buy'
+          ? 'No confirmed application BUY decisions for this board date.'
+          : 'No Trading Decisions match the current filters.'"
+        (rowSelected)="store.select($event)"
+        (removeToday)="store.hide($event)"
+        (manualPlanEdit)="editManualPlan($event)"
+        (manualPlanArchive)="archiveManualPlan($event)"
+        (manualPlanSet)="setManualPlan($event)"
+        (openTradeWorkflow)="openAddPosition($event)"
+        (openRiskWorkflow)="openManageRisk($event)"
+        (sortChanged)="setSort($event.key, $event.direction)"
+      />
+    }
+
+  </section>
+</main>

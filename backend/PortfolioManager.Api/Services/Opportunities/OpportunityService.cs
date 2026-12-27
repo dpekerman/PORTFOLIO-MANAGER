@@ -19,6 +19,10 @@ public interface IOpportunityService
     /// <summary>One row's detail from a specific snapshot (or the latest). Null when the snapshot no longer exists (HTTP 410).</summary>
     Task<OpportunityDetailDto?> GetDetailAsync(string userId, string symbol, int? snapshotId, CancellationToken ct = default);
 
+    /// <summary>All immutable detail records from the latest snapshot for server-side technical evidence consumers.</summary>
+    Task<IReadOnlyList<OpportunityDetailDto>> GetLatestDetailsAsync(
+        string userId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OpportunityDetailDto>>([]);
+
     /// <summary>Builds and stores a new snapshot. Single-flight per user: throws <see cref="OpportunityRefreshInProgressException"/>.</summary>
     Task<OpportunitySnapshotDto> RefreshAsync(string userId, CancellationToken ct = default);
 }
@@ -187,6 +191,28 @@ public sealed class OpportunityService(
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
         var projected = (await WithDivergenceAsync(userId, [ProjectListingName(record.Row, listingNames)], ct))[0];
         return record with { SnapshotId = snap.Id, Row = projected };
+    }
+
+    public async Task<IReadOnlyList<OpportunityDetailDto>> GetLatestDetailsAsync(
+        string userId, CancellationToken ct = default)
+    {
+        var snap = await db.OpportunitySnapshots.AsNoTracking().Where(s => s.UserId == userId)
+            .OrderByDescending(s => s.ComputedAtUtc).ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync(ct);
+        if (snap is null) return [];
+
+        var payload = Deserialize(snap.SnapshotJson);
+        var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking()
+            .SingleOrDefaultAsync(p => p.UserId == userId, ct);
+        var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
+        var rows = payload.Records
+            .Select(r => ProjectListingName(r.Row, listingNames))
+            .ToList();
+        var projectedRows = await WithDivergenceAsync(userId, rows, ct);
+        var bySymbol = projectedRows.ToDictionary(r => r.Symbol, StringComparer.OrdinalIgnoreCase);
+        return payload.Records
+            .Select(r => r with { SnapshotId = snap.Id, Row = bySymbol[r.Row.Symbol] })
+            .ToArray();
     }
 
     // ── Refresh ───────────────────────────────────────────────────────────────

@@ -1,0 +1,56 @@
+@baseUrl = http://localhost:5000
+
+### Load the persisted Trading Decisions board
+GET {{baseUrl}}/api/trading-decisions
+
+### Refresh quotes only
+POST {{baseUrl}}/api/trading-decisions/refresh-quotes
+Content-Type: application/json
+
+{}
+
+### Remove a row for the current Toronto trading date
+POST {{baseUrl}}/api/trading-decisions/hide
+Content-Type: application/json
+
+{
+  "rowKey": "signal:1"
+}
+
+### List active manual plans
+GET {{baseUrl}}/api/trading-decisions/manual-plans
+
+### Add an arbitrary manual plan
+POST {{baseUrl}}/api/trading-decisions/manual-plans
+Content-Type: application/json
+
+{
+  "symbol": "AAPL",
+  "role": "Non-Swing",
+  "intent": "WATCH",
+  "manualAction": "WATCH THE RETEST",
+  "currency": "USD",
+  "entryPrice": null,
+  "targetPrice": null,
+  "stopPrice": null,
+  "percentage": null,
+  "quantity": null,
+  "nextCondition": "Wait for a verified setup.",
+  "notes": null,
+  "isIllustrative": false
+}
+
+### List archived manual plans
+GET {{baseUrl}}/api/trading-decisions/manual-plans?includeArchived=true
+
+### Reconcile the four approved plans (verified owner only)
+POST {{baseUrl}}/api/trading-decisions/manual-plans/reconcile-approved
+Content-Type: application/json
+
+{}
+
+### Rebuild completed-session technical evidence for manual-only symbols
+POST {{baseUrl}}/api/trading-decisions/rebuild-technical-evidence
+Content-Type: application/json
+
+{}

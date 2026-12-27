@@ -1,0 +1,197 @@
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatDialog } from '@angular/material/dialog';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSelectModule } from '@angular/material/select';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import {
+  TradingDecisionPlan,
+  TradingDecisionFilter,
+  TradingDecisionRow,
+  TradingDecisionSortKey,
+} from '../../core/models/portfolio.models';
+import {
+  TradingDecisionLimit,
+  TradingDecisionRoleFilter,
+  TradingDecisionsStore,
+} from '../../core/store/trading-decisions.store';
+import { TradingDecisionSummaryCardsComponent } from './trading-decision-summary-cards.component';
+import { TradingDecisionsGridComponent } from './trading-decisions-grid.component';
+import { ManualPlanDialogComponent } from './manual-plan-dialog.component';
+import { ArchivedManualPlansDialogComponent } from './archived-manual-plans-dialog.component';
+import { ConfirmDialogComponent, ConfirmDialogData } from '../../shared/confirm-dialog/confirm-dialog.component';
+import { AddStockDialogComponent, AddStockDialogData } from '../portfolio/add-stock-dialog/add-stock-dialog.component';
+import { openManageRiskDialog } from '../../shared/manage-risk-dialog/manage-risk-dialog.component';
+import { DemoModeStore } from '../../core/store/demo-mode.store';
+import { exportTradingDecisions } from './trading-decisions-export';
+
+@Component({
+  selector: 'app-trading-decisions-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    MatButtonModule,
+    MatButtonToggleModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressSpinnerModule,
+    MatSelectModule,
+    MatTooltipModule,
+    TradingDecisionSummaryCardsComponent,
+    TradingDecisionsGridComponent,
+  ],
+  templateUrl: './trading-decisions-page.component.html',
+  styleUrl: './trading-decisions-page.component.scss',
+})
+export class TradingDecisionsPageComponent {
+  protected readonly store = inject(TradingDecisionsStore);
+  private readonly dialog = inject(MatDialog);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly demo = inject(DemoModeStore);
+
+  constructor() {
+    this.store.beginPageVisit();
+  }
+
+  protected readonly filteredCount = computed(() => this.store.rows().length);
+  protected readonly matchingCount = computed(() => this.store.matchingRows().length);
+  protected readonly visibleLabel = computed(() => {
+    const filter = this.store.filter();
+    return filter === 'All'
+      ? 'All Decisions'
+      : filter === 'Watch'
+        ? 'Watch Candidates'
+        : filter;
+  });
+
+  protected refreshQuotes(): void {
+    this.store.refreshQuotes();
+  }
+
+  protected search(event: Event): void {
+    this.store.setSearch((event.target as HTMLInputElement).value);
+  }
+
+  protected setRole(role: TradingDecisionRoleFilter): void {
+    this.store.setRoleFilter(role);
+  }
+
+  protected setFilter(filter: TradingDecisionFilter): void {
+    this.store.toggleFilter(filter);
+  }
+
+  protected setLimit(limit: TradingDecisionLimit): void {
+    this.store.setLimit(limit);
+  }
+
+  protected setSort(key: TradingDecisionSortKey, direction: 'asc' | 'desc'): void {
+    this.store.setSort(key, direction);
+  }
+
+  protected addManualPlan(): void {
+    this.dialog.open(ManualPlanDialogComponent, {
+      width: '720px',
+      maxWidth: 'calc(100vw - 24px)',
+      autoFocus: 'first-tabbable',
+    });
+  }
+
+  protected setManualPlan(row: TradingDecisionRow): void {
+    this.dialog.open(ManualPlanDialogComponent, {
+      data: { row },
+      width: '720px',
+      maxWidth: 'calc(100vw - 24px)',
+      autoFocus: 'first-tabbable',
+    });
+  }
+
+  protected editManualPlan(plan: TradingDecisionPlan): void {
+    this.dialog.open(ManualPlanDialogComponent, {
+      data: { plan },
+      width: '720px',
+      maxWidth: 'calc(100vw - 24px)',
+      autoFocus: false,
+    });
+  }
+
+  protected showArchivedPlans(): void {
+    this.dialog.open(ArchivedManualPlansDialogComponent, {
+      width: '760px',
+      maxWidth: 'calc(100vw - 24px)',
+    });
+  }
+
+  protected async archiveManualPlan(plan: TradingDecisionPlan): Promise<void> {
+    const confirmed = await this.dialog
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        data: {
+          title: `Archive ${plan.symbol} manual plan?`,
+          message:
+            'Archive this manual plan? It will no longer appear on active daily boards. Historical information is retained and the plan can be restored. No trade, position or broker order will be changed.',
+          confirmLabel: 'Archive plan',
+          cancelLabel: 'Keep active',
+          danger: true,
+        },
+      })
+      .afterClosed()
+      .toPromise();
+    if (!confirmed) return;
+    try {
+      await this.store.archiveManual(plan);
+    } catch {
+      // The store error remains visible on the board.
+    }
+  }
+
+  protected openAddPosition(row: TradingDecisionRow): void {
+    this.dialog.open(AddStockDialogComponent, {
+      data: {
+        symbol: row.symbol,
+        companyName: row.companyName,
+        holdingRole: row.role,
+        decisionSource: 'Manual',
+      } satisfies AddStockDialogData,
+      width: '620px',
+      maxWidth: '95vw',
+      maxHeight: '95vh',
+    });
+  }
+
+  protected openManageRisk(row: TradingDecisionRow): void {
+    const risk = row.details.savedRisk[0];
+    if (!risk) {
+      this.snackBar.open('No verified account/risk context is available for this row.', 'Close', {
+        duration: 5000,
+      });
+      return;
+    }
+    openManageRiskDialog(this.dialog, {
+      account: risk.account,
+      symbol: row.symbol,
+      companyName: row.companyName,
+      role: row.role ?? undefined,
+    });
+  }
+
+  protected export(format: 'csv' | 'xlsx'): void {
+    if (this.demo.isDemoMode()) {
+      this.snackBar.open('Export is disabled in demo mode.', 'Close', { duration: 4000 });
+      return;
+    }
+    const response = this.store.response();
+    if (!response) return;
+    exportTradingDecisions({
+      format,
+      rows: this.store.matchingRows(),
+      filter: this.visibleLabel(),
+      roleFilter: this.store.roleFilter(),
+      search: this.store.search(),
+      tradingDate: response.tradingDate,
+    });
+  }
+}

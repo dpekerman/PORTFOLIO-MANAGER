@@ -2154,6 +2154,259 @@ export interface OpenDecisionsResponse {
   notActionable?: OpenDecision[];
 }
 
+export type TradingDecisionCategory = 'Buy' | 'Exit' | 'Manual' | 'Watch';
+export type TradingDecisionFilter = 'All' | TradingDecisionCategory;
+export type TradingDecisionSortKey =
+  | 'default'
+  | 'symbol'
+  | 'role'
+  | 'appAction'
+  | 'management'
+  | 'price'
+  | 'watchLevels'
+  | 'nextCondition';
+
+export interface TradingDecisionSummary {
+  buys: number;
+  exits: number;
+  manualPlans: number;
+  watchCandidates: number;
+  total: number;
+}
+
+export interface TradingDecisionQuote {
+  price: number | null;
+  changePct: number | null;
+  currency: string | null;
+  marketState: string | null;
+  fetchedAtUtc: string | null;
+  providerPriceAtUtc: string | null;
+  freshness: string;
+  source: string;
+}
+
+export interface TradingDecisionManagement {
+  source: 'AppDecision' | 'CandidateAction' | 'ManualPlan' | 'ExistingRiskPlan' | 'AdvisoryProposal';
+  label: string;
+  detail: string | null;
+  policyVersion: string | null;
+}
+
+export interface TradingDecisionLevels {
+  support: number | null;
+  resistance: number | null;
+  entry: number | null;
+  stop: number | null;
+  target: number | null;
+  atr: number | null;
+  rewardRisk: number | null;
+  currency: string | null;
+  targetSource: string | null;
+  evidenceStatus: string;
+  supportSession: string | null;
+  resistanceSession: string | null;
+  reasonCodes: string[];
+}
+
+export type TradingDecisionTechnicalLevelKind =
+  | 'BuyZone'
+  | 'RetestZone'
+  | 'Support'
+  | 'BreakoutReclaim'
+  | 'ResistanceTarget'
+  | 'Invalidation'
+  | 'PersonalEntry'
+  | 'PersonalTarget'
+  | 'PersonalInvalidation';
+
+export type TradingDecisionTechnicalClassification =
+  | 'VerifiedStructural'
+  | 'ProvisionalHypothesis'
+  | 'UserEnteredPersonal'
+  | 'Unavailable';
+
+export interface TradingDecisionTechnicalLevel {
+  levelKey: string;
+  kind: TradingDecisionTechnicalLevelKind;
+  classification: TradingDecisionTechnicalClassification;
+  label: string;
+  lowerPrice: number | null;
+  upperPrice: number | null;
+  anchorPrice: number | null;
+  currency: string | null;
+  securitySymbol: string | null;
+  priceBasis: string;
+  distanceAbs: number | null;
+  distancePct: number | null;
+  distanceAtr: number | null;
+  atr: number | null;
+  isDistanceComparable: boolean;
+  distanceUnavailableReason: string | null;
+  source: string;
+  policyVersion: string | null;
+  evidenceSession: string | null;
+  evaluatedAtUtc: string | null;
+  quality: number | null;
+  reasonCodes: string[];
+  nextCondition: string | null;
+}
+
+export interface TradingDecisionSavedRisk {
+  account: string;
+  plannedStop: number | null;
+  target: number | null;
+  brokerStop: number | null;
+  currency: string | null;
+  brokerOrderPresent: boolean;
+  brokerVerification: string | null;
+}
+
+export interface TradingDecisionDetails {
+  actionReason: string | null;
+  candidateReason: string | null;
+  actionReasonCodes: string[];
+  evidenceReasonCodes: string[];
+  savedRisk: TradingDecisionSavedRisk[];
+  evidenceSource: string | null;
+}
+
+export interface TradingDecisionRow {
+  rowKey: string;
+  stableIdentity: string;
+  source: 'SignalTracker' | 'TradingOpportunities' | 'ManualPlan';
+  category: TradingDecisionCategory;
+  symbol: string;
+  companyName: string;
+  analysisSymbol: string | null;
+  usesUnderlying: boolean;
+  role: string | null;
+  owned: boolean;
+  direction: 'Buy' | 'Sell';
+  appAction: string;
+  appActionId: string | null;
+  actionProvenance: string;
+  candidateAction: string | null;
+  candidateActionId: string | null;
+  candidateRole: string | null;
+  candidateIsActionable: boolean;
+  management: TradingDecisionManagement | null;
+  quote: TradingDecisionQuote;
+  levels: TradingDecisionLevels;
+  nextCondition: string | null;
+  actionEvidenceSession: string | null;
+  actionEvaluatedAtUtc: string | null;
+  opportunitySnapshotId: number | null;
+  technicalEvidenceAtUtc: string | null;
+  technicalEvidenceSession: string | null;
+  urgency: string;
+  sortPriority: number;
+  details: TradingDecisionDetails;
+  hasManualPlan?: boolean;
+  systemRowKey?: string | null;
+  manualPlans?: TradingDecisionPlan[];
+  applicationNextCondition?: string | null;
+  manualNextCondition?: string | null;
+  technicalLevels?: TradingDecisionTechnicalLevel[];
+  primaryTechnicalLevel?: TradingDecisionTechnicalLevel | null;
+  technicalWatchNextCondition?: string | null;
+  technicalEvidenceState?: string;
+}
+
+export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';
+export type TradingDecisionPlanIntent = 'BUY' | 'ADD' | 'SELL' | 'TRIM' | 'PROTECT' | 'WATCH';
+
+export interface TradingDecisionPlan {
+  id: number;
+  symbol: string;
+  companyName: string;
+  role: TradingDecisionPlanRole;
+  intent: TradingDecisionPlanIntent;
+  manualAction: string;
+  entryPrice: number | null;
+  targetPrice: number | null;
+  stopPrice: number | null;
+  currency: 'CAD' | 'USD';
+  percentage: number | null;
+  quantity: number | null;
+  nextCondition: string | null;
+  notes: string | null;
+  isIllustrative: boolean;
+  isActive: boolean;
+  relationshipKey: string | null;
+  relatedPlanId: number | null;
+  analysisSymbol: string | null;
+  analysisMarket: string | null;
+  analysisCurrency: string | null;
+  identityStatus: 'Verified' | 'NeedsUserInput';
+  identityDetail: string | null;
+  lastQuotePrice: number | null;
+  lastQuoteChangePct: number | null;
+  lastQuoteCurrency: string | null;
+  lastQuoteMarketState: string | null;
+  lastQuoteFetchedAtUtc: string | null;
+  lastQuoteProviderAtUtc: string | null;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+  archivedAtUtc: string | null;
+  archiveReason: string | null;
+  rowVersion: string;
+  entryDistancePct: number | null;
+  targetDistancePct: number | null;
+  stopDistancePct: number | null;
+}
+
+export interface CreateTradingDecisionPlanRequest {
+  symbol: string;
+  role: TradingDecisionPlanRole;
+  intent: TradingDecisionPlanIntent;
+  manualAction: string;
+  entryPrice: number | null;
+  targetPrice: number | null;
+  stopPrice: number | null;
+  currency: 'CAD' | 'USD' | null;
+  percentage: number | null;
+  quantity: number | null;
+  nextCondition: string | null;
+  notes: string | null;
+  isIllustrative: boolean;
+}
+
+export interface UpdateTradingDecisionPlanRequest
+  extends Omit<CreateTradingDecisionPlanRequest, 'symbol'> {
+  rowVersion: string;
+}
+
+export interface SeedTradingDecisionPlansIssue {
+  symbol: string;
+  code: string;
+  message: string;
+}
+
+export interface SeedTradingDecisionPlansResult {
+  userId: string;
+  activeCount: number;
+  created: number;
+  unchanged: number;
+  issues: SeedTradingDecisionPlansIssue[];
+}
+
+export interface TradingDecisionsResponse {
+  summary: TradingDecisionSummary;
+  rows: TradingDecisionRow[];
+  tradingDate: string;
+  generatedAtUtc: string;
+  quotesRefreshed: boolean;
+  validationState: ValidationState;
+}
+
+export interface RebuildTradingDecisionTechnicalEvidenceResult {
+  requestedSymbols: number;
+  reusedSymbols: number;
+  rebuiltSymbols: number;
+  unavailableSymbols: number;
+  warnings: string[];
+}
+
 /**
  * Validated = the latest EOD evaluation completed and nothing awaits revalidation.
  * Pending = recommendations await revalidation, or no evaluation has completed yet.

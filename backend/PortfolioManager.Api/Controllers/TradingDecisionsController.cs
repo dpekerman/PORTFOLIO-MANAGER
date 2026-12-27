@@ -1,0 +1,115 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using PortfolioManager.Api.Models;
+using PortfolioManager.Api.Services;
+
+namespace PortfolioManager.Api.Controllers;
+
+[Authorize]
+[ApiController]
+[Route("api/trading-decisions")]
+public sealed class TradingDecisionsController(
+    ITradingDecisionsService service,
+    ITradingDecisionPlanService plans) : ControllerBase
+{
+    [HttpGet]
+    public async Task<ActionResult<TradingDecisionsResponse>> Get(CancellationToken ct) =>
+        Ok(await service.GetAsync(CurrentUserId(), ct));
+
+    [HttpPost("refresh-quotes")]
+    public async Task<ActionResult<TradingDecisionsResponse>> RefreshQuotes(CancellationToken ct) =>
+        Ok(await service.RefreshQuotesAsync(CurrentUserId(), ct));
+
+    [HttpPost("rebuild-technical-evidence")]
+    public async Task<ActionResult<RebuildTradingDecisionTechnicalEvidenceResult>> RebuildTechnicalEvidence(
+        CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await service.RebuildTechnicalEvidenceAsync(CurrentUserId(), ct));
+        }
+        catch (TradingDecisionTechnicalEvidenceException ex)
+        {
+            return Conflict(new { title = ex.Message });
+        }
+    }
+
+    [HttpPost("hide")]
+    public async Task<IActionResult> Hide([FromBody] HideTradingDecisionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            await service.HideAsync(CurrentUserId(), request.RowKey, ct);
+            return NoContent();
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { title = ex.Message });
+        }
+    }
+
+    [HttpGet("manual-plans")]
+    public async Task<ActionResult<IReadOnlyList<TradingDecisionPlanDto>>> GetManualPlans(
+        [FromQuery] bool includeArchived = false, CancellationToken ct = default)
+    {
+        if (includeArchived)
+            return Ok(await plans.GetArchivedAsync(CurrentUserId(), ct));
+        return Ok(await plans.GetActiveAsync(CurrentUserId(), ct));
+    }
+
+    [HttpPost("manual-plans")]
+    public async Task<ActionResult<TradingDecisionPlanDto>> CreateManualPlan(
+        [FromBody] CreateTradingDecisionPlanRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var plan = await plans.CreateAsync(CurrentUserId(), request, ct);
+            return CreatedAtAction(nameof(GetManualPlans), plan);
+        }
+        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
+        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
+    }
+
+    [HttpPut("manual-plans/{id:long}")]
+    public async Task<ActionResult<TradingDecisionPlanDto>> UpdateManualPlan(
+        long id, [FromBody] UpdateTradingDecisionPlanRequest request, CancellationToken ct)
+    {
+        try { return Ok(await plans.UpdateAsync(CurrentUserId(), id, request, ct)); }
+        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
+        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
+    }
+
+    [HttpPost("manual-plans/{id:long}/archive")]
+    public async Task<IActionResult> ArchiveManualPlan(
+        long id, [FromBody] ArchiveTradingDecisionPlanRequest request, CancellationToken ct)
+    {
+        try
+        {
+            await plans.ArchiveAsync(CurrentUserId(), id, request, ct);
+            return NoContent();
+        }
+        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
+        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
+    }
+
+    [HttpPost("manual-plans/{id:long}/restore")]
+    public async Task<ActionResult<TradingDecisionPlanDto>> RestoreManualPlan(
+        long id, [FromBody] RestoreTradingDecisionPlanRequest request, CancellationToken ct)
+    {
+        try { return Ok(await plans.RestoreAsync(CurrentUserId(), id, request, ct)); }
+        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
+        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
+    }
+
+    [HttpPost("manual-plans/reconcile-approved")]
+    public async Task<ActionResult<SeedTradingDecisionPlansResult>> ReconcileApproved(CancellationToken ct)
+    {
+        try { return Ok(await plans.ReconcileApprovedAsync(CurrentUserId(), ct)); }
+        catch (TradingDecisionPlanForbiddenException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { title = ex.Message }); }
+        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
+        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
+    }
+
+    private string CurrentUserId() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+}

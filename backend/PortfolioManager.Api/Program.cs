@@ -314,6 +314,9 @@ builder.Services.AddSingleton<RsiDivergencePostSettleState>();
 builder.Services.AddHostedService<RsiDivergencePostSettleSchedulerService>();
 builder.Services.AddScoped<IRsiDivergenceEvidenceService, RsiDivergenceEvidenceService>();
 builder.Services.AddScoped<IOpenDecisionsService, OpenDecisionsService>();
+builder.Services.AddScoped<ITradingDecisionsService, TradingDecisionsService>();
+builder.Services.AddScoped<ITradingDecisionPlanService, TradingDecisionPlanService>();
+builder.Services.AddScoped<ITradingDecisionTechnicalEvidenceService, TradingDecisionTechnicalEvidenceService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.FinalAction.IFinalActionService, PortfolioManager.Api.Services.FinalAction.FinalActionService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.Opportunities.IOpportunityService, PortfolioManager.Api.Services.Opportunities.OpportunityService>();
 builder.Services.AddSingleton<PortfolioManager.Api.Services.Opportunities.OpportunityScheduleConfig>(_ =>
