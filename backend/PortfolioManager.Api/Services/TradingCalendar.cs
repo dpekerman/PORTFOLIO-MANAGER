@@ -9,6 +9,7 @@ public enum MarketExchange { Tsx, Nyse }
 /// </summary>
 public static class TradingCalendar
 {
+    public static readonly TimeOnly RegularOpen = new(9, 30);
     public static readonly TimeOnly RegularClose = new(16, 0);
     public static readonly TimeOnly EarlyClose = new(13, 0);
 
@@ -38,7 +39,8 @@ public static class TradingCalendar
                 return (MarketExchange.Nyse, ExchangeBasis.Metadata);
         }
         var s = (symbol ?? string.Empty).Trim().ToUpperInvariant();
-        if (s.EndsWith(".TO", StringComparison.Ordinal) || s.EndsWith(".V", StringComparison.Ordinal) || s.EndsWith(".CN", StringComparison.Ordinal))
+        if (s.EndsWith(".TO", StringComparison.Ordinal) || s.EndsWith(".V", StringComparison.Ordinal)
+            || s.EndsWith(".CN", StringComparison.Ordinal) || s.EndsWith(".NE", StringComparison.Ordinal))
             return (MarketExchange.Tsx, ExchangeBasis.Suffix);
         return (MarketExchange.Nyse, ExchangeBasis.Assumed);
     }
@@ -119,6 +121,27 @@ public static class TradingCalendar
 
         var localClose = session.ToDateTime(CloseTime(session, ex), DateTimeKind.Unspecified);
         return TimeZoneInfo.ConvertTimeToUtc(localClose, TorontoZone());
+    }
+
+    public static DateTime SessionOpenUtc(DateOnly session, MarketExchange ex)
+    {
+        if (!IsTradingDay(session, ex))
+            throw new ArgumentOutOfRangeException(nameof(session), "A session open requires a trading day.");
+
+        var localOpen = session.ToDateTime(RegularOpen, DateTimeKind.Unspecified);
+        return TimeZoneInfo.ConvertTimeToUtc(localOpen, TorontoZone());
+    }
+
+    public static bool IsRegularSessionOpen(DateTime utcNow, string? symbol, string? analysisMarket = null)
+    {
+        var exchange = ExchangeFor(symbol, analysisMarket);
+        var et = TorontoNow(utcNow);
+        var session = DateOnly.FromDateTime(et);
+        if (!IsTradingDay(session, exchange))
+            return false;
+
+        var localTime = TimeOnly.FromDateTime(et);
+        return localTime >= RegularOpen && localTime < CloseTime(session, exchange);
     }
 
     /// <summary>Trading days after <paramref name="from"/> up to and including <paramref name="to"/>.</summary>

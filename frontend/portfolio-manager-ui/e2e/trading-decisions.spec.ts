@@ -46,6 +46,13 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(page.getByTestId('exit-card')).toContainText('0');
   });
 
+  test('notification symbol link opens the exact inline detail', async ({ page }) => {
+    await page.goto('/trading-decisions?symbol=TSTEX.TO');
+    await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveClass(/active/);
+    await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
+    await expect(page.getByTestId('trading-decisions-table').locator('tr.decision-row')).toHaveCount(1);
+  });
+
   test('rebuilds technical evidence without changing the selected filter', async ({ page }) => {
     await page.getByRole('button', { name: 'Manual Plans', exact: true }).click();
     await page.getByTestId('rebuild-technical').click();

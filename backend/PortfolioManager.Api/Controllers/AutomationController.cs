@@ -25,7 +25,8 @@ public class AutomationController(
     IDatabaseBackupService databaseBackup,
     PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner swingAlertRunner,
     IConfiguration configuration,
-    ILogger<AutomationController> logger) : ControllerBase
+    ILogger<AutomationController> logger,
+    TradingDecisionMonitorOptions? tradingDecisionMonitor = null) : ControllerBase
 {
     private static readonly string DefaultScriptsDir =
         RuntimeStatePaths.FindRepoSubdirectory("scripts")
@@ -391,6 +392,56 @@ public class AutomationController(
 
         return Ok(BuildSettingsDto());
     }
+
+    [Authorize(Roles = "Admin")]
+    [HttpGet("trading-decision-monitor-settings")]
+    public ActionResult<TradingDecisionMonitorSettingsDto> GetTradingDecisionMonitorSettings()
+    {
+        if (tradingDecisionMonitor is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        return Ok(ToTradingDecisionMonitorSettings(tradingDecisionMonitor));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPut("trading-decision-monitor-settings")]
+    public ActionResult<TradingDecisionMonitorSettingsDto> UpdateTradingDecisionMonitorSettings(
+        [FromBody] UpdateTradingDecisionMonitorSettingsRequest request)
+    {
+        if (tradingDecisionMonitor is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (request.ApproachAtrMultiple is < 0.01m or > 2m
+            || request.ConfirmationAtrMultiple is < 0.01m or > 1m
+            || request.RearmAtrMultiple is < 0.01m or > 2m
+            || request.MaxQuoteAgeMinutes is < 1 or > 60
+            || request.MaxDeliveryAttempts is < 1 or > 10
+            || request.RetryDelayMinutes is < 1 or > 60)
+            return BadRequest(new { title = "Trading Decisions monitor settings are outside the supported safety ranges." });
+
+        tradingDecisionMonitor.Enabled = request.Enabled;
+        tradingDecisionMonitor.ApproachAtrMultiple = request.ApproachAtrMultiple;
+        tradingDecisionMonitor.ConfirmationAtrMultiple = request.ConfirmationAtrMultiple;
+        tradingDecisionMonitor.RearmAtrMultiple = request.RearmAtrMultiple;
+        tradingDecisionMonitor.MaxQuoteAgeMinutes = request.MaxQuoteAgeMinutes;
+        tradingDecisionMonitor.MaxDeliveryAttempts = request.MaxDeliveryAttempts;
+        tradingDecisionMonitor.RetryDelayMinutes = request.RetryDelayMinutes;
+        tradingDecisionMonitor.DeliveryMode = TradingDecisionNotificationModes.Shadow;
+        tradingDecisionMonitor.LiveDeliveryEnabled = false;
+        tradingDecisionMonitor.SaveToFile();
+        return Ok(ToTradingDecisionMonitorSettings(tradingDecisionMonitor));
+    }
+
+    private static TradingDecisionMonitorSettingsDto ToTradingDecisionMonitorSettings(
+        TradingDecisionMonitorOptions options) =>
+        new(
+            options.Enabled,
+            TradingDecisionNotificationModes.Shadow,
+            false,
+            options.ApproachAtrMultiple,
+            options.ConfirmationAtrMultiple,
+            options.RearmAtrMultiple,
+            options.MaxQuoteAgeMinutes,
+            options.MaxDeliveryAttempts,
+            options.RetryDelayMinutes);
 
     private AutomationSettingsDto BuildSettingsDto()
     {

@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services;
 
@@ -11,7 +13,9 @@ namespace PortfolioManager.Api.Controllers;
 [Route("api/trading-decisions")]
 public sealed class TradingDecisionsController(
     ITradingDecisionsService service,
-    ITradingDecisionPlanService plans) : ControllerBase
+    ITradingDecisionPlanService plans,
+    AppDbContext db,
+    TradingDecisionMonitorOptions monitorOptions) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<TradingDecisionsResponse>> Get(CancellationToken ct) =>
@@ -20,6 +24,47 @@ public sealed class TradingDecisionsController(
     [HttpPost("refresh-quotes")]
     public async Task<ActionResult<TradingDecisionsResponse>> RefreshQuotes(CancellationToken ct) =>
         Ok(await service.RefreshQuotesAsync(CurrentUserId(), ct));
+
+    [HttpGet("monitor-status")]
+    public async Task<ActionResult<object>> GetMonitorStatus(CancellationToken ct)
+    {
+        var userId = CurrentUserId();
+        var latestRun = await db.TradingDecisionMonitorRuns.AsNoTracking()
+            .Where(r => r.UserId == userId)
+            .OrderByDescending(r => r.StartedAtUtc)
+            .Select(r => new
+            {
+                r.StartedAtUtc,
+                r.CompletedAtUtc,
+                r.TradingDate,
+                r.Status,
+                r.SymbolsRequested,
+                r.UsableQuotes,
+                r.TransitionsCreated,
+                r.EventsCreated,
+                r.DeliveriesCreated,
+                r.SuppressedAmbiguousDirections,
+                r.Detail,
+            })
+            .FirstOrDefaultAsync(ct);
+        return Ok(new
+        {
+            monitorOptions.Enabled,
+            Mode = monitorOptions.DeliveryMode,
+            LiveDeliveryEnabled = monitorOptions.LiveDeliveryEnabled,
+            States = await db.TradingDecisionMonitorStates.AsNoTracking().CountAsync(
+                s => s.UserId == userId, ct),
+            Events = await db.TradingDecisionMonitorEvents.AsNoTracking().CountAsync(
+                e => e.UserId == userId, ct),
+            ShadowPreviews = await db.TradingDecisionNotificationDeliveries.AsNoTracking()
+                .CountAsync(d => d.Event.UserId == userId
+                    && d.Mode == TradingDecisionNotificationModes.Shadow, ct),
+            PendingDeliveries = await db.TradingDecisionNotificationDeliveries.AsNoTracking()
+                .CountAsync(d => d.Event.UserId == userId
+                    && d.Status == TradingDecisionDeliveryStates.Pending, ct),
+            LatestRun = latestRun,
+        });
+    }
 
     [HttpPost("rebuild-technical-evidence")]
     public async Task<ActionResult<RebuildTradingDecisionTechnicalEvidenceResult>> RebuildTechnicalEvidence(

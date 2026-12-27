@@ -66,6 +66,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<SymbolDataIssue> SymbolDataIssues => Set<SymbolDataIssue>();
     public DbSet<TradingDecisionPlan> TradingDecisionPlans => Set<TradingDecisionPlan>();
     public DbSet<TradingDecisionTechnicalSnapshot> TradingDecisionTechnicalSnapshots => Set<TradingDecisionTechnicalSnapshot>();
+    public DbSet<TradingDecisionMonitorState> TradingDecisionMonitorStates => Set<TradingDecisionMonitorState>();
+    public DbSet<TradingDecisionMonitorEvent> TradingDecisionMonitorEvents => Set<TradingDecisionMonitorEvent>();
+    public DbSet<TradingDecisionMonitorRun> TradingDecisionMonitorRuns => Set<TradingDecisionMonitorRun>();
+    public DbSet<TradingDecisionNotificationDelivery> TradingDecisionNotificationDeliveries => Set<TradingDecisionNotificationDelivery>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -470,6 +474,120 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasIndex(e => new { e.UserId, e.Symbol, e.EvidenceSession, e.InputHash })
                 .IsUnique();
             entity.HasIndex(e => new { e.UserId, e.Symbol, e.EvidenceSession }).IsDescending(false, false, true);
+        });
+
+        modelBuilder.Entity<TradingDecisionMonitorState>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.MonitorKey).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.CompanyName).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Exchange).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Currency).IsRequired().HasMaxLength(3);
+            entity.Property(e => e.SourceType).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.LevelKey).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.LevelKind).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Classification).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.PriceBasis).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.LowerPrice).HasPrecision(18, 4);
+            entity.Property(e => e.UpperPrice).HasPrecision(18, 4);
+            entity.Property(e => e.AnchorPrice).HasPrecision(18, 4);
+            entity.Property(e => e.Atr).HasPrecision(18, 4);
+            entity.Property(e => e.LastObservedPrice).HasPrecision(18, 4);
+            entity.Property(e => e.TriggerDirection).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.PolicyVersion).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.EpisodeKey).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.PreviousState).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.CurrentState).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.LastEventKey).HasMaxLength(64);
+            entity.Property(e => e.ApplicationFinalAction).HasMaxLength(160);
+            entity.Property(e => e.ApplicationFinalActionId).HasMaxLength(80);
+            entity.Property(e => e.ManualIntent).HasMaxLength(20);
+            entity.Property(e => e.ManualAction).HasMaxLength(120);
+            entity.Property(e => e.ManualNextCondition).HasMaxLength(500);
+            entity.Property(e => e.ManualNotes).HasMaxLength(2000);
+            entity.Property(e => e.RowVersion).IsRowVersion();
+            entity.HasIndex(e => e.MonitorKey).IsUnique();
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.CurrentState });
+            entity.HasIndex(e => new { e.UserId, e.EpisodeKey });
+        });
+
+        modelBuilder.Entity<TradingDecisionMonitorEvent>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.EventKey).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.IdempotencyKey).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Symbol).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.CompanyName).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Exchange).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Currency).IsRequired().HasMaxLength(3);
+            entity.Property(e => e.SourceType).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.LevelKey).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.LevelKind).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Classification).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.LowerPrice).HasPrecision(18, 4);
+            entity.Property(e => e.UpperPrice).HasPrecision(18, 4);
+            entity.Property(e => e.AnchorPrice).HasPrecision(18, 4);
+            entity.Property(e => e.Atr).HasPrecision(18, 4);
+            entity.Property(e => e.ObservedPrice).HasPrecision(18, 4);
+            entity.Property(e => e.PriceBasis).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.TriggerDirection).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.PolicyVersion).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.EpisodeKey).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.PreviousState).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.CurrentState).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.EventType).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Severity).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.ObservedReason).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.ReasonsJson).IsRequired();
+            entity.Property(e => e.ApplicationFinalAction).HasMaxLength(160);
+            entity.Property(e => e.ApplicationFinalActionId).HasMaxLength(80);
+            entity.Property(e => e.ManualIntent).HasMaxLength(20);
+            entity.Property(e => e.ManualAction).HasMaxLength(120);
+            entity.Property(e => e.ManualNextCondition).HasMaxLength(500);
+            entity.Property(e => e.ManualNotes).HasMaxLength(2000);
+            entity.HasIndex(e => e.EventKey).IsUnique();
+            entity.HasIndex(e => e.IdempotencyKey).IsUnique();
+            entity.HasIndex(e => new { e.UserId, e.Symbol, e.CreatedAtUtc }).IsDescending(false, false, true);
+            entity.HasIndex(e => new { e.UserId, e.EpisodeKey });
+        });
+
+        modelBuilder.Entity<TradingDecisionMonitorRun>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Detail).HasMaxLength(1000);
+            entity.HasIndex(e => new { e.UserId, e.TradingDate, e.StartedAtUtc })
+                .IsDescending(false, false, true);
+        });
+
+        modelBuilder.Entity<TradingDecisionNotificationDelivery>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.DeliveryKey).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.Mode).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.EventType).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Severity).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Subject).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.PreviewHtml).IsRequired();
+            entity.Property(e => e.BodyHash).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.ProviderMessageId).HasMaxLength(200);
+            entity.Property(e => e.CoveredBySwingAlert).HasMaxLength(200);
+            entity.Property(e => e.LastError).HasMaxLength(1000);
+            entity.Property(e => e.RowVersion).IsRowVersion();
+            entity.HasIndex(e => e.DeliveryKey).IsUnique();
+            entity.HasIndex(e => new { e.Status, e.NextAttemptAtUtc });
+            entity.HasIndex(e => e.EventId);
+            entity.HasOne(e => e.Event)
+                .WithMany()
+                .HasForeignKey(e => e.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<MarketLeadershipTracker>(entity =>

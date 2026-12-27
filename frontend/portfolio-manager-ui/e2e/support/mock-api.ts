@@ -170,6 +170,29 @@ get(/^\/api\/notification\/status$/, {
 
 // â”€â”€ Automation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 get(/^\/api\/automation\/settings$/, automationSettings);
+const pm009MonitorSettings = {
+  enabled: false,
+  deliveryMode: 'Shadow',
+  liveDeliveryEnabled: false,
+  approachAtrMultiple: 0.5,
+  confirmationAtrMultiple: 0.1,
+  rearmAtrMultiple: 0.25,
+  maxQuoteAgeMinutes: 10,
+  maxDeliveryAttempts: 5,
+  retryDelayMinutes: 5,
+};
+get(/^\/api\/automation\/trading-decision-monitor-settings$/, pm009MonitorSettings);
+on('PUT', /^\/api\/automation\/trading-decision-monitor-settings$/, (request) => ({
+  ...pm009MonitorSettings,
+  ...((request.body ?? {}) as object),
+  deliveryMode: 'Shadow',
+  liveDeliveryEnabled: false,
+}));
+on('POST', /^\/api\/notification\/trading-decision-alert-test$/, () => ({
+  success: true,
+  message: '3 synthetic Trading Decisions emails sent to 2 recipients.',
+  recipientCount: 2,
+}));
 get(/^\/api\/automation\/last-run$/, automationRun);
 get(/^\/api\/automation\/awaiting-data$/, {
   symbols: [],

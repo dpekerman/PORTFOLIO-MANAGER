@@ -54,3 +54,15 @@ POST {{baseUrl}}/api/trading-decisions/rebuild-technical-evidence
 Content-Type: application/json
 
 {}
+
+### Read PM-009 monitor health, Shadow previews and outbox state
+GET {{baseUrl}}/api/trading-decisions/monitor-status
+
+### Read runtime PM-009 Shadow monitoring settings (Admin)
+GET {{baseUrl}}/api/automation/trading-decision-monitor-settings
+
+### Send synthetic technical/manual/EOD test emails to configured recipients (Admin)
+POST {{baseUrl}}/api/notification/trading-decision-alert-test
+Content-Type: application/json
+
+{}

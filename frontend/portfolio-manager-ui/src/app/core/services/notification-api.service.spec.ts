@@ -25,4 +25,15 @@ describe('NotificationApiService swing alert test', () => {
 
     expect(result?.success).toBe(true);
   });
+
+  it('posts to the admin Trading Decisions alert test endpoint', () => {
+    let result: { success: boolean; recipientCount?: number } | undefined;
+    api.sendTradingDecisionAlertTest().subscribe((r) => (result = r));
+
+    const req = http.expectOne('/api/notification/trading-decision-alert-test');
+    expect(req.request.method).toBe('POST');
+    req.flush({ success: true, recipientCount: 2 });
+
+    expect(result).toEqual({ success: true, recipientCount: 2 });
+  });
 });

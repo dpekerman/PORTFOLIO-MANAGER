@@ -999,6 +999,28 @@ export interface UpdateAutomationSettingsRequest {
   missedRunAlertTimeEt?: string | null;
 }
 
+export interface TradingDecisionMonitorSettingsDto {
+  enabled: boolean;
+  deliveryMode: 'Shadow' | string;
+  liveDeliveryEnabled: boolean;
+  approachAtrMultiple: number;
+  confirmationAtrMultiple: number;
+  rearmAtrMultiple: number;
+  maxQuoteAgeMinutes: number;
+  maxDeliveryAttempts: number;
+  retryDelayMinutes: number;
+}
+
+export interface UpdateTradingDecisionMonitorSettingsRequest {
+  enabled: boolean;
+  approachAtrMultiple: number;
+  confirmationAtrMultiple: number;
+  rearmAtrMultiple: number;
+  maxQuoteAgeMinutes: number;
+  maxDeliveryAttempts: number;
+  retryDelayMinutes: number;
+}
+
 export interface AutomationTaskStatusDto {
   exists: boolean;
   state: string | null;

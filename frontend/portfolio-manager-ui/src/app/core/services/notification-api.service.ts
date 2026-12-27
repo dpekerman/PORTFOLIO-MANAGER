@@ -59,6 +59,13 @@ export class NotificationApiService {
     return this.http.post<TestEmailResult>(`${this.base}/swing-alert-test`, {});
   }
 
+  sendTradingDecisionAlertTest(): Observable<TestEmailResult & { recipientCount?: number }> {
+    return this.http.post<TestEmailResult & { recipientCount?: number }>(
+      `${this.base}/trading-decision-alert-test`,
+      {},
+    );
+  }
+
   scanAndNotifyNow(): Observable<ScanNowResult> {
     return this.http.post<ScanNowResult>(`${this.base}/scan-now`, {});
   }

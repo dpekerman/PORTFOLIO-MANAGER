@@ -12,6 +12,7 @@ export type ConfigTabId =
   | 'opportunities'
   | 'history'
   | 'automation'
+  | 'trading-decisions'
   | 'users';
 
 export interface ConfigTabDef {
@@ -36,5 +37,11 @@ export const CONFIG_TABS: readonly ConfigTabDef[] = [
   { id: 'opportunities', label: 'Opportunities', icon: 'local_fire_department', adminOnly: false },
   { id: 'history', label: 'Portfolio History', icon: 'history', adminOnly: true },
   { id: 'automation', label: 'Automation', icon: 'bolt', adminOnly: true },
+  {
+    id: 'trading-decisions',
+    label: 'Trading Decisions',
+    icon: 'insights',
+    adminOnly: true,
+  },
   { id: 'users', label: 'Users', icon: 'manage_accounts', adminOnly: true },
 ];

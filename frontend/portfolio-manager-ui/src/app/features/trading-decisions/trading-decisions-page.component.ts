@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatDialog } from '@angular/material/dialog';
@@ -9,6 +9,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { ActivatedRoute } from '@angular/router';
 import {
   TradingDecisionPlan,
   TradingDecisionFilter,
@@ -53,9 +54,25 @@ export class TradingDecisionsPageComponent {
   private readonly dialog = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
   private readonly demo = inject(DemoModeStore);
+  private readonly route = inject(ActivatedRoute);
+  private deepLinkApplied = false;
 
   constructor() {
     this.store.beginPageVisit();
+    const symbol = this.route.snapshot.queryParamMap.get('symbol')?.trim();
+    if (symbol) {
+      this.store.setFilter('All');
+      this.store.setSearch(symbol);
+      effect(() => {
+        if (this.deepLinkApplied) return;
+        const row = this.store.allRows().find(
+          (candidate) => candidate.symbol.toLowerCase() === symbol.toLowerCase(),
+        );
+        if (!row) return;
+        this.deepLinkApplied = true;
+        this.store.select(row.rowKey);
+      });
+    }
   }
 
   protected readonly filteredCount = computed(() => this.store.rows().length);

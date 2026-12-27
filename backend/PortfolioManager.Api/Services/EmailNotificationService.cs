@@ -279,6 +279,71 @@ public class EmailNotificationService(
         }
     }
 
+    /// <summary>
+    /// Sends an already-rendered PM-009 outbox message and distinguishes a known acceptance
+    /// from a submission whose SMTP outcome became uncertain.
+    /// </summary>
+    public async Task<EmailDispatchResult> SendAutomationSummaryPreparedAsync(
+        string subject, string htmlBody, CancellationToken ct = default)
+    {
+        var recipientList = recipients.GetAll();
+        if (recipientList.Count == 0)
+            return new(EmailDispatchOutcomes.Failed, "No registered notification recipients are configured.", 0);
+        if (!_settings.Enabled)
+            return new(EmailDispatchOutcomes.Failed,
+                "Email is disabled in settings (EmailNotification.Enabled = false).", recipientList.Count);
+        if (string.IsNullOrWhiteSpace(_settings.Username) || string.IsNullOrWhiteSpace(_settings.Password)
+            || _settings.Password == "REPLACE_WITH_GMAIL_APP_PASSWORD")
+            return new(EmailDispatchOutcomes.Failed, "SMTP credentials are not configured.", recipientList.Count);
+
+        var from = !string.IsNullOrWhiteSpace(_settings.FromAddress)
+            ? _settings.FromAddress
+            : _settings.Username;
+        using var message = new MailMessage
+        {
+            From = new MailAddress(from, _settings.FromName),
+            Subject = subject,
+            Body = htmlBody,
+            IsBodyHtml = true,
+            Priority = MailPriority.Normal,
+        };
+        foreach (var email in recipientList)
+            message.To.Add(email);
+
+        var submitted = false;
+        using var client = new MailKit.Net.Smtp.SmtpClient();
+        try
+        {
+            var mime = MimeMessage.CreateFromMailMessage(message);
+            mime.MessageId = $"{Guid.NewGuid():N}@portfolio-manager.local";
+            var options = _settings.SmtpPort == 465
+                ? SecureSocketOptions.SslOnConnect
+                : SecureSocketOptions.StartTls;
+            await client.ConnectAsync(_settings.SmtpHost, _settings.SmtpPort, options, ct);
+            await client.AuthenticateAsync(_settings.Username, _settings.Password.Replace(" ", ""), ct);
+            submitted = true;
+            await client.SendAsync(mime, ct);
+            if (client.IsConnected)
+                await client.DisconnectAsync(true, ct);
+            return new(EmailDispatchOutcomes.Sent,
+                $"SMTP accepted the message for {recipientList.Count} recipient(s).",
+                recipientList.Count, mime.MessageId);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "PM-009 prepared email failed after submission={Submitted}.", submitted);
+            return submitted
+                ? new(EmailDispatchOutcomes.Uncertain,
+                    "SMTP outcome is uncertain after submission; no automatic resend will be attempted.",
+                    recipientList.Count)
+                : new(EmailDispatchOutcomes.Failed, ex.Message, recipientList.Count);
+        }
+    }
+
     /// <summary>Sends a short plain-text alert (STOP/TARGET) through the shared MailKit path. Returns success only when SMTP accepted the message.</summary>
     public async Task<(bool Success, string Message)> SendPlainTextAlertAsync(
         string subject, string textBody, CancellationToken ct = default)

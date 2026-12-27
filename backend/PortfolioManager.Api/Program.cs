@@ -317,6 +317,28 @@ builder.Services.AddScoped<IOpenDecisionsService, OpenDecisionsService>();
 builder.Services.AddScoped<ITradingDecisionsService, TradingDecisionsService>();
 builder.Services.AddScoped<ITradingDecisionPlanService, TradingDecisionPlanService>();
 builder.Services.AddScoped<ITradingDecisionTechnicalEvidenceService, TradingDecisionTechnicalEvidenceService>();
+builder.Services.AddSingleton(sp =>
+{
+    var options = builder.Configuration.GetSection("TradingDecisionMonitoring")
+        .Get<TradingDecisionMonitorOptions>() ?? new TradingDecisionMonitorOptions();
+    try
+    {
+        options.LoadFromFile();
+    }
+    catch (Exception ex)
+    {
+        sp.GetRequiredService<ILogger<TradingDecisionMonitorOptions>>().LogCritical(
+            ex, "[TradingDecisionMonitoring] Could not load persisted runtime settings.");
+        throw;
+    }
+    options.DeliveryMode = TradingDecisionNotificationModes.Shadow;
+    options.LiveDeliveryEnabled = false;
+    return options;
+});
+builder.Services.AddScoped<ITradingDecisionIntradayQuoteValidator, TradingDecisionIntradayQuoteValidator>();
+builder.Services.AddScoped<ITradingDecisionEmailSender, TradingDecisionEmailSender>();
+builder.Services.AddScoped<ITradingDecisionNotificationOutbox, TradingDecisionNotificationOutbox>();
+builder.Services.AddScoped<ITradingDecisionMonitorService, TradingDecisionMonitorService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.FinalAction.IFinalActionService, PortfolioManager.Api.Services.FinalAction.FinalActionService>();
 builder.Services.AddScoped<PortfolioManager.Api.Services.Opportunities.IOpportunityService, PortfolioManager.Api.Services.Opportunities.OpportunityService>();
 builder.Services.AddSingleton<PortfolioManager.Api.Services.Opportunities.OpportunityScheduleConfig>(_ =>
