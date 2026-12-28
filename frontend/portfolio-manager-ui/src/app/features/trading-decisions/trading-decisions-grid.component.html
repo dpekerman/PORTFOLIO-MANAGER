@@ -21,13 +21,14 @@
     aria-label="Trading decisions"
   >
     <ng-container matColumnDef="symbol">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="symbol">Stock</th>
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="symbol">Ticker</th>
       <td mat-cell *matCellDef="let row" class="symbol-cell">
         <button type="button" class="symbol-button" (click)="$event.stopPropagation(); toggle(row)">
           <span>{{ row.symbol }}</span>
           @if (row.companyName !== row.symbol) {
             <small>{{ row.companyName }}</small>
           }
+          <small class="role-label">{{ row.role ?? 'Non-Swing' }}</small>
           @if (row.usesUnderlying && row.analysisSymbol) {
             <small>via {{ row.analysisSymbol }}</small>
           }
@@ -35,22 +36,15 @@
       </td>
     </ng-container>
 
-    <ng-container matColumnDef="role">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="role">Role</th>
-      <td mat-cell *matCellDef="let row">
-        <span class="role-chip">{{ row.role ?? 'Non-Swing' }}</span>
-      </td>
-    </ng-container>
-
     <ng-container matColumnDef="appAction">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="appAction">App FINAL ACTION / Candidate</th>
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="appAction">Action</th>
       <td mat-cell *matCellDef="let row">
         <span
           class="action-chip"
           [class.action-buy]="row.category === 'Buy'"
           [class.action-exit]="row.category === 'Exit'"
           [class.action-watch]="row.category === 'Watch'"
-          [matTooltip]="row.actionProvenance + ': ' + (row.nextCondition ?? row.appAction)"
+          [matTooltip]="provenanceLabel(row.actionProvenance) + ': ' + (row.nextCondition ?? row.appAction)"
         >
           {{ row.appAction }}
         </span>
@@ -60,47 +54,61 @@
       </td>
     </ng-container>
 
-    <ng-container matColumnDef="management">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="management">Our Management Action</th>
-      <td mat-cell *matCellDef="let row">
-        @if (row.management; as management) {
-          <span>{{ management.label }}</span>
-          <small class="provenance">{{ management.source }}</small>
-        } @else {
-          <span class="muted">No separate management proposal</span>
-        }
-      </td>
-    </ng-container>
-
     <ng-container matColumnDef="price">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="price">Price / Day %</th>
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="price">Price</th>
       <td mat-cell *matCellDef="let row">
         <strong>{{ money(row.quote.price) }}</strong>
         <small [class.positive]="(row.quote.changePct ?? 0) > 0" [class.negative]="(row.quote.changePct ?? 0) < 0">
           {{ percent(row.quote.changePct) }}
         </small>
-        <small class="quote-state">{{ row.quote.freshness }} · {{ row.quote.currency ?? 'Currency unknown' }}</small>
+        <small class="quote-state">{{ row.quote.currency ?? 'Currency unknown' }}</small>
       </td>
     </ng-container>
 
-    <ng-container matColumnDef="watchLevels">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="watchLevels">Watch Levels / Distance</th>
+    <ng-container matColumnDef="trigger">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="trigger">Trigger</th>
       <td mat-cell *matCellDef="let row">
         @if (row.primaryTechnicalLevel; as level) {
-          <span class="level-badge" [class.level-verified]="level.classification === 'VerifiedStructural'"
-            [class.level-provisional]="level.classification === 'ProvisionalHypothesis'"
-            [class.level-personal]="level.classification === 'UserEnteredPersonal'">
-            {{ level.kind }}
-          </span>
-          <span class="watch-level-line">
-            {{ level.label }} {{ levelValue(level) }}
-          </span>
-          @if (levelDistance(level); as distance) {
-            <span class="distance-line" [matTooltip]="level.distanceUnavailableReason ?? ''">{{ distance }}</span>
-          }
+          <strong>{{ levelValue(level) }}</strong>
+          <small class="level-distance">{{ triggerDistance(level) }}</small>
+          <small class="source-label">{{ evidenceType(level.kind) }}</small>
         } @else {
-          <span class="muted">Not available</span>
+          <span class="muted">—</span>
         }
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="target">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="target">Target</th>
+      <td mat-cell *matCellDef="let row">
+        <strong>{{ levelValue(row.targetTechnicalLevel) }}</strong>
+        @if (row.targetTechnicalLevel; as target) {
+          <small class="level-distance">{{ triggerDistance(target) }}</small>
+          <small class="source-label">{{ evidenceType(target.kind) }} · {{ target.source }}</small>
+        }
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="resistance">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="resistance">Resistance</th>
+      <td mat-cell *matCellDef="let row">
+        @if (row.resistanceTechnicalLevel; as resistance) {
+          <strong>{{ levelValue(resistance) }}</strong>
+          <small class="level-distance">{{ triggerDistance(resistance) }}</small>
+          <small class="source-label">{{ evidenceType(resistance.kind) }}</small>
+        } @else {
+          <span class="muted">—</span>
+        }
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="status">
+      <th mat-header-cell *matHeaderCellDef>Status</th>
+      <td mat-cell *matCellDef="let row">
+        <span class="status-chip" [attr.data-status]="row.decisionStatus ?? 'WAIT'">
+          {{ row.decisionStatus ?? 'WAIT' }}
+        </span>
+        <small class="status-kind">Monitoring state</small>
       </td>
     </ng-container>
 
@@ -108,16 +116,22 @@
       <th mat-header-cell *matHeaderCellDef mat-sort-header="nextCondition">Next Condition</th>
       <td mat-cell *matCellDef="let row" class="condition-cell">
         <span class="condition">
-          {{ row.technicalWatchNextCondition ?? row.nextCondition ?? 'Review existing evidence before acting.' }}
+          {{ row.shortNextCondition ?? row.technicalWatchNextCondition ?? row.nextCondition ?? 'Review evidence' }}
         </span>
       </td>
     </ng-container>
 
-    <ng-container matColumnDef="technicalStatus">
-      <th mat-header-cell *matHeaderCellDef>Evidence Status</th>
+    <ng-container matColumnDef="myPlan">
+      <th mat-header-cell *matHeaderCellDef>My Plan</th>
       <td mat-cell *matCellDef="let row">
-        <span class="evidence-chip">{{ row.levels.evidenceStatus }}</span>
-        <small>{{ row.technicalEvidenceSession ?? 'No technical session' }}</small>
+        @if ((row.manualPlans ?? [])[0]; as plan) {
+          <strong>{{ plan.manualAction }}</strong>
+          <small>{{ plan.isIllustrative ? 'Illustrative' : 'Personal' }}</small>
+        } @else if (row.management) {
+          <span>{{ row.management.label }}</span>
+        } @else {
+          <span class="muted">—</span>
+        }
       </td>
     </ng-container>
 

@@ -54,7 +54,7 @@ public sealed record PriceEvidence(decimal? Price, DateTime? AsOfUtc, DateOnly? 
             && state is "CLOSED" or "POST" or "POSTPOST" or "PRE" or "PREPRE";
         return completed
             ? new PriceEvidence(price, source, sourceSession, PriceBases.Eod, "provider regular-session close")
-            : new PriceEvidence(price, source, sourceSession, PriceBases.Stale, "quote does not prove the latest completed-session close");
+            : new PriceEvidence(price, source, sourceSession, PriceBases.Stale, "quote does not prove the latest completed session close");
     }
 }
 

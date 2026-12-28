@@ -94,6 +94,68 @@ const row = (
     },
   ] satisfies TradingDecisionTechnicalLevel[],
   primaryTechnicalLevel: undefined,
+  resistanceTechnicalLevel: {
+    levelKey: `fixture-resistance-${partial.symbol}`,
+    kind: 'ResistanceTarget',
+    classification: 'VerifiedStructural',
+    label: 'Confirmed resistance',
+    lowerPrice: 24.8,
+    upperPrice: 24.8,
+    anchorPrice: 24.8,
+    currency: 'CAD',
+    securitySymbol: partial.symbol,
+    priceBasis: 'ListingComparable',
+    distanceAbs: 3.3,
+    distancePct: 15.35,
+    distanceAtr: 7.33,
+    atr: 0.45,
+    isDistanceComparable: true,
+    distanceUnavailableReason: null,
+    source: 'Current Decision Level',
+    policyVersion: 'pm029-technical-levels-v1',
+    evidenceSession: '2026-12-24',
+    evaluatedAtUtc: '2026-12-24T21:09:00Z',
+    quality: 1,
+    reasonCodes: [],
+    nextCondition: 'Review the resistance level without treating it as a guaranteed target.',
+  },
+  targetTechnicalLevel:
+    partial.category === 'Exit'
+      ? {
+          levelKey: `fixture-risk-target-${partial.symbol}`,
+          kind: 'RiskPlanTarget',
+          classification: 'RiskPlan',
+          label: 'Risk Plan target',
+          lowerPrice: 25.1,
+          upperPrice: 25.1,
+          anchorPrice: 25.1,
+          currency: 'CAD',
+          securitySymbol: partial.symbol,
+          priceBasis: 'ListingComparable',
+          distanceAbs: 3.6,
+          distancePct: 16.74,
+          distanceAtr: null,
+          atr: null,
+          isDistanceComparable: true,
+          distanceUnavailableReason: null,
+          source: 'Risk Plan',
+          policyVersion: 'risk-plan-v1',
+          evidenceSession: null,
+          evaluatedAtUtc: '2026-12-24T21:09:00Z',
+          quality: null,
+          reasonCodes: [],
+          nextCondition: 'Review the existing Swing Risk Plan target.',
+        }
+      : undefined,
+  decisionStatus: partial.category === 'Manual' ? 'MANUAL' : 'WAIT',
+  shortNextCondition:
+    partial.category === 'Manual'
+      ? (partial.manualPlans?.[0]?.intent === 'BUY' || partial.manualPlans?.[0]?.intent === 'ADD')
+        ? 'Set review level'
+        : 'Review my plan'
+      : partial.category === 'Exit'
+        ? 'EXIT remains active'
+        : 'Review starter condition',
   technicalWatchNextCondition: 'Confirm support holds in a completed session.',
   technicalEvidenceState: 'Current',
   ...partial,

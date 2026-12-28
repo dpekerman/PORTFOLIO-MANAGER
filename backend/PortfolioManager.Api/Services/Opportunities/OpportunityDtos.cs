@@ -150,7 +150,10 @@ public sealed record OpportunityRowDto(
     /// <summary>Null on snapshots stored before #25: the grid shows "Not evaluated — refresh".</summary>
     OpportunityCandidateActionsDto? CandidateActions = null,
     /// <summary>RSI-DIV-1 technical evidence, attached at read time from stored Technical Events (never stored in the snapshot, never scored). Null when the feature is off.</summary>
-    RsiDivergenceEvidenceDto? RsiDivergence = null);
+    RsiDivergenceEvidenceDto? RsiDivergence = null,
+    /// <summary>Exchange/currency of the listed security. Separate from analysis-basis exchange/currency.</summary>
+    string? ListingExchange = null,
+    string? ListingCurrency = null);
 
 /// <summary>"Your saved risk plan" — display only, never scored, in the trading-security currency.</summary>
 public sealed record SavedRiskPlanDto(

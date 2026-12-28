@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services.FinalAction;
+using PortfolioManager.Api.Services.Risk;
 
 namespace PortfolioManager.Api.Services.Opportunities;
 
@@ -520,7 +521,7 @@ public sealed class OpportunityService(
 
         return new OpportunityRowDto(
             m.Symbol, companyName, scan?.AnalysisTicker is { Length: > 0 } at ? at : null, scan?.UsesUnderlyingSecurity == true,
-            p.Exchange.ToString(), FirstUsable(scan?.AnalysisCurrency),
+            TradingCalendar.ExchangeFor(m.Symbol).ToString(), FirstUsable(scan?.AnalysisCurrency),
             sources, p.Lots.Count > 0, accounts, roles, m.WatchlistRole,
             p.Classification.Sector, p.Classification.Industry, p.Classification.Source,
             Summary(swing), Summary(strategic),
@@ -547,7 +548,9 @@ public sealed class OpportunityService(
             new OpportunityFreshnessDto(scan?.TradingDate, p.ExpectedSession, scan?.ScannedAt, scan is null || stale,
                 p.Value?.AnalyzedAt, valueOrigin),
             rowStatus, p.InstrumentType, FibonacciSwing: !stale && scan?.FibonacciSwing is { } fib
-                && fib.Matches(m.Symbol) ? fib : null);
+                && fib.Matches(m.Symbol) ? fib : null,
+            ListingExchange: TradingCalendar.ExchangeFor(m.Symbol).ToString(),
+            ListingCurrency: TradingCurrency.Resolve(m.Symbol, null).Code);
     }
 
     private static OpportunityScoreSummaryDto Summary(ScoreResult s) =>
@@ -736,8 +739,28 @@ public sealed class OpportunityService(
     /// A CDR/wrapper analysed through its mapped underlying is classified by the underlying security; the wrapper listing's own
     /// (often "ETF") type must not defer scoring. Any other row keeps the verified listing type first.
     /// </summary>
-    internal static string? ResolveInstrumentType(RsiScanResult? scan, string? listingType) =>
-        scan?.UsesUnderlyingSecurity == true ? scan.InstrumentType : listingType ?? scan?.InstrumentType;
+    internal static string? ResolveInstrumentType(RsiScanResult? scan, string? listingType)
+    {
+        if (scan?.UsesUnderlyingSecurity == true)
+            return scan.InstrumentType;
+        if (IsLikelyCdrListing(scan, listingType))
+            return "CDR";
+        return listingType ?? scan?.InstrumentType;
+    }
+
+    private static bool IsLikelyCdrListing(RsiScanResult? scan, string? listingType)
+    {
+        if (scan is null
+            || !scan.Symbol.EndsWith(".TO", StringComparison.OrdinalIgnoreCase)
+            && !scan.Symbol.EndsWith(".NE", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(listingType ?? scan.InstrumentType, "ETF", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var name = scan.CompanyName ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string[] fundTerms = ["ETF", "FUND", "INDEX", "TRUST", "UNITS", "PORTFOLIO"];
+        return fundTerms.All(term => !name.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string? FirstUsable(params string?[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) && !string.Equals(v.Trim(), "ETFs & Funds", StringComparison.OrdinalIgnoreCase))?.Trim();

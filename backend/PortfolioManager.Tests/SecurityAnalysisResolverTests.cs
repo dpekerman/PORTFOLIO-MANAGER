@@ -49,6 +49,46 @@ public class SecurityAnalysisResolverTests
     }
 
     [Fact]
+    public async Task ResolveAsync_SelfMappingIsNotTreatedAsUnderlyingOrCdrBasis()
+    {
+        await using var db = CreateDb();
+        db.SecurityAnalysisMappings.Add(new SecurityAnalysisMapping
+        {
+            TradingTicker = "PG",
+            UnderlyingTicker = "PG",
+            UnderlyingMarket = "US",
+            UseUnderlyingForAnalysis = true,
+            ResolutionStatus = UnderlyingResolutionStatus.Resolved,
+            MappingSource = SecurityAnalysisMappingSource.USER,
+            UserId = "user-1",
+        });
+        await db.SaveChangesAsync();
+
+        var result = await new SecurityAnalysisResolver(db, new FakeMarketData())
+            .ResolveAsync("PG", "user-1");
+
+        Assert.Equal("PG", result.AnalysisTicker);
+        Assert.Equal("US", result.AnalysisMarket);
+        Assert.Equal("USD", result.AnalysisCurrency);
+        Assert.False(result.UsesUnderlyingSecurity);
+        Assert.Equal(UnderlyingResolutionStatus.NotApplicable, result.ResolutionStatus);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_NeoListingUsesCanadianSelfBasis()
+    {
+        await using var db = CreateDb();
+
+        var result = await new SecurityAnalysisResolver(db, new FakeMarketData())
+            .ResolveAsync("NVDA.NE", "user-1");
+
+        Assert.Equal("NVDA.NE", result.AnalysisTicker);
+        Assert.Equal("CA", result.AnalysisMarket);
+        Assert.Equal("CAD", result.AnalysisCurrency);
+        Assert.False(result.UsesUnderlyingSecurity);
+    }
+
+    [Fact]
     public async Task ResolveAsync_ReturnsNeedsUserInputForDetectedWrapperWithoutMapping()
     {
         await using var db = CreateDb();

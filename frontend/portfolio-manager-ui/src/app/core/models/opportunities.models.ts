@@ -193,6 +193,8 @@ export interface OpportunityRow {
   candidateActions?: OpportunityCandidateActions | null;
   /** RSI-DIV-1 technical evidence from the shared backend contract (null when the feature is off). Never scored. */
   rsiDivergence?: RsiDivergenceEvidence | null;
+  listingExchange?: string | null;
+  listingCurrency?: string | null;
   symbol: string;
   companyName: string;
   analysisTicker: string | null;

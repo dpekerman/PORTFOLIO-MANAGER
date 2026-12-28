@@ -34,10 +34,88 @@ export class TradingDecisionDetailsComponent {
 
   protected technicalLabel(row: TradingDecisionRow): string {
     const state = row.technicalEvidenceState ?? 'Unavailable';
-    return state === 'Current' ? 'Current completed-session evidence'
+    return state === 'Current' ? 'Current completed session evidence'
       : state === 'Provisional' ? 'Provisional / not actionable'
       : state === 'Personal' ? 'User-entered personal levels'
       : state === 'Stale' ? 'Stale evidence'
       : 'No validated level available';
+  }
+
+  protected displayLevels(row: TradingDecisionRow): TradingDecisionRow['technicalLevels'] {
+    return (row.technicalLevels ?? []).filter(
+      (level, index, levels) =>
+        levels.findIndex(
+          (candidate) =>
+            candidate.kind === level.kind &&
+            candidate.anchorPrice === level.anchorPrice &&
+            candidate.currency === level.currency,
+        ) === index,
+    );
+  }
+
+  protected duplicateSources(
+    row: TradingDecisionRow,
+    level: NonNullable<TradingDecisionRow['technicalLevels']>[number],
+  ): string[] {
+    return [
+      ...new Set(
+        (row.technicalLevels ?? [])
+          .filter(
+            (candidate) =>
+              candidate.kind === level.kind &&
+              candidate.anchorPrice === level.anchorPrice &&
+              candidate.currency === level.currency,
+          )
+          .map((candidate) => candidate.source),
+      ),
+    ];
+  }
+
+  protected evidenceType(kind: NonNullable<TradingDecisionRow['technicalLevels']>[number]['kind']): string {
+    return ({
+      BuyZone: 'Buy zone',
+      RetestZone: 'Retest zone',
+      Support: 'Support',
+      BreakoutReclaim: 'Breakout / reclaim',
+      ResistanceTarget: 'Resistance',
+      Invalidation: 'Invalidation',
+      PersonalEntry: 'My entry',
+      PersonalTarget: 'My target',
+      PersonalInvalidation: 'My stop',
+      CapturedThesis: 'Captured level',
+      RiskPlanTarget: 'Risk Plan',
+    } satisfies Record<NonNullable<TradingDecisionRow['technicalLevels']>[number]['kind'], string>)[kind];
+  }
+
+  protected classificationLabel(
+    value: NonNullable<TradingDecisionRow['technicalLevels']>[number]['classification'],
+  ): string {
+    return ({
+      VerifiedStructural: 'Verified Structural',
+      ProvisionalHypothesis: 'Provisional',
+      UserEnteredPersonal: 'Personal',
+      Unavailable: 'Unavailable',
+      CapturedThesis: 'Captured Thesis',
+      RiskPlan: 'Risk Plan',
+    } satisfies Record<
+      NonNullable<TradingDecisionRow['technicalLevels']>[number]['classification'],
+      string
+    >)[value];
+  }
+
+  protected identityStatusLabel(value: string): string {
+    return value === 'NeedsUserInput' ? 'Needs User Input' : value;
+  }
+
+  protected provenanceLabel(value: string): string {
+    return ({
+      AppDecision: 'App Decision',
+      CandidateAction: 'Candidate Action',
+      ManualPlan: 'Manual Plan',
+    } as Record<string, string>)[value] ?? value;
+  }
+
+  protected isProvenance(value: string | null): boolean {
+    return value !== null && /evaluated on|evidence as of/i.test(value);
   }
 }

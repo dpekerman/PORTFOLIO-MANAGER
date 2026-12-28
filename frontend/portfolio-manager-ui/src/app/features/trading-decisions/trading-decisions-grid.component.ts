@@ -83,12 +83,41 @@ export class TradingDecisionsGridComponent {
   }
 
   protected levelValue(level: TradingDecisionTechnicalLevel | null | undefined): string {
-    if (!level) return 'Not available';
+    if (!level) return '—';
     const lower = level.lowerPrice;
     const upper = level.upperPrice;
     if (lower !== null && upper !== null && lower !== upper)
       return `${this.money(lower)}–${this.money(upper)}`;
     return this.money(level.anchorPrice);
+  }
+
+  protected triggerDistance(level: TradingDecisionTechnicalLevel | null | undefined): string {
+    if (!level?.isDistanceComparable || level.distancePct === null) return '—';
+    return `${this.demo.maskPercent(level.distancePct).toFixed(2)}%`;
+  }
+
+  protected evidenceType(kind: TradingDecisionTechnicalLevel['kind']): string {
+    return ({
+      BuyZone: 'Buy zone',
+      RetestZone: 'Retest zone',
+      Support: 'Support',
+      BreakoutReclaim: 'Breakout / reclaim',
+      ResistanceTarget: 'Resistance',
+      Invalidation: 'Invalidation',
+      PersonalEntry: 'My entry',
+      PersonalTarget: 'My target',
+      PersonalInvalidation: 'My stop',
+      CapturedThesis: 'Captured level',
+      RiskPlanTarget: 'Risk Plan',
+    } satisfies Record<TradingDecisionTechnicalLevel['kind'], string>)[kind];
+  }
+
+  protected provenanceLabel(value: string): string {
+    return ({
+      AppDecision: 'App Decision',
+      CandidateAction: 'Candidate Action',
+      ManualPlan: 'Manual Plan',
+    } as Record<string, string>)[value] ?? value;
   }
 
   protected levelDistance(level: TradingDecisionTechnicalLevel | null | undefined): string {

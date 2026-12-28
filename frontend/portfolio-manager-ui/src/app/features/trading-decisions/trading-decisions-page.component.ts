@@ -110,6 +110,24 @@ export class TradingDecisionsPageComponent {
     this.store.setSort(key, direction);
   }
 
+  protected async hideForToday(rowKey: string): Promise<void> {
+    const row = this.store.allRows().find((candidate) => candidate.rowKey === rowKey);
+    const confirmed = await this.dialog
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        data: {
+          title: `Hide ${row?.symbol ?? 'this decision'} for today?`,
+          message:
+            'This hides the system decision from today’s board only. It does not close the recommendation, change FINAL ACTION, alter a manual plan, or change monitoring and risk records.',
+          confirmLabel: 'Hide for today',
+          cancelLabel: 'Keep visible',
+        },
+      })
+      .afterClosed()
+      .toPromise();
+    if (!confirmed) return;
+    await this.store.hide(rowKey);
+  }
+
   protected addManualPlan(): void {
     this.dialog.open(ManualPlanDialogComponent, {
       width: '720px',

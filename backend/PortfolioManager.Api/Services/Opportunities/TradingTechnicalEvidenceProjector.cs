@@ -97,7 +97,7 @@ public static class TradingTechnicalEvidenceProjector
                 "Confirmed resistance", quality.Resistance, quality.Resistance, quality.Resistance,
                 verified ? "VerifiedStructural" : "Unavailable",
                 "Setup Quality / confirmed structure", quality.PolicyVersion, quality.Atr,
-                quality.ReasonCodes, "Watch for a completed-session reclaim or rejection at resistance."));
+                quality.ReasonCodes, "Watch for a completed session reclaim or rejection at resistance."));
         }
 
         if (quality?.ProposedStop is > 0m || setup?.Stop is > 0m)
@@ -174,12 +174,12 @@ public static class TradingTechnicalEvidenceProjector
 
     private static string NextCondition(string kind, string state) => kind switch
     {
-        "RetestZone" => "Wait for a supported retest or completed-session reclaim; price at the level alone does not create an entry.",
-        "BreakoutReclaim" => "Require a completed-session reclaim/breakout to hold before treating the condition as confirmed.",
-        "Invalidation" => "A completed-session break below the level invalidates the supporting setup.",
+        "RetestZone" => "Wait for a supported retest or completed session reclaim; price at the level alone does not create an entry.",
+        "BreakoutReclaim" => "Require a completed session reclaim/breakout to hold before treating the condition as confirmed.",
+        "Invalidation" => "A completed session break below the level invalidates the supporting setup.",
         "ResistanceTarget" => "Monitor this resistance/target without treating a touch as an automatic exit or entry.",
         _ when state == "SUPPORT_TEST" => "Confirm that support holds in a completed session.",
-        _ => "Monitor the level with completed-session evidence and preserve the authoritative action.",
+        _ => "Monitor the level with completed session evidence and preserve the authoritative action.",
     };
 
     private static TradingDecisionTechnicalLevelDto Level(

@@ -1,12 +1,14 @@
 .table-wrap {
   max-width: 100%;
-  overflow-x: auto;
+  max-height: calc(100dvh - 56px - 24px);
+  overflow: auto;
+  scroll-padding-top: 56px;
   border: 1px solid var(--bg-border);
   border-radius: 12px;
 }
 
 .decisions-table {
-  min-width: 1395px;
+  min-width: 1315px;
   width: 100%;
   background: var(--bg-surface);
 }
@@ -38,13 +40,59 @@ small {
 
 .role-chip,
 .action-chip,
-.evidence-chip {
+.evidence-chip,
+.status-chip {
   display: inline-block;
   max-width: 260px;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 0.78rem;
   font-weight: 700;
+}
+
+.action-chip {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.role-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.status-chip {
+  max-width: none;
+  white-space: nowrap;
+  color: #5d6674;
+  background: #edf0f4;
+}
+
+.status-chip[data-status='CONFIRMED'] {
+  color: #16613f;
+  background: #d8f3e5;
+}
+
+.status-chip[data-status='TESTING'],
+.status-chip[data-status='PENDING'] {
+  color: #2859a7;
+  background: #e1ebff;
+}
+
+.status-chip[data-status='FAILED'],
+.status-chip[data-status='DATA ISSUE'] {
+  color: #9d263b;
+  background: #fee2e8;
+}
+
+.status-chip[data-status='REVALIDATE'] {
+  color: #8a5200;
+  background: #fff0ce;
+}
+
+.status-kind {
+  margin-top: 3px;
+  font-size: 0.64rem;
+  white-space: nowrap;
 }
 
 .role-chip {
@@ -77,10 +125,7 @@ small {
 
 .condition {
   white-space: normal;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .condition-cell {
@@ -96,8 +141,8 @@ small {
 }
 
 .row-actions {
-  width: 220px;
-  min-width: 220px;
+  width: 205px;
+  min-width: 205px;
   white-space: nowrap;
   text-align: center;
   vertical-align: middle;
@@ -126,8 +171,8 @@ small {
 }
 
 .review-column {
-  width: 220px;
-  min-width: 220px;
+  width: 205px;
+  min-width: 205px;
   text-align: center;
 }
 
@@ -162,6 +207,15 @@ small {
   display: block;
   color: var(--text-muted);
   font-size: 0.72rem;
+}
+
+.level-distance {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.source-label {
+  color: var(--text-muted);
 }
 
 .positive {
@@ -220,13 +274,19 @@ small {
     table-layout: fixed;
 
     th {
+      position: sticky;
+      top: 56px;
+      z-index: 20;
       padding: 15px 18px;
       vertical-align: middle;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--bg-border);
+      box-shadow: 0 2px 4px color-mix(in srgb, var(--shadow-card) 70%, transparent);
     }
 
     td {
-      padding: 16px 18px;
-      vertical-align: top;
+      padding: 14px 14px;
+      vertical-align: middle;
     }
 
     th:first-child,
@@ -244,39 +304,38 @@ small {
     width: 150px;
   }
 
-  .mat-column-role {
-    width: 110px;
-    padding-right: 10px;
-    padding-left: 10px;
-  }
-
   .mat-column-appAction {
-    width: 170px;
-  }
-
-  .mat-column-management {
-    width: 190px;
+    width: 150px;
   }
 
   .mat-column-price {
+    width: 95px;
+  }
+
+  .mat-column-trigger,
+  .mat-column-target {
     width: 110px;
   }
 
-  .mat-column-watchLevels {
-    width: 230px;
+  .mat-column-resistance {
+    width: 120px;
+  }
+
+  .mat-column-status {
+    width: 105px;
   }
 
   .mat-column-nextCondition {
-    width: 190px;
+    width: 145px;
   }
 
-  .mat-column-technicalStatus {
-    width: 130px;
+  .mat-column-myPlan {
+    width: 125px;
   }
 
   .mat-column-actions,
   .review-column {
-    width: 220px;
+    width: 205px;
   }
 
   .decisions-table td.row-actions {
@@ -292,6 +351,7 @@ small {
 
 @media (max-width: 599.98px) {
   .table-wrap {
+    max-height: none;
     border: 0;
     overflow: visible;
   }

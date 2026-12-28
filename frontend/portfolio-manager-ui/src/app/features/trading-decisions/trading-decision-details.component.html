@@ -1,7 +1,7 @@
 <section class="decision-details" aria-labelledby="decision-detail-title">
   <header class="details-header">
     <div>
-      <span class="eyebrow">Selected decision · {{ row().actionProvenance }}</span>
+      <span class="eyebrow">Selected decision · {{ provenanceLabel(row().actionProvenance) }}</span>
       <h2 id="decision-detail-title">{{ row().symbol }} — {{ row().appAction }}</h2>
       <span class="source">
         {{ row().companyName }} · {{ row().role ?? 'Non-Swing' }} ·
@@ -9,6 +9,9 @@
         @if (row().usesUnderlying && row().analysisSymbol) { · via {{ row().analysisSymbol }} }
       </span>
       <span class="source">Source: {{ row().details.evidenceSource ?? row().source }}</span>
+      @if (row().details.actionReason && isProvenance(row().details.actionReason)) {
+        <span class="source">Rule provenance: {{ row().details.actionReason }}</span>
+      }
     </div>
     <button mat-stroked-button type="button" (click)="closed.emit()">
       <mat-icon>expand_less</mat-icon>
@@ -19,9 +22,16 @@
   <div class="details-grid">
     <article class="detail-card for">
       <h3><mat-icon>check_circle</mat-icon> Reasons FOR</h3>
-      @if (row().details.actionReason || row().details.candidateReason) {
+      @if (
+        row().details.reasonsFor?.length ||
+        (row().details.actionReason && !isProvenance(row().details.actionReason!)) ||
+        row().details.candidateReason
+      ) {
         <ul>
-          @if (row().details.actionReason) {
+          @for (reason of row().details.reasonsFor ?? []; track reason) {
+            <li>{{ reason }}</li>
+          }
+          @if (row().details.actionReason && !isProvenance(row().details.actionReason)) {
             <li>{{ row().details.actionReason }}</li>
           }
           @if (row().details.candidateReason && row().details.candidateReason !== row().details.actionReason) {
@@ -34,10 +44,10 @@
     </article>
 
     <article class="detail-card against">
-      <h3><mat-icon>warning</mat-icon> Reasons / constraints AGAINST</h3>
-      @if (row().details.evidenceReasonCodes.length) {
+      <h3><mat-icon>warning</mat-icon> Reasons AGAINST</h3>
+      @if (row().details.reasonsAgainst?.length || row().details.evidenceReasonCodes.length) {
         <ul>
-          @for (reason of row().details.evidenceReasonCodes; track reason) {
+          @for (reason of row().details.reasonsAgainst ?? row().details.evidenceReasonCodes; track reason) {
             <li>{{ reason }}</li>
           }
         </ul>
@@ -46,21 +56,36 @@
       }
     </article>
 
+    <article class="detail-card gaps">
+      <h3><mat-icon>data_alert</mat-icon> Execution gaps</h3>
+      @if (row().details.executionGaps?.length) {
+        <ul>
+          @for (gap of row().details.executionGaps ?? []; track gap) {
+            <li>{{ gap }}</li>
+          }
+        </ul>
+      } @else {
+        <p class="muted">No unresolved execution gap was supplied.</p>
+      }
+    </article>
+
     <article class="detail-card levels">
       <h3><mat-icon>analytics</mat-icon> Technical Watch Levels</h3>
       <p class="evidence-note">{{ technicalLabel(row()) }}</p>
       @if (row().technicalLevels?.length) {
         <div class="technical-levels">
-          @for (level of row().technicalLevels ?? []; track level.levelKey) {
+          @for (level of displayLevels(row()); track level.levelKey) {
             <article>
               <div class="technical-title">
-                <span class="level-kind">{{ level.kind }}</span>
+                  <span class="level-kind">{{ evidenceType(level.kind) }}</span>
                 <span
                   class="classification"
                   [class.verified]="level.classification === 'VerifiedStructural'"
+                  [class.captured]="level.classification === 'CapturedThesis'"
+                  [class.risk-plan]="level.classification === 'RiskPlan'"
                   [class.provisional]="level.classification === 'ProvisionalHypothesis'"
                   [class.personal]="level.classification === 'UserEnteredPersonal'"
-                >{{ level.classification }}</span>
+                >{{ classificationLabel(level.classification) }}</span>
               </div>
               <strong>{{ level.label }}</strong>
               <span class="technical-price">
@@ -78,7 +103,10 @@
               } @else {
                 <small class="unavailable">{{ level.distanceUnavailableReason }}</small>
               }
-              <small>{{ level.source }} @if (level.policyVersion) { · {{ level.policyVersion }} }</small>
+              <small>
+                {{ duplicateSources(row(), level).join(' · ') }}
+                @if (level.policyVersion) { · {{ level.policyVersion }} }
+              </small>
               @if (level.nextCondition) {
                 <p>{{ level.nextCondition }}</p>
               }
@@ -137,7 +165,7 @@
             <div><dt>To entry</dt><dd>{{ percent(plan.entryDistancePct) }}</dd></div>
             <div><dt>To target</dt><dd>{{ percent(plan.targetDistancePct) }}</dd></div>
             <div><dt>To stop</dt><dd>{{ percent(plan.stopDistancePct) }}</dd></div>
-            <div><dt>Identity</dt><dd>{{ plan.identityStatus }}</dd></div>
+            <div><dt>Identity</dt><dd>{{ identityStatusLabel(plan.identityStatus) }}</dd></div>
           </dl>
           @if (plan.nextCondition) {
             <p><strong>Next condition:</strong> {{ plan.nextCondition }}</p>

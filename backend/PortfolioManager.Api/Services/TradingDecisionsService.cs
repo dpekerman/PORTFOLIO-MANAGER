@@ -154,7 +154,7 @@ public sealed class TradingDecisionsService(
             if (matches.Count != 1) { combinedSystem.Add(row); continue; }
             var plan = matches[0];
             consumedManual.Add(plan.Id);
-            combinedSystem.Add(row with
+            var combined = row with
             {
                 HasManualPlan = true,
                 SystemRowKey = row.RowKey,
@@ -167,7 +167,8 @@ public sealed class TradingDecisionsService(
                 PrimaryTechnicalLevel = PrimaryLevel(
                     AddPersonalLevels(row.TechnicalLevels ?? [], plan, row.Quote), row.Category,
                     plan.Intent is "BUY" or "ADD"),
-            });
+            };
+            combinedSystem.Add(WithDecisionSummary(combined));
         }
         var manualOnly = plans
             .Where(plan => !consumedManual.Contains(plan.Id))
@@ -179,6 +180,40 @@ public sealed class TradingDecisionsService(
             .ThenBy(r => r.Category, StringComparer.Ordinal)
             .ThenBy(r => r.Symbol, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var visibleSymbols = visible.Select(row => row.Symbol).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (visibleSymbols.Length > 0)
+        {
+            var states = await db.TradingDecisionMonitorStates.AsNoTracking()
+                .Where(state => state.UserId == userId && visibleSymbols.Contains(state.Symbol))
+                .OrderByDescending(state => state.UpdatedAtUtc)
+                .ToListAsync(ct);
+            var confirmations = await db.TradingDecisionMonitorEvents.AsNoTracking()
+                .Where(e => e.UserId == userId
+                            && visibleSymbols.Contains(e.Symbol)
+                            && e.EventType == TradingDecisionMonitorEventTypes.ConfirmedEntry)
+                .OrderByDescending(e => e.CreatedAtUtc)
+                .ToListAsync(ct);
+            visible = visible.Select(row =>
+            {
+                var state = states.FirstOrDefault(s =>
+                    string.Equals(s.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
+                    && (row.PrimaryTechnicalLevel is null
+                        || string.Equals(s.LevelKey, row.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal)));
+                var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
+                    row, state, confirmations.Any(e =>
+                        string.Equals(e.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
+                        && (row.PrimaryTechnicalLevel is null
+                            || string.Equals(e.LevelKey, row.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))));
+                return row with
+                {
+                    DecisionStatus = status,
+                    ShortNextCondition = ManualNextCondition(row, status)
+                        ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
+                            status, row.PrimaryTechnicalLevel, row.Category, row.UsesUnderlying, row.Quote.Currency,
+                            row.AppAction),
+                };
+            }).ToList();
+        }
         var summary = new TradingDecisionSummaryDto(
             visible.Count(r => r.Category == nameof(TradingDecisionCategory.Buy)),
             visible.Count(r => r.Category == nameof(TradingDecisionCategory.Exit)),
@@ -207,7 +242,7 @@ public sealed class TradingDecisionsService(
         var technicalLevels = AddPersonalLevels(technical?.Levels ?? [], plan, currentQuote);
         var primary = PrimaryLevel(technicalLevels, "Manual",
             plan.Intent is "BUY" or "ADD");
-        return new TradingDecisionRowDto(
+        return WithDecisionSummary(new TradingDecisionRowDto(
             rowKey,
             rowKey,
             "ManualPlan",
@@ -239,7 +274,14 @@ public sealed class TradingDecisionsService(
             2,
             new TradingDecisionDetailsDto(
                 null, null, [], ["Manual plan — not an authoritative app recommendation"],
-                [], "User-created manual plan"),
+                [], "User-created manual plan",
+                [], ["Manual plan is not an authoritative app recommendation"],
+                [
+                    .. (plan.IsIllustrative
+                        ? ["Personal level is illustrative and unvalidated"]
+                        : Array.Empty<string>()),
+                    .. ManualPlanDataIssues(plan, currentQuote),
+                ]),
             true,
             null,
             [plan],
@@ -248,7 +290,7 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             primary,
             primary?.NextCondition,
-            technical is null ? "Unavailable" : technical.Status);
+            technical is null ? "Unavailable" : technical.Status));
     }
 
     private TradingDecisionRowDto BuildActionRow(
@@ -260,6 +302,7 @@ public sealed class TradingDecisionsService(
         IReadOnlyDictionary<string, StockQuote> storedQuotes,
         IReadOnlyList<SwingTradeRowDto> riskRows)
     {
+        opportunity = NormalizeLegacyIdentity(opportunity);
         var category = decision.Bucket == nameof(DecisionBucket.EntryAdd)
             ? TradingDecisionCategory.Buy
             : TradingDecisionCategory.Exit;
@@ -275,8 +318,17 @@ public sealed class TradingDecisionsService(
         var storedQuote = storedQuotes.GetValueOrDefault(decision.Symbol);
         var technicalLevels = ToTechnicalLevels(
             decision.Symbol, opportunity, detail, null, null,
-            category == TradingDecisionCategory.Buy, candidate?.IsActionable == true, false);
-        return new TradingDecisionRowDto(
+            category == TradingDecisionCategory.Buy, candidate?.IsActionable == true, false, decision);
+        technicalLevels = AddRiskTargetLevel(
+            decision.Symbol, technicalLevels, riskRows,
+            opportunity?.Owned ?? decision.Context == "Holding",
+            decision.Role ?? candidate?.Role,
+            ToQuoteDto(storedQuote, "StoredSnapshot",
+                sourceAlternative: opportunity?.UsesUnderlying == true ? null : opportunity?.Indicators.Price,
+                sourceCurrency: opportunity?.UsesUnderlying == true ? null : opportunity?.Currency,
+                sourceChangePct: opportunity?.Indicators.ChangePct,
+                sourceFetchedAtUtc: opportunity?.Freshness.ScannedAtUtc));
+        return WithDecisionSummary(new TradingDecisionRowDto(
             stable,
             stable,
             "SignalTracker",
@@ -297,8 +349,8 @@ public sealed class TradingDecisionsService(
             candidate?.IsActionable ?? false,
             null,
             ToQuoteDto(storedQuote, "StoredSnapshot",
-                sourceAlternative: opportunity?.Indicators.Price,
-                sourceCurrency: opportunity?.Currency,
+                sourceAlternative: opportunity?.UsesUnderlying == true ? null : opportunity?.Indicators.Price,
+                sourceCurrency: opportunity?.UsesUnderlying == true ? null : opportunity?.Currency,
                 sourceChangePct: opportunity?.Indicators.ChangePct,
                 sourceFetchedAtUtc: opportunity?.Freshness.ScannedAtUtc),
             ToLevels(opportunity, score),
@@ -319,7 +371,7 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             PrimaryLevel(technicalLevels, category.ToString(), false),
             TradingTechnicalEvidenceProjector.TechnicalNextCondition(technicalLevels),
-            TechnicalState(opportunity, technicalLevels));
+            TechnicalState(opportunity, technicalLevels)));
     }
 
     private static IReadOnlyList<TradingDecisionTechnicalLevelDto> ToTechnicalLevels(
@@ -330,10 +382,11 @@ public sealed class TradingDecisionsService(
         DateOnly? evidenceSession,
         bool authoritativeEntry,
         bool candidateEntry,
-        bool manualEntry)
+        bool manualEntry,
+        OpenDecisionDto? decision = null)
     {
         if (opportunity is null && scan is null) return [];
-        return TradingTechnicalEvidenceProjector.Project(new TradingTechnicalProjectionInput(
+        var projected = TradingTechnicalEvidenceProjector.Project(new TradingTechnicalProjectionInput(
             symbol,
             opportunity?.AnalysisTicker ?? scan?.AnalysisTicker,
             opportunity?.UsesUnderlying ?? scan?.UsesUnderlyingSecurity ?? false,
@@ -346,7 +399,96 @@ public sealed class TradingDecisionsService(
             scan,
             authoritativeEntry,
             candidateEntry,
-            manualEntry));
+            manualEntry)).ToList();
+        var captured = CapturedThesisLevel(decision, opportunity);
+        if (captured is not null) projected.Insert(0, captured);
+        return projected;
+    }
+
+    private static TradingDecisionTechnicalLevelDto? CapturedThesisLevel(
+        OpenDecisionDto? decision, OpportunityRowDto? opportunity)
+    {
+        if (decision is null || string.IsNullOrWhiteSpace(decision.TechnicalContextJson)
+            || decision.Bucket != nameof(DecisionBucket.EntryAdd))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(decision.TechnicalContextJson);
+            if (!doc.RootElement.TryGetProperty("technicalFacts", out var facts)
+                || facts.ValueKind != JsonValueKind.Object
+                || !facts.TryGetProperty("priceStructure", out var structure)
+                || structure.ValueKind != JsonValueKind.Object
+                || !TryDecimal(structure, "keyLevelPrice", out var anchor)
+                || anchor <= 0m)
+                return null;
+
+            var state = TryString(structure, "keyLevelState") ?? "NONE";
+            var role = TryString(structure, "keyLevelRole")?.ToUpperInvariant();
+            if (state is not ("SUPPORT_TEST" or "APPROACHING_SUPPORT" or "SUPPORT_RECLAIM")
+                || role != "SUPPORT")
+                return null;
+
+            var lower = TryDecimal(structure, "keyLevelLow", out var low) && low > 0m ? low : anchor;
+            var upper = TryDecimal(structure, "keyLevelHigh", out var high) && high > 0m ? high : anchor;
+            var atr = TryDecimal(structure, "atr", out var parsedAtr) && parsedAtr > 0m
+                ? parsedAtr
+                : (decimal?)null;
+            var current = opportunity?.Indicators.Price;
+            var comparable = opportunity?.UsesUnderlying == false
+                && current is > 0m
+                && opportunity?.Currency is not null;
+            var distance = comparable ? anchor - current!.Value : (decimal?)null;
+            var distancePct = comparable ? distance / current!.Value * 100m : null;
+            var distanceAtr = comparable && atr is > 0m ? distance / atr : null;
+            var sourceLabel = TryString(structure, "keyLevelSources") ?? "Signal time technical evidence";
+
+            return new TradingDecisionTechnicalLevelDto(
+                $"captured:{decision.Id}:{anchor}:{decision.SignalDate}",
+                "RetestZone",
+                "CapturedThesis",
+                "Signal time entry trigger",
+                lower, upper, anchor,
+                opportunity?.Currency,
+                opportunity?.AnalysisTicker ?? decision.Symbol,
+                opportunity?.UsesUnderlying == true ? "Analysis" : "ListingComparable",
+                distance, distancePct, distanceAtr, atr, comparable,
+                comparable ? null : "Distance unavailable — captured level and listing quote are not proven comparable.",
+                "Signal Tracker / captured thesis",
+                "signal-capture-v1",
+                DateOnly.TryParse(decision.SignalDate, out var signalDate) ? signalDate : null,
+                decision.CreatedAtUtc,
+                1m,
+                [$"Captured state: {state}", $"Captured source: {sourceLabel}"],
+                state == "SUPPORT_RECLAIM"
+                    ? "Require the reclaimed support to hold in a completed session."
+                    : "Require a completed session supported retest; a touch alone does not confirm entry.");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryDecimal(JsonElement element, string name, out decimal value)
+    {
+        value = 0m;
+        return element.TryGetProperty(name, out var property)
+               && property.ValueKind == JsonValueKind.Number
+               && property.TryGetDecimal(out value);
+    }
+
+    private static string? TryString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var property)) return null;
+        return property.ValueKind switch
+        {
+            JsonValueKind.String => property.GetString(),
+            JsonValueKind.Array => string.Join(", ", property.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.String)
+                .Select(item => item.GetString())
+                .Where(value => !string.IsNullOrWhiteSpace(value))),
+            _ => property.ValueKind == JsonValueKind.Number ? property.GetRawText() : null,
+        };
     }
 
     private static IReadOnlyList<TradingDecisionTechnicalLevelDto> AddPersonalLevels(
@@ -361,6 +503,53 @@ public sealed class TradingDecisionsService(
             result.Add(PersonalLevel(plan, quote, "PersonalTarget", "My target level", plan.TargetPrice.Value));
         if (plan.StopPrice is > 0m)
             result.Add(PersonalLevel(plan, quote, "PersonalInvalidation", "My stop / invalidation", plan.StopPrice.Value));
+        return result;
+    }
+
+    private static IReadOnlyList<TradingDecisionTechnicalLevelDto> AddRiskTargetLevel(
+        string symbol,
+        IReadOnlyList<TradingDecisionTechnicalLevelDto> technical,
+        IReadOnlyList<SwingTradeRowDto> riskRows,
+        bool owned,
+        string? role,
+        TradingDecisionQuoteDto quote)
+    {
+        if (!owned || !string.Equals(role, "Swing", StringComparison.OrdinalIgnoreCase))
+            return technical;
+
+        var targets = riskRows
+            .Where(row => string.Equals(row.Symbol, symbol, StringComparison.OrdinalIgnoreCase)
+                          && row.TargetPrice is > 0m)
+            .Select(row => (Price: row.TargetPrice!.Value, row.Currency))
+            .Distinct()
+            .ToArray();
+        if (targets.Length == 0) return technical;
+
+        var result = technical.ToList();
+        if (targets.Length > 1)
+        {
+            result.Add(new TradingDecisionTechnicalLevelDto(
+                $"risk-target-ambiguous:{symbol}", "RiskPlanTarget", "RiskPlan",
+                "Ambiguous Risk Plan targets", null, null, null, quote.Currency, symbol, "Listing",
+                null, null, null, null, false,
+                "Multiple active Swing Risk Plan targets conflict; no target is selected.",
+                "Risk Plan", null, null, DateTime.UtcNow, null,
+                ["MultipleRiskPlanTargets"], "Resolve the conflicting Risk Plan targets before selection."));
+            return result;
+        }
+
+        var target = targets[0];
+        var comparable = quote.Price is > 0m
+            && string.Equals(quote.Currency, target.Currency, StringComparison.OrdinalIgnoreCase);
+        result.Add(new TradingDecisionTechnicalLevelDto(
+            $"risk-target:{symbol}:{target.Currency}:{target.Price}", "RiskPlanTarget", "RiskPlan",
+            "Risk Plan target", target.Price, target.Price, target.Price, target.Currency, symbol, "ListingComparable",
+            comparable ? target.Price - quote.Price : null,
+            comparable ? (target.Price - quote.Price!.Value) / quote.Price.Value * 100m : null,
+            null, null, comparable,
+            comparable ? null : "Risk Plan target is not comparable to the listing quote currency.",
+            "Risk Plan", "risk-plan-v1", null, DateTime.UtcNow, null, [],
+            "Review this user-owned risk target separately from the monitoring trigger."));
         return result;
     }
 
@@ -398,24 +587,66 @@ public sealed class TradingDecisionsService(
                 DistanceAtr = level.Atr is > 0m ? distanceAbs / level.Atr.Value : null,
             };
         }).ToArray();
-        return row with
+        return WithDecisionSummary(row with
         {
             Quote = current,
             TechnicalLevels = levels,
             PrimaryTechnicalLevel = row.PrimaryTechnicalLevel is null ? null
                 : levels.FirstOrDefault(l => l.LevelKey == row.PrimaryTechnicalLevel.LevelKey),
-        };
+        });
     }
 
     private static TradingDecisionTechnicalLevelDto? PrimaryLevel(
         IReadOnlyList<TradingDecisionTechnicalLevelDto> levels, string category, bool manualEntry)
     {
         if (levels.Count == 0) return null;
-        return TradingTechnicalEvidenceProjector.Primary(
-            levels, category == nameof(TradingDecisionCategory.Exit) ? "Exit"
-                : category == nameof(TradingDecisionCategory.Buy) ? "Buy"
-                : category,
-            manualEntry);
+        return TradingDecisionLevelSelectionPolicy.SelectTrigger(category, levels, evidenceStale: false);
+    }
+
+    private static TradingDecisionRowDto WithDecisionSummary(TradingDecisionRowDto row)
+    {
+        var trigger = TradingDecisionLevelSelectionPolicy.SelectTrigger(
+            row.Category, row.TechnicalLevels ?? [], row.TechnicalEvidenceState == "Stale");
+        var target = TradingDecisionLevelSelectionPolicy.SelectTarget(
+            row.Category, row.TechnicalLevels ?? []);
+        var resistance = TradingDecisionLevelSelectionPolicy.SelectResistance(row.TechnicalLevels ?? []);
+        var status = TradingDecisionLevelSelectionPolicy.InitialStatus(
+            row.Category, row.HasManualPlan, row.UsesUnderlying, row.TechnicalEvidenceState, trigger,
+            TradingDecisionLevelSelectionPolicy.HasManualDataIssue(row));
+        return row with
+        {
+            PrimaryTechnicalLevel = trigger,
+            TargetTechnicalLevel = target,
+            ResistanceTechnicalLevel = resistance,
+            DecisionStatus = status,
+            ShortNextCondition = ManualNextCondition(row, status)
+                ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
+                    status, trigger, row.Category, row.UsesUnderlying, row.Quote.Currency, row.AppAction),
+        };
+    }
+
+    private static IReadOnlyList<string> ManualPlanDataIssues(
+        TradingDecisionPlanDto plan, TradingDecisionQuoteDto quote)
+    {
+        var issues = new List<string>();
+        if (plan.IdentityStatus == TradingDecisionIdentityStatuses.NeedsUserInput)
+            issues.Add("Identity requires validation before personal levels can be compared.");
+        if (quote.Price is > 0m
+            && quote.Currency is not null
+            && !string.Equals(quote.Currency, plan.Currency, StringComparison.OrdinalIgnoreCase))
+            issues.Add($"Quote currency {quote.Currency} does not match plan currency {plan.Currency}.");
+        return issues;
+    }
+
+    private static string? ManualNextCondition(TradingDecisionRowDto row, string status)
+    {
+        if (row.Category != "Manual" || status != "MANUAL") return null;
+        var plan = row.ManualPlans?.FirstOrDefault();
+        if (plan is null) return null;
+        var hasOptionalLevel = plan.EntryPrice is > 0m || plan.TargetPrice is > 0m || plan.StopPrice is > 0m;
+        return !hasOptionalLevel && plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add
+            ? "Set review level"
+            : "Review my plan";
     }
 
     private static string TechnicalState(
@@ -437,12 +668,20 @@ public sealed class TradingDecisionsService(
         IReadOnlyDictionary<string, StockQuote> storedQuotes,
         IReadOnlyList<SwingTradeRowDto> riskRows)
     {
+        opportunity = NormalizeLegacyIdentity(opportunity)!;
         var normalized = opportunity.Symbol.Trim().ToUpperInvariant();
         var stable = $"watch:{normalized}:{candidate.Role}:{candidate.FinalActionId}";
         var risk = BuildSavedRisk(opportunity.Symbol, riskRows);
         var technicalLevels = ToTechnicalLevels(
             opportunity.Symbol, opportunity, detail, null, null, false, candidate.IsActionable, false);
-        return new TradingDecisionRowDto(
+        technicalLevels = AddRiskTargetLevel(
+            opportunity.Symbol, technicalLevels, riskRows, opportunity.Owned, candidate.Role,
+            ToQuoteDto(storedQuotes.GetValueOrDefault(opportunity.Symbol), "StoredSnapshot",
+                sourceAlternative: opportunity.UsesUnderlying ? null : opportunity.Indicators.Price,
+                sourceCurrency: opportunity.UsesUnderlying ? null : opportunity.Currency,
+                sourceChangePct: opportunity.Indicators.ChangePct,
+                sourceFetchedAtUtc: opportunity.Freshness.ScannedAtUtc));
+        return WithDecisionSummary(new TradingDecisionRowDto(
             stable,
             stable,
             "TradingOpportunities",
@@ -463,8 +702,8 @@ public sealed class TradingDecisionsService(
             false,
             null,
             ToQuoteDto(storedQuotes.GetValueOrDefault(opportunity.Symbol), "StoredSnapshot",
-                sourceAlternative: opportunity.Indicators.Price,
-                sourceCurrency: opportunity.Currency,
+                sourceAlternative: opportunity.UsesUnderlying ? null : opportunity.Indicators.Price,
+                sourceCurrency: opportunity.UsesUnderlying ? null : opportunity.Currency,
                 sourceChangePct: opportunity.Indicators.ChangePct,
                 sourceFetchedAtUtc: opportunity.Freshness.ScannedAtUtc),
             ToLevels(opportunity, score),
@@ -482,7 +721,12 @@ public sealed class TradingDecisionsService(
                 [],
                 DistinctReasons(opportunity, candidate),
                 risk,
-                "Trading Opportunities immutable snapshot"),
+                "Trading Opportunities immutable snapshot",
+                DistinctReasons(opportunity, candidate)
+                    .Where(reason => !IsExecutionGap(reason) && !IsAgainstReason(reason)).ToArray(),
+                DistinctReasons(opportunity, candidate).Where(reason => IsAgainstReason(reason)).ToArray(),
+                ExecutionGaps(opportunity)
+                    .Concat(RiskTargetGaps(opportunity.Symbol, riskRows)).Distinct().ToArray()),
             false,
             null,
             null,
@@ -491,7 +735,23 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             PrimaryLevel(technicalLevels, "Watch", false),
             TradingTechnicalEvidenceProjector.TechnicalNextCondition(technicalLevels),
-            TechnicalState(opportunity, technicalLevels));
+            TechnicalState(opportunity, technicalLevels)));
+    }
+
+    private static OpportunityRowDto? NormalizeLegacyIdentity(OpportunityRowDto? row)
+    {
+        if (row is null
+            || !row.UsesUnderlying
+            || string.IsNullOrWhiteSpace(row.AnalysisTicker)
+            || !string.Equals(row.Symbol, row.AnalysisTicker, StringComparison.OrdinalIgnoreCase))
+            return row;
+
+        return row with
+        {
+            UsesUnderlying = false,
+            ListingExchange = row.ListingExchange ?? row.Exchange,
+            ListingCurrency = row.ListingCurrency ?? row.Currency,
+        };
     }
 
     private static (OpportunityCandidateDto Candidate, int Score)? PickWatchCandidate(OpportunityRowDto row)
@@ -544,14 +804,24 @@ public sealed class TradingDecisionsService(
     private static TradingDecisionDetailsDto ToDetails(
         OpenDecisionDto decision,
         OpportunityRowDto? opportunity,
-        IReadOnlyList<SwingTradeRowDto> riskRows) =>
-        new(
+        IReadOnlyList<SwingTradeRowDto> riskRows)
+    {
+        var reasons = DistinctReasons(opportunity, null);
+        var gaps = ExecutionGaps(opportunity, decision.ReasonCodes ?? []);
+        var supporting = SupportingEvidence(decision, reasons);
+        var exitDecision = decision.Bucket is nameof(DecisionBucket.TrimExit) or nameof(DecisionBucket.RiskReview);
+        return new(
             decision.Rationale,
             null,
             decision.ReasonCodes ?? [],
-            opportunity is null ? [] : DistinctReasons(opportunity, null),
+            reasons,
             BuildSavedRisk(decision.Symbol, riskRows),
-            opportunity is null ? decision.Evidence : "Signal Tracker + Trading Opportunities");
+            opportunity is null ? decision.Evidence : "Signal Tracker + Trading Opportunities",
+            supporting.Where(reason => !IsExecutionGap(reason)
+                && !IsAgainstReason(reason, exitDecision)).ToArray(),
+            supporting.Where(reason => IsAgainstReason(reason, exitDecision)).ToArray(),
+            gaps.Concat(RiskTargetGaps(decision.Symbol, riskRows)).Distinct().ToArray());
+    }
 
     private static IReadOnlyList<string> DistinctReasons(
         OpportunityRowDto? opportunity,
@@ -561,10 +831,59 @@ public sealed class TradingDecisionsService(
         if (opportunity is null && candidate is null) return [];
         return (candidate?.ReasonCodes ?? [])
             .Concat(opportunity?.Setup.ReasonCodes ?? [])
+            .Concat(opportunity?.SetupQuality?.ReasonCodes ?? [])
+            .Concat(opportunity?.StrategicSetupQuality?.ReasonCodes ?? [])
             .Concat(opportunity?.Risk.Basis is { Length: > 0 } basis ? [basis] : [])
             .Concat(score is { } value ? [$"Score {value:0}"] : [])
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static IReadOnlyList<string> ExecutionGaps(
+        OpportunityRowDto? opportunity, IReadOnlyList<string> additional = null!)
+    {
+        var reasons = (additional ?? [])
+            .Concat(opportunity is null ? [] : DistinctReasons(opportunity, null))
+            .Where(IsExecutionGap)
+            .ToList();
+        if (opportunity?.UsesUnderlying == true)
+            reasons.Add("Listing and underlying analysis currencies differ; validate a comparable listing basis.");
+        return reasons.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool IsExecutionGap(string reason) =>
+        reason.Equals("NoValidStop", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("DynamicStopMissing", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("StructuralStopUnavailable", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("StopAtOrAboveEntry", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("StopOutsideVolatilityBand", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("NoStructuralTarget", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("MarketSetupUnavailable", StringComparison.OrdinalIgnoreCase)
+        || reason.Equals("MultipleRiskPlanTargets", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("StopEvidenceUnverified", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("ATR % (no valid setup)", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("Unverified", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("Unavailable", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("Missing", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("NotEvaluated", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("EtfScoringDeferred", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("Cdr", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("Basis", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAgainstReason(string reason, bool exitDecision = false)
+    {
+        if (exitDecision
+            && (reason.Contains("Overbought", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Active Sell Trigger", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Negative", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Breakdown", StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return reason.Contains("Negative", StringComparison.OrdinalIgnoreCase)
+               || reason.Contains("Breakdown", StringComparison.OrdinalIgnoreCase)
+               || reason.Contains("Overbought", StringComparison.OrdinalIgnoreCase)
+               || reason.Contains("Failed", StringComparison.OrdinalIgnoreCase)
+               || reason.Contains("Rejected", StringComparison.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<TradingDecisionSavedRiskDto> BuildSavedRisk(
@@ -579,6 +898,64 @@ public sealed class TradingDecisionsService(
                 r.BrokerStops.Count > 0,
                 r.BrokerVerification))
             .ToArray();
+
+    private static IReadOnlyList<string> RiskTargetGaps(
+        string symbol, IReadOnlyList<SwingTradeRowDto> rows)
+    {
+        var targets = rows
+            .Where(row => string.Equals(row.Symbol, symbol, StringComparison.OrdinalIgnoreCase)
+                          && row.TargetPrice is > 0m)
+            .Select(row => (row.TargetPrice, row.Currency))
+            .Distinct()
+            .ToArray();
+        return targets.Length > 1
+            ? ["MultipleRiskPlanTargets: active Swing target values conflict; Target is unavailable."]
+            : [];
+    }
+
+    private static IReadOnlyList<string> SupportingEvidence(
+        OpenDecisionDto decision, IReadOnlyList<string> existing)
+    {
+        var evidence = existing.ToList();
+        if (string.IsNullOrWhiteSpace(decision.TechnicalContextJson)) return evidence;
+        try
+        {
+            using var doc = JsonDocument.Parse(decision.TechnicalContextJson);
+            AddEvidenceLabel(evidence, doc.RootElement, "trendShift", "Trend");
+            AddEvidenceLabel(evidence, doc.RootElement, "trendSetup", "Setup");
+            if (doc.RootElement.TryGetProperty("technicalFacts", out var technical)
+                && technical.ValueKind == JsonValueKind.Object)
+            {
+                AddEvidenceLabel(evidence, technical, "maStructure", "MA structure");
+                AddEvidenceLabel(evidence, technical, "maCrossState", "MA cross");
+                if (technical.TryGetProperty("priceStructure", out var structure)
+                    && structure.ValueKind == JsonValueKind.Object)
+                {
+                    var state = TryString(structure, "keyLevelState");
+                    var role = TryString(structure, "keyLevelRole");
+                    if (!string.IsNullOrWhiteSpace(state))
+                        evidence.Add($"Price structure: {state}{(string.IsNullOrWhiteSpace(role) ? "" : $" ({role})")}");
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return evidence.Where(value => !string.IsNullOrWhiteSpace(value)
+            && !IsProvenanceReason(value)).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static void AddEvidenceLabel(
+        List<string> evidence, JsonElement element, string propertyName, string label)
+    {
+        var value = TryString(element, propertyName);
+        if (!string.IsNullOrWhiteSpace(value) && !value.Equals("NONE", StringComparison.OrdinalIgnoreCase))
+            evidence.Add($"{label}: {value}");
+    }
+
+    private static bool IsProvenanceReason(string reason) =>
+        reason.Contains("evaluated on", StringComparison.OrdinalIgnoreCase)
+        || reason.Contains("evidence as of", StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, StockQuote> BuildStoredQuotes(
         IReadOnlyList<PortfolioSummaryDto> portfolio,

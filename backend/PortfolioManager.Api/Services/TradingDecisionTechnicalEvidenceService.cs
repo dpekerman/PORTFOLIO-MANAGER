@@ -96,7 +96,7 @@ public sealed class TradingDecisionTechnicalEvidenceService(
                 if (!bySymbol.TryGetValue(input.Symbol, out var scan))
                 {
                     unavailable++;
-                    warnings.Add($"{input.Symbol}: completed-session technical analysis was unavailable.");
+                    warnings.Add($"{input.Symbol}: completed session technical analysis was unavailable.");
                     continue;
                 }
                 else

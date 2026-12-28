@@ -31,7 +31,8 @@ public sealed record OpenDecisionDto(
     bool IsHistoricalWarning = false,
     IReadOnlyList<string>? ReasonCodes = null,
     /// <summary>When the recommendation first appeared; never moved by revalidation.</summary>
-    DateTime? CreatedAtUtc = null);
+    DateTime? CreatedAtUtc = null,
+    string? TechnicalContextJson = null);
 
 public sealed record ActionSummaryDto(int EntryAdd, int TrimExit, int RiskReview, int TotalOpen, DateTime AsOfUtc, DateTime? LastValidatedAtUtc,
     /// <summary>Recommendations without usable evidence right now. Never part of the actionable counts or <c>TotalOpen</c>.</summary>
@@ -107,7 +108,8 @@ public sealed class OpenDecisionsService(AppDbContext db, IFinalActionService? f
                 e.Id, e.Symbol, holding ? "Holding" : "Watchlist", e.Role, FinalActionCatalog.Describe(id).Label, id,
                 bucket.ToString(), urgency, Rationale(e.ContextJson), "Signal Tracker / EOD",
                 e.SignalDate.ToString("yyyy-MM-dd"), e.LastValidatedAtUtc, (status.AgeTradingDays ?? 0) > 0, e.Status, e.MyAction, e.SignalPrice, e.Origin,
-                status.State.ToString(), status.AgeTradingDays, status.IsHistoricalWarning, status.Codes, e.CapturedAtUtc);
+                status.State.ToString(), status.AgeTradingDays, status.IsHistoricalWarning, status.Codes, e.CapturedAtUtc,
+                e.ContextJson);
 
             // Only recommendations with a valid evaluation and usable evidence are decisions; the rest stay visible but uncounted.
             if (status.IsActionable) all.Add(dto); else notActionable.Add(dto);

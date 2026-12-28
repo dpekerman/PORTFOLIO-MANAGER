@@ -35,13 +35,20 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(immediateExpansion).toContainText('TSTEX.TO — REVIEW STOP BREACH');
     await expect(page.getByRole('heading', { name: 'Reasons FOR' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible();
-    await expect(immediateExpansion).toContainText('VerifiedStructural');
+    await expect(immediateExpansion).toContainText('Verified Structural');
     await expect(immediateExpansion).toContainText('Confirmed support');
     await immediateExpansion.getByRole('button', { name: 'Hide Details' }).click();
     await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toHaveCount(0);
     await exitRow.getByRole('button', { name: 'Details' }).click();
 
     await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    const confirmation = page.getByRole('dialog');
+    await expect(confirmation).toContainText('Hide TSTEX.TO for today?');
+    await confirmation.getByRole('button', { name: 'Keep visible' }).click();
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('TSTEX.TO');
+
+    await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Hide for today' }).click();
     await expect(page.getByTestId('trading-decisions-table')).not.toContainText('TSTEX.TO');
     await expect(page.getByTestId('exit-card')).toContainText('0');
   });
@@ -100,6 +107,26 @@ test.describe('PM-009 Trading Decisions', () => {
 
       const roleLabels = await page.locator('.role-chip').allTextContents();
       expect(roleLabels.some((label) => label.includes('...') || label.includes('…'))).toBe(false);
+
+      const tableWrap = page.locator('.table-wrap');
+      await tableWrap.evaluate((element) => {
+        (element as HTMLElement).style.maxHeight = '150px';
+        element.scrollTop = 0;
+        element.scrollLeft = 0;
+      });
+      const header = page.getByTestId('trading-decisions-table').locator('thead th').first();
+      await tableWrap.evaluate((element) => {
+        element.scrollTop = 80;
+        element.scrollLeft = 90;
+      });
+      const [headerBox, bodyBox] = await Promise.all([
+        header.boundingBox(),
+        page.locator('tr.decision-row').first().locator('td').first().boundingBox(),
+      ]);
+      expect(headerBox).not.toBeNull();
+      expect(bodyBox).not.toBeNull();
+      expect(headerBox!.y).toBeGreaterThanOrEqual(56);
+      expect(Math.abs(headerBox!.x - bodyBox!.x)).toBeLessThan(2);
     }
   });
 

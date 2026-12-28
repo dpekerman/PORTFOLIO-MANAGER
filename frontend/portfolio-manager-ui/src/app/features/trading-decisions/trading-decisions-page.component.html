@@ -28,7 +28,7 @@
         type="button"
         [disabled]="store.rebuildingTechnical()"
         (click)="store.rebuildTechnical()"
-        matTooltip="Rebuild completed-session technical evidence only for manual symbols outside the current Opportunity snapshot."
+        matTooltip="Rebuild completed session technical evidence only for manual symbols outside the current Opportunity snapshot."
         data-testid="rebuild-technical"
       >
         @if (store.rebuildingTechnical()) {
@@ -147,7 +147,7 @@
           ? 'No confirmed application BUY decisions for this board date.'
           : 'No Trading Decisions match the current filters.'"
         (rowSelected)="store.select($event)"
-        (removeToday)="store.hide($event)"
+        (removeToday)="hideForToday($event)"
         (manualPlanEdit)="editManualPlan($event)"
         (manualPlanArchive)="archiveManualPlan($event)"
         (manualPlanSet)="setManualPlan($event)"

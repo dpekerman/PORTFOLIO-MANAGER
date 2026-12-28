@@ -156,6 +156,45 @@ describe('TradingDecisionsStore', () => {
     expect(store.sortDirection()).toBe('desc');
   });
 
+  it('sorts Trigger numerically by its comparable percentage distance', () => {
+    const withDistances = board.rows.map((item, index) => ({
+      ...item,
+      primaryTechnicalLevel: {
+        levelKey: `level:${index}`,
+        kind: 'Support',
+        classification: 'VerifiedStructural',
+        label: 'Support',
+        lowerPrice: 9,
+        upperPrice: 9,
+        anchorPrice: 9,
+        currency: 'CAD',
+        securitySymbol: item.symbol,
+        priceBasis: 'ListingComparable',
+        distanceAbs: index - 1,
+        distancePct: [1.5, -4.25, 0.75][index],
+        distanceAtr: null,
+        atr: null,
+        isDistanceComparable: true,
+        distanceUnavailableReason: null,
+        source: 'Technical',
+        policyVersion: null,
+        evidenceSession: null,
+        evaluatedAtUtc: null,
+        quality: 1,
+        reasonCodes: [],
+        nextCondition: null,
+      },
+    }));
+    api.get.mockReturnValue(of({ ...board, rows: withDistances }));
+    const store = createStore();
+    store.setFilter('All');
+    store.setSort('trigger', 'asc');
+
+    expect(store.rows().map((item) => item.primaryTechnicalLevel?.distancePct)).toEqual([
+      -4.25, 0.75, 1.5,
+    ]);
+  });
+
   it('keeps BUY selected when the backend has no confirmed buys', () => {
     api.get.mockReturnValue(of({ ...board, rows: board.rows.filter((row) => row.category !== 'Buy') }));
     const store = createStore();

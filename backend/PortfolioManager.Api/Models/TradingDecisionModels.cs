@@ -78,7 +78,10 @@ public sealed record TradingDecisionDetailsDto(
     IReadOnlyList<string> ActionReasonCodes,
     IReadOnlyList<string> EvidenceReasonCodes,
     IReadOnlyList<TradingDecisionSavedRiskDto> SavedRisk,
-    string? EvidenceSource);
+    string? EvidenceSource,
+    IReadOnlyList<string>? ReasonsFor = null,
+    IReadOnlyList<string>? ReasonsAgainst = null,
+    IReadOnlyList<string>? ExecutionGaps = null);
 
 public sealed record TradingDecisionRowDto(
     string RowKey,
@@ -119,7 +122,11 @@ public sealed record TradingDecisionRowDto(
     IReadOnlyList<TradingDecisionTechnicalLevelDto>? TechnicalLevels = null,
     TradingDecisionTechnicalLevelDto? PrimaryTechnicalLevel = null,
     string? TechnicalWatchNextCondition = null,
-    string TechnicalEvidenceState = "Unavailable");
+    string TechnicalEvidenceState = "Unavailable",
+    TradingDecisionTechnicalLevelDto? TargetTechnicalLevel = null,
+    TradingDecisionTechnicalLevelDto? ResistanceTechnicalLevel = null,
+    string DecisionStatus = "WAIT",
+    string? ShortNextCondition = null);
 
 public sealed record TradingDecisionsResponse(
     TradingDecisionSummaryDto Summary,

@@ -2185,6 +2185,12 @@ export type TradingDecisionSortKey =
   | 'appAction'
   | 'management'
   | 'price'
+  | 'trigger'
+  | 'target'
+  | 'distance'
+  | 'resistance'
+  | 'status'
+  | 'myPlan'
   | 'watchLevels'
   | 'nextCondition';
 
@@ -2239,13 +2245,17 @@ export type TradingDecisionTechnicalLevelKind =
   | 'Invalidation'
   | 'PersonalEntry'
   | 'PersonalTarget'
-  | 'PersonalInvalidation';
+  | 'PersonalInvalidation'
+  | 'CapturedThesis'
+  | 'RiskPlanTarget';
 
 export type TradingDecisionTechnicalClassification =
   | 'VerifiedStructural'
   | 'ProvisionalHypothesis'
   | 'UserEnteredPersonal'
-  | 'Unavailable';
+  | 'Unavailable'
+  | 'CapturedThesis'
+  | 'RiskPlan';
 
 export interface TradingDecisionTechnicalLevel {
   levelKey: string;
@@ -2290,6 +2300,9 @@ export interface TradingDecisionDetails {
   evidenceReasonCodes: string[];
   savedRisk: TradingDecisionSavedRisk[];
   evidenceSource: string | null;
+  reasonsFor?: string[];
+  reasonsAgainst?: string[];
+  executionGaps?: string[];
 }
 
 export interface TradingDecisionRow {
@@ -2332,6 +2345,10 @@ export interface TradingDecisionRow {
   primaryTechnicalLevel?: TradingDecisionTechnicalLevel | null;
   technicalWatchNextCondition?: string | null;
   technicalEvidenceState?: string;
+  targetTechnicalLevel?: TradingDecisionTechnicalLevel | null;
+  resistanceTechnicalLevel?: TradingDecisionTechnicalLevel | null;
+  decisionStatus?: 'WAIT' | 'TESTING' | 'PENDING' | 'CONFIRMED' | 'FAILED' | 'REVALIDATE' | 'DATA ISSUE' | 'MANUAL';
+  shortNextCondition?: string | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';

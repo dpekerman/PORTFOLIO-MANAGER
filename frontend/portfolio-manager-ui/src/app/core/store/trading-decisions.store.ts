@@ -89,6 +89,20 @@ function sortRows(
         return row.management?.label ?? '';
       case 'price':
         return row.quote.price ?? Number.NEGATIVE_INFINITY;
+      case 'trigger':
+        return row.primaryTechnicalLevel?.distancePct
+          ?? row.primaryTechnicalLevel?.anchorPrice
+          ?? Number.NEGATIVE_INFINITY;
+      case 'target':
+        return row.targetTechnicalLevel?.anchorPrice ?? Number.NEGATIVE_INFINITY;
+      case 'distance':
+        return row.primaryTechnicalLevel?.distancePct ?? Number.NEGATIVE_INFINITY;
+      case 'resistance':
+        return row.resistanceTechnicalLevel?.anchorPrice ?? Number.NEGATIVE_INFINITY;
+      case 'status':
+        return row.decisionStatus ?? 'WAIT';
+      case 'myPlan':
+        return row.manualPlans?.[0]?.manualAction ?? row.management?.label ?? '';
       case 'watchLevels':
         return row.levels.stop ?? row.levels.support ?? Number.NEGATIVE_INFINITY;
       case 'nextCondition':
