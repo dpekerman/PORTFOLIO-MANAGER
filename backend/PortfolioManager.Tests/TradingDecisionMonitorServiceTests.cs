@@ -10,6 +10,26 @@ namespace PortfolioManager.Tests;
 public sealed class TradingDecisionMonitorServiceTests
 {
     [Fact]
+    public async Task MonitoringTargets_IgnoreTheUiVisibilityResponse()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false);
+        var decisions = new FakeDecisions(
+            new TradingDecisionsResponse(
+                new TradingDecisionSummaryDto(0, 0, 1, 0, 0),
+                [], new DateOnly(2026, 12, 24), DateTime.UtcNow, false, "Validated"))
+        {
+            MonitoringResponse = Board(plan, PersonalTarget(plan)),
+        };
+        var service = Service(db, decisions, new FakeOutbox());
+
+        var targets = await service.GetTargetsAsync("owner", default);
+
+        Assert.Single(targets);
+        Assert.Equal("PMX.TO", targets[0].Symbol);
+    }
+
+    [Fact]
     public async Task ManualIllustrativeTarget_PersistsOneReviewAndDoesNotDuplicate()
     {
         await using var db = Db();
@@ -45,6 +65,61 @@ public sealed class TradingDecisionMonitorServiceTests
         Assert.Contains(result.Warnings, warning => warning.Contains("ManualTriggerDirectionUnresolved"));
         Assert.Empty(db.TradingDecisionMonitorStates);
         Assert.Empty(db.TradingDecisionMonitorEvents);
+    }
+
+    [Fact]
+    public async Task ClosedSessionExclusions_DoNotDegradeAnOtherwiseHealthyRun()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false);
+        var service = Service(
+            db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox(),
+            validator: new ClosedSessionValidator(),
+            clock: new FixedClock(new DateTimeOffset(2026, 12, 28, 15, 0, 0, TimeSpan.Zero)));
+
+        var result = await service.RunIntradayAsync("owner", Quote(48m), default);
+
+        var run = Assert.Single(db.TradingDecisionMonitorRuns);
+        Assert.Equal(TradingDecisionMonitorRunStatuses.Healthy, run.Status);
+        Assert.Contains("Expected closed-session exclusions", run.Detail);
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task ClosedQuoteDuringOpenUsSession_IsARealQuoteFailure()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false) with
+        {
+            Symbol = "CABA",
+            CompanyName = "CABA",
+            Currency = "USD",
+            AnalysisSymbol = "CABA",
+            AnalysisMarket = "US",
+            AnalysisCurrency = "USD",
+        };
+        var service = Service(
+            db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox(),
+            validator: new ClosedSessionValidator(),
+            clock: new FixedClock(new DateTimeOffset(2026, 12, 28, 15, 0, 0, TimeSpan.Zero)));
+
+        var result = await service.RunIntradayAsync(
+            "owner", new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CABA"] = new()
+                {
+                    Symbol = "CABA",
+                    CurrentPrice = 48m,
+                    Currency = "USD",
+                    MarketState = "REGULAR",
+                    SourcePriceTimestamp = new DateTimeOffset(2026, 12, 28, 14, 59, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
+                },
+            },
+            default);
+
+        var run = Assert.Single(db.TradingDecisionMonitorRuns);
+        Assert.Equal(TradingDecisionMonitorRunStatuses.QuotesUnavailable, run.Status);
+        Assert.Contains(result.Warnings, warning => warning.StartsWith("CABA:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -152,11 +227,13 @@ public sealed class TradingDecisionMonitorServiceTests
 
     private static TradingDecisionMonitorService Service(
         AppDbContext db, FakeDecisions decisions, FakeOutbox outbox,
-        TradingDecisionMonitorOptions? options = null) =>
+        TradingDecisionMonitorOptions? options = null,
+        ITradingDecisionIntradayQuoteValidator? validator = null,
+        TimeProvider? clock = null) =>
         new(
-            db, decisions, new UsableValidator(), outbox,
+            db, decisions, validator ?? new UsableValidator(), outbox,
             options ?? new TradingDecisionMonitorOptions { Enabled = true },
-            new FixedClock(new DateTimeOffset(2026, 12, 29, 15, 0, 0, TimeSpan.Zero)),
+            clock ?? new FixedClock(new DateTimeOffset(2026, 12, 29, 15, 0, 0, TimeSpan.Zero)),
             NullLogger<TradingDecisionMonitorService>.Instance);
 
     private static TradingDecisionPlanDto Plan(string intent, bool illustrative) =>
@@ -175,11 +252,12 @@ public sealed class TradingDecisionMonitorServiceTests
         var plans = plan is null ? null : new[] { plan };
         var row = new TradingDecisionRowDto(
             plan is null ? "signal:1" : $"manual:{plan.Id}", plan is null ? "signal:1" : $"manual:{plan.Id}",
-            plan is null ? "SignalTracker" : "ManualPlan", "Manual", "PMX.TO", "PMX Company",
-            "PMX.TO", false, "Swing", false, "Sell", "No app recommendation", null, "ManualPlan",
+            plan is null ? "SignalTracker" : "ManualPlan", "Manual",
+            plan?.Symbol ?? "PMX.TO", plan?.CompanyName ?? "PMX Company",
+            plan?.AnalysisSymbol ?? "PMX.TO", false, "Swing", false, "Sell", "No app recommendation", null, "ManualPlan",
             null, null, null, false, new TradingDecisionManagementDto("ManualPlan", "TRIM ON STRENGTH", "Notes", null),
-            new TradingDecisionQuoteDto(47m, 0m, "CAD", "REGULAR", DateTime.UtcNow, DateTime.UtcNow, "Stored", "Test"),
-            new TradingDecisionLevelsDto(null, null, null, null, 48m, 1m, null, "CAD", null, "Not set", null, null, []),
+            new TradingDecisionQuoteDto(47m, 0m, plan?.Currency ?? "CAD", "REGULAR", DateTime.UtcNow, DateTime.UtcNow, "Stored", "Test"),
+            new TradingDecisionLevelsDto(null, null, null, null, 48m, 1m, null, plan?.Currency ?? "CAD", null, "Not set", null, null, []),
             plan?.NextCondition, null, null, null, DateTime.UtcNow, new DateOnly(2026, 12, 24),
             "Manual", 2, new TradingDecisionDetailsDto(null, null, [], [], [], "Test"),
             plan is not null, null, plans, null, plan?.NextCondition,
@@ -264,8 +342,11 @@ public sealed class TradingDecisionMonitorServiceTests
     private sealed class FakeDecisions(TradingDecisionsResponse response) : ITradingDecisionsService
     {
         public TradingDecisionsResponse Response { get; set; } = response;
+        public TradingDecisionsResponse? MonitoringResponse { get; set; }
         public Task<TradingDecisionsResponse> GetAsync(string userId, CancellationToken ct) =>
             Task.FromResult(Response);
+        public Task<TradingDecisionsResponse> GetForMonitoringAsync(string userId, CancellationToken ct) =>
+            Task.FromResult(MonitoringResponse ?? Response);
         public Task<TradingDecisionsResponse> RefreshQuotesAsync(string userId, CancellationToken ct) =>
             Task.FromResult(Response);
         public Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildTechnicalEvidenceAsync(
@@ -282,6 +363,16 @@ public sealed class TradingDecisionMonitorServiceTests
             Task.FromResult(new TradingDecisionQuoteValidation(
                 true, null, quote!.CurrentPrice, target.Currency,
                 DateTimeOffset.FromUnixTimeSeconds(quote.SourcePriceTimestamp!.Value).UtcDateTime, 60));
+    }
+
+    private sealed class ClosedSessionValidator : ITradingDecisionIntradayQuoteValidator
+    {
+        public Task<TradingDecisionQuoteValidation> ValidateAsync(
+            TradingDecisionMonitorTarget target, StockQuote? quote, DateTime nowUtc,
+            CancellationToken ct) =>
+            Task.FromResult(new TradingDecisionQuoteValidation(
+                false, "ClosedSession: provider market state is CLOSED.", 0m,
+                target.Currency, default, 0));
     }
 
     private sealed class FakeOutbox : ITradingDecisionNotificationOutbox

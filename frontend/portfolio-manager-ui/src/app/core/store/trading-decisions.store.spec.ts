@@ -156,6 +156,36 @@ describe('TradingDecisionsStore', () => {
     expect(store.sortDirection()).toBe('desc');
   });
 
+  it('reloads without resetting filters or selection', () => {
+    const store = createStore();
+    store.setFilter('Exit');
+    store.select('signal:EXIT');
+
+    store.load();
+
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(store.filter()).toBe('Exit');
+    expect(store.selectedRowKey()).toBe('signal:EXIT');
+  });
+
+  it('keeps the last board after a reload error and recovers later', () => {
+    const store = createStore();
+    const before = store.response();
+    api.get.mockReturnValueOnce(throwError(() => new Error('refresh failed')));
+
+    store.load();
+
+    expect(store.response()).toBe(before);
+    expect(store.error()).toContain('Could not load Trading Decisions');
+
+    api.get.mockReturnValue(of(board));
+    store.load();
+
+    expect(api.get).toHaveBeenCalledTimes(3);
+    expect(store.error()).toBeNull();
+    expect(store.response()).toEqual(board);
+  });
+
   it('sorts Trigger numerically by its comparable percentage distance', () => {
     const withDistances = board.rows.map((item, index) => ({
       ...item,

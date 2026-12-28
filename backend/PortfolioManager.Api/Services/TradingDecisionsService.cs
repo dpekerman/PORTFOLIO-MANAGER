@@ -21,7 +21,8 @@ public sealed class TradingDecisionsService(
     ITradingDecisionTechnicalEvidenceService technicalEvidence,
     IMarketDataProvider marketData,
     AppDbContext db,
-    ILogger<TradingDecisionsService> logger) : ITradingDecisionsService
+    ILogger<TradingDecisionsService> logger,
+    TradingDecisionMonitorOptions? monitorOptions = null) : ITradingDecisionsService
 {
     public const string HiddenPreferenceKey = "tradingDecisions.hidden.v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -29,10 +30,13 @@ public sealed class TradingDecisionsService(
         new(["BUY WATCH", "REVERSAL WATCH"], StringComparer.Ordinal);
 
     public Task<TradingDecisionsResponse> GetAsync(string userId, CancellationToken ct) =>
-        BuildAsync(userId, freshQuotes: false, ct);
+        BuildAsync(userId, freshQuotes: false, includeHidden: false, ct);
+
+    public Task<TradingDecisionsResponse> GetForMonitoringAsync(string userId, CancellationToken ct) =>
+        BuildAsync(userId, freshQuotes: false, includeHidden: true, ct);
 
     public Task<TradingDecisionsResponse> RefreshQuotesAsync(string userId, CancellationToken ct) =>
-        BuildAsync(userId, freshQuotes: true, ct);
+        BuildAsync(userId, freshQuotes: true, includeHidden: false, ct);
 
     public async Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildTechnicalEvidenceAsync(
         string userId, CancellationToken ct)
@@ -50,17 +54,22 @@ public sealed class TradingDecisionsService(
 
     public async Task HideAsync(string userId, string rowKey, CancellationToken ct)
     {
-        var board = await BuildAsync(userId, freshQuotes: false, ct);
-        if (!board.Rows.Any(r => string.Equals(r.RowKey, rowKey, StringComparison.Ordinal)))
+        var board = await BuildAsync(userId, freshQuotes: false, includeHidden: false, ct);
+        var row = board.Rows.FirstOrDefault(r => string.Equals(r.RowKey, rowKey, StringComparison.Ordinal));
+        if (row is null)
             throw new ArgumentException("The decision is not present on today's board.");
 
-        var today = BoardTradingDate(DateTime.UtcNow);
-        var state = await ReadHiddenAsync(userId, today, ct);
-        if (!state.Hidden.Add(rowKey)) return;
+        var now = DateTime.UtcNow;
+        var today = BoardTradingDate(now);
+        var state = await ReadHiddenAsync(userId, ct);
+        if (!state.Hide(rowKey, row.Symbol, now)) return;
 
         var preference = await db.UserPreferences.SingleOrDefaultAsync(
             p => p.UserId == userId && p.PreferenceKey == HiddenPreferenceKey, ct);
-        var stored = new HiddenStateDto(today.ToString("yyyy-MM-dd"), state.Hidden.Order(StringComparer.Ordinal).ToArray());
+        var stored = new HiddenStateDto(
+            today.ToString("yyyy-MM-dd"),
+            state.Hidden.Order(StringComparer.Ordinal).ToArray(),
+            new Dictionary<string, string>(state.Sessions, StringComparer.Ordinal));
         if (preference is null)
             db.UserPreferences.Add(new UserPreference
             {
@@ -77,7 +86,7 @@ public sealed class TradingDecisionsService(
     }
 
     private async Task<TradingDecisionsResponse> BuildAsync(
-        string userId, bool freshQuotes, CancellationToken ct)
+        string userId, bool freshQuotes, bool includeHidden, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var today = BoardTradingDate(now);
@@ -87,7 +96,7 @@ public sealed class TradingDecisionsService(
         var portfolio = await portfolioSnapshots.GetLatestAsync(userId, ct) ?? [];
         var watchlist = await watchlistSnapshots.GetLatestAsync(userId, ct) ?? [];
         var risk = await swingTrading.GetOpenTradesAsync(ct);
-        var hidden = await ReadHiddenAsync(userId, today, ct);
+        var hidden = await ReadHiddenAsync(userId, ct);
         var plans = await manualPlans.GetActiveAsync(userId, ct);
         var manualTechnical = await technicalEvidence.GetLatestAsync(
             userId, plans.Select(p => p.Symbol).ToList(), ct);
@@ -140,9 +149,9 @@ public sealed class TradingDecisionsService(
             plans = await manualPlans.GetActiveAsync(userId, ct);
         }
 
-        var visibleSystem = rows
-            .Where(r => !hidden.Hidden.Contains(r.RowKey))
-            .ToList();
+        var visibleSystem = includeHidden
+            ? rows
+            : rows.Where(r => !hidden.IsHidden(r.RowKey, r.Symbol, now)).ToList();
         var consumedManual = new HashSet<long>();
         var combinedSystem = new List<TradingDecisionRowDto>();
         foreach (var row in visibleSystem)
@@ -172,8 +181,14 @@ public sealed class TradingDecisionsService(
         }
         var manualOnly = plans
             .Where(plan => !consumedManual.Contains(plan.Id))
-            .Select(plan => BuildManualRow(
-                plan, manualTechnical.GetValueOrDefault(plan.Symbol), quotes.GetValueOrDefault(plan.Symbol)))
+            .Select(plan =>
+            {
+                opportunityBySymbol.TryGetValue(plan.Symbol, out var opportunity);
+                detailBySymbol.TryGetValue(plan.Symbol, out var detail);
+                return BuildManualRow(
+                    plan, manualTechnical.GetValueOrDefault(plan.Symbol),
+                    quotes.GetValueOrDefault(plan.Symbol), opportunity, detail);
+            })
             .ToList();
         var visible = combinedSystem.Concat(manualOnly)
             .OrderBy(r => r.SortPriority)
@@ -195,22 +210,27 @@ public sealed class TradingDecisionsService(
                 .ToListAsync(ct);
             visible = visible.Select(row =>
             {
-                var state = states.FirstOrDefault(s =>
+                var quoteState = states.FirstOrDefault(s =>
                     string.Equals(s.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
-                    && (row.PrimaryTechnicalLevel is null
-                        || string.Equals(s.LevelKey, row.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal)));
+                    && ShouldUseMonitoredQuote(
+                        row, s, now, monitorOptions?.MaxQuoteAgeMinutes ?? 10));
+                var currentRow = quoteState is null ? row : WithMonitoredQuote(row, quoteState);
+                var state = states.FirstOrDefault(s =>
+                    string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                    && (currentRow.PrimaryTechnicalLevel is null
+                        || string.Equals(s.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal)));
                 var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
-                    row, state, confirmations.Any(e =>
-                        string.Equals(e.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
-                        && (row.PrimaryTechnicalLevel is null
-                            || string.Equals(e.LevelKey, row.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))));
-                return row with
+                    currentRow, state, confirmations.Any(e =>
+                        string.Equals(e.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                        && (currentRow.PrimaryTechnicalLevel is null
+                            || string.Equals(e.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))));
+                return currentRow with
                 {
                     DecisionStatus = status,
-                    ShortNextCondition = ManualNextCondition(row, status)
+                    ShortNextCondition = ManualNextCondition(currentRow, status)
                         ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
-                            status, row.PrimaryTechnicalLevel, row.Category, row.UsesUnderlying, row.Quote.Currency,
-                            row.AppAction),
+                            status, currentRow.PrimaryTechnicalLevel, currentRow.Category,
+                            currentRow.UsesUnderlying, currentRow.Quote.Currency, currentRow.AppAction),
                 };
             }).ToList();
         }
@@ -228,7 +248,9 @@ public sealed class TradingDecisionsService(
     private static TradingDecisionRowDto BuildManualRow(
         TradingDecisionPlanDto plan,
         TradingDecisionTechnicalEvidenceSnapshotDto? technical,
-        StockQuote? quote)
+        StockQuote? quote,
+        OpportunityRowDto? opportunity,
+        OpportunityDetailDto? opportunityDetail)
     {
         var direction = plan.Intent is TradingDecisionPlanIntents.Sell or TradingDecisionPlanIntents.Trim
             or TradingDecisionPlanIntents.Protect
@@ -239,7 +261,13 @@ public sealed class TradingDecisionsService(
             null, null, plan.EntryPrice, plan.StopPrice, plan.TargetPrice, null, null,
             plan.Currency, null, "Not set", null, null, []);
         var currentQuote = ToManualQuote(plan, quote);
-        var technicalLevels = AddPersonalLevels(technical?.Levels ?? [], plan, currentQuote);
+        var opportunityLevels = ToTechnicalLevels(
+            plan.Symbol, NormalizeLegacyIdentity(opportunity), opportunityDetail,
+            null, null, false, false, true);
+        var existingLevels = opportunityLevels.Count > 0
+            ? opportunityLevels
+            : technical?.Levels ?? [];
+        var technicalLevels = AddPersonalLevels(existingLevels, plan, currentQuote);
         var primary = PrimaryLevel(technicalLevels, "Manual",
             plan.Intent is "BUY" or "ADD");
         return WithDecisionSummary(new TradingDecisionRowDto(
@@ -290,7 +318,9 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             primary,
             primary?.NextCondition,
-            technical is null ? "Unavailable" : technical.Status));
+            opportunity is not null
+                ? TechnicalState(opportunity, opportunityLevels)
+                : technical is null ? "Unavailable" : technical.Status));
     }
 
     private TradingDecisionRowDto BuildActionRow(
@@ -573,6 +603,54 @@ public sealed class TradingDecisionsService(
         TradingDecisionRowDto row, StockQuote quote, DateTime nowUtc)
     {
         var current = ToQuoteDto(quote, "QuoteRefresh", nowUtc);
+        return WithQuote(row, current);
+    }
+
+    internal static TradingDecisionRowDto WithMonitoredQuote(
+        TradingDecisionRowDto row, TradingDecisionMonitorState state)
+    {
+        var current = new TradingDecisionQuoteDto(
+            state.LastObservedPrice,
+            row.Quote.ProviderPriceAtUtc is { } providerAt
+            && TradingCalendar.TorontoDate(providerAt) == TradingCalendar.TorontoDate(
+                state.LastQuoteTimestampUtc!.Value)
+                ? row.Quote.ChangePct
+                : null,
+            state.Currency,
+            "REGULAR",
+            state.LastProcessedAtUtc,
+            state.LastQuoteTimestampUtc,
+            "Fresh",
+            "TradingDecisionMonitor");
+        return WithQuote(row, current);
+    }
+
+    internal static bool IsCurrentMonitorQuote(
+        TradingDecisionMonitorState state, string symbol, DateTime nowUtc, int maxAgeMinutes)
+    {
+        if (state.LastObservedPrice is not > 0m
+            || state.LastQuoteTimestampUtc is not { } providerAt
+            || !TradingCalendar.IsRegularSessionOpen(nowUtc, symbol)
+            || !TradingCalendar.IsRegularSessionOpen(providerAt, symbol)
+            || TradingCalendar.TorontoDate(providerAt) != TradingCalendar.TorontoDate(nowUtc)
+            || providerAt > nowUtc.AddSeconds(2))
+            return false;
+
+        return nowUtc - providerAt <= TimeSpan.FromMinutes(maxAgeMinutes);
+    }
+
+    internal static bool ShouldUseMonitoredQuote(
+        TradingDecisionRowDto row,
+        TradingDecisionMonitorState state,
+        DateTime nowUtc,
+        int maxAgeMinutes) =>
+        IsCurrentMonitorQuote(state, row.Symbol, nowUtc, maxAgeMinutes)
+        && (row.Quote.ProviderPriceAtUtc is not { } snapshotAt
+            || state.LastQuoteTimestampUtc > snapshotAt);
+
+    private static TradingDecisionRowDto WithQuote(
+        TradingDecisionRowDto row, TradingDecisionQuoteDto current)
+    {
         var levels = (row.TechnicalLevels ?? []).Select(level =>
         {
             if (!level.IsDistanceComparable || level.AnchorPrice is not > 0m || current.Price is not > 0m
@@ -1028,25 +1106,29 @@ public sealed class TradingDecisionsService(
         return $"System: {system} Manual: {manual}";
     }
 
-    private async Task<HiddenState> ReadHiddenAsync(string userId, DateOnly today, CancellationToken ct)
+    private async Task<HiddenState> ReadHiddenAsync(string userId, CancellationToken ct)
     {
         var pref = await db.UserPreferences.AsNoTracking()
             .SingleOrDefaultAsync(p => p.UserId == userId && p.PreferenceKey == HiddenPreferenceKey, ct);
         if (pref is null || string.IsNullOrWhiteSpace(pref.PreferenceValue))
-            return new HiddenState(new HashSet<string>(StringComparer.Ordinal));
+            return HiddenState.Empty;
         try
         {
             var value = JsonSerializer.Deserialize<HiddenStateDto>(pref.PreferenceValue, Json);
-            if (value is null || value.TradingDate != today.ToString("yyyy-MM-dd"))
-                return new HiddenState(new HashSet<string>(StringComparer.Ordinal));
-            return new HiddenState(value.Hidden is null
-                ? new HashSet<string>(StringComparer.Ordinal)
-                : new HashSet<string>(value.Hidden, StringComparer.Ordinal));
+            if (value is null) return HiddenState.Empty;
+            var sessions = value.HiddenSessions is null
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(value.HiddenSessions, StringComparer.Ordinal);
+            foreach (var rowKey in value.Hidden ?? [])
+                sessions.TryAdd(rowKey, value.TradingDate);
+            return new HiddenState(
+                new HashSet<string>(value.Hidden ?? [], StringComparer.Ordinal),
+                sessions);
         }
         catch (JsonException ex)
         {
             logger.LogWarning(ex, "Trading Decisions hide preference for {UserId} is invalid; ignoring it.", userId);
-            return new HiddenState(new HashSet<string>(StringComparer.Ordinal));
+            return HiddenState.Empty;
         }
     }
 
@@ -1059,6 +1141,40 @@ public sealed class TradingDecisionsService(
     }
 
     private enum TradingDecisionCategory { Buy, Exit, Manual, Watch }
-    private sealed record HiddenState(HashSet<string> Hidden);
-    private sealed record HiddenStateDto(string TradingDate, string[] Hidden);
+    private sealed record HiddenState(
+        HashSet<string> Hidden,
+        Dictionary<string, string> Sessions)
+    {
+        public static HiddenState Empty =>
+            new(new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal));
+
+        public bool IsHidden(string rowKey, string symbol, DateTime utcNow) =>
+            Hidden.Contains(rowKey)
+            && Sessions.TryGetValue(rowKey, out var session)
+            && session == TradingSessionDate(symbol, utcNow).ToString("yyyy-MM-dd");
+
+        public bool Hide(string rowKey, string symbol, DateTime utcNow)
+        {
+            var session = TradingSessionDate(symbol, utcNow).ToString("yyyy-MM-dd");
+            var changed = Hidden.Add(rowKey)
+                || !Sessions.TryGetValue(rowKey, out var existing)
+                || existing != session;
+            Sessions[rowKey] = session;
+            return changed;
+        }
+    }
+
+    internal static DateOnly TradingSessionDate(string symbol, DateTime utcNow)
+    {
+        var exchange = TradingCalendar.ExchangeFor(symbol);
+        var date = TradingCalendar.TorontoDate(utcNow);
+        return TradingCalendar.IsTradingDay(date, exchange)
+            ? date
+            : TradingCalendar.PreviousTradingDay(date, exchange);
+    }
+
+    private sealed record HiddenStateDto(
+        string TradingDate,
+        string[] Hidden,
+        Dictionary<string, string>? HiddenSessions = null);
 }

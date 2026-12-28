@@ -39,7 +39,7 @@ public sealed class TradingDecisionMonitorService(
         if (!options.Enabled)
             return [];
 
-        var board = await decisions.GetAsync(userId, ct);
+        var board = await decisions.GetForMonitoringAsync(userId, ct);
         var targets = new List<TradingDecisionMonitorTarget>();
         foreach (var row in board.Rows)
         {
@@ -121,6 +121,7 @@ public sealed class TradingDecisionMonitorService(
             var events = 0;
             var deliveries = 0;
             var ambiguous = 0;
+            var expectedExclusions = new List<string>();
             var usable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var qualityBySymbol =
                 new Dictionary<string, TradingDecisionQuoteValidation>(StringComparer.OrdinalIgnoreCase);
@@ -147,8 +148,15 @@ public sealed class TradingDecisionMonitorService(
                 }
                 if (!quality.IsUsable)
                 {
-                    if (!warnings.Any(w => w.StartsWith($"{target.Symbol}:", StringComparison.Ordinal)))
+                    if (IsExpectedClosedSession(target, quality, now))
+                    {
+                        if (!expectedExclusions.Any(w => w.StartsWith($"{target.Symbol}:", StringComparison.Ordinal)))
+                            expectedExclusions.Add($"{target.Symbol}: {quality.Reason}");
+                    }
+                    else if (!warnings.Any(w => w.StartsWith($"{target.Symbol}:", StringComparison.Ordinal)))
+                    {
                         warnings.Add($"{target.Symbol}: {quality.Reason}");
+                    }
                     continue;
                 }
                 usable.Add(target.Symbol);
@@ -192,11 +200,17 @@ public sealed class TradingDecisionMonitorService(
             run.EventsCreated = events;
             run.DeliveriesCreated = deliveries;
             run.SuppressedAmbiguousDirections = ambiguous;
-            run.Status = usable.Count == 0 && targets.Count > 0
+            run.Status = usable.Count == 0 && warnings.Count > 0
                 ? TradingDecisionMonitorRunStatuses.QuotesUnavailable
                 : warnings.Count > 0 ? TradingDecisionMonitorRunStatuses.Degraded
                     : TradingDecisionMonitorRunStatuses.Healthy;
-            run.Detail = Truncate(warnings.Count == 0 ? null : string.Join(" | ", warnings));
+            var diagnostics = warnings.ToList();
+            if (expectedExclusions.Count > 0)
+                diagnostics.Insert(0,
+                    $"Expected closed-session exclusions ({expectedExclusions.Count}): {string.Join(" | ", expectedExclusions)}");
+            if (targets.Count == 0)
+                diagnostics.Add("No eligible monitoring targets.");
+            run.Detail = Truncate(diagnostics.Count == 0 ? null : string.Join(" | ", diagnostics));
             run.CompletedAtUtc = clock.GetUtcNow().UtcDateTime;
             db.TradingDecisionMonitorRuns.Add(run);
             await db.SaveChangesAsync(ct);
@@ -505,6 +519,19 @@ public sealed class TradingDecisionMonitorService(
 
     private static string? AppAction(TradingDecisionRowDto row) =>
         row.AppAction == "No app recommendation" ? null : row.AppAction;
+
+    private static bool IsExpectedClosedSession(
+        TradingDecisionMonitorTarget target,
+        TradingDecisionQuoteValidation quality,
+        DateTime nowUtc)
+    {
+        if (quality.Reason is null
+            || (!quality.Reason.StartsWith("ClosedSession:", StringComparison.OrdinalIgnoreCase)
+                && !quality.Reason.StartsWith("OutOfSession:", StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return !TradingCalendar.IsRegularSessionOpen(nowUtc, target.Symbol);
+    }
 
     private static string MonitorKey(TradingDecisionMonitorTarget target) =>
         Hash(string.Join('|', target.UserId, target.Symbol.ToUpperInvariant(),

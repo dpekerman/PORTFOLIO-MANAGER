@@ -12,6 +12,7 @@ import { OpenDecisionsStore } from './open-decisions.store';
 import { PortfolioStore } from './portfolio.store';
 import { WatchlistRsiStore } from './watchlist-rsi.store';
 import { WatchlistStore } from './watchlist.store';
+import { TradingDecisionsStore } from './trading-decisions.store';
 
 const refreshResult = {
   portfolioSymbols: ['AAPL', 'MSFT'],
@@ -43,6 +44,7 @@ describe('AppRefreshStore', () => {
   const eodSignals = { loadSignals: vi.fn(), loading: signal(false) };
   const watchlistRsi = { triggerRefresh: vi.fn() };
   const openDecisions = { load: vi.fn(), loading: signal(false) };
+  const tradingDecisions = { load: vi.fn(), loading: signal(false) };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -56,6 +58,7 @@ describe('AppRefreshStore', () => {
     );
     dashboard.loading.set(false);
     eodSignals.loading.set(false);
+    tradingDecisions.loading.set(false);
     TestBed.configureTestingModule({
       providers: [
         { provide: PortfolioApiService, useValue: api },
@@ -67,6 +70,7 @@ describe('AppRefreshStore', () => {
         { provide: EodSignalsStore, useValue: eodSignals },
         { provide: WatchlistRsiStore, useValue: watchlistRsi },
         { provide: PortfolioRsiAnalysisService, useValue: {} },
+        { provide: TradingDecisionsStore, useValue: tradingDecisions },
       ],
     });
   });
@@ -94,6 +98,7 @@ describe('AppRefreshStore', () => {
     expect(dashboard.loadActionScores).toHaveBeenCalledOnce();
     expect(dashboard.loadPerformanceSummary).toHaveBeenCalledOnce();
     expect(eodSignals.loadSignals).toHaveBeenCalledOnce();
+    expect(tradingDecisions.load).toHaveBeenCalledOnce();
     expect(s.isRefreshing()).toBe(true);
   });
 
@@ -113,6 +118,22 @@ describe('AppRefreshStore', () => {
 
     expect(s.isRefreshing()).toBe(false);
     expect(watchlistRsi.triggerRefresh).toHaveBeenCalledWith(['NVDA']);
+  });
+
+  it('waits for Trading Decisions to finish before completing refresh progress', () => {
+    const s = store();
+    tradingDecisions.loading.set(true);
+
+    s.refreshAll();
+    vi.advanceTimersByTime(1000);
+
+    expect(s.isRefreshing()).toBe(true);
+    expect(s.refreshSteps().find((step) => step.key === 'trading-decisions')?.status).toBe('loading');
+
+    tradingDecisions.loading.set(false);
+    vi.advanceTimersByTime(200);
+
+    expect(s.refreshSteps().find((step) => step.key === 'trading-decisions')?.status).toBe('done');
   });
 
   it('finishes and persists the timestamp once the requests complete', () => {
@@ -240,6 +261,36 @@ describe('AppRefreshStore', () => {
 
     expect(api.refreshAll).toHaveBeenCalledOnce();
     expect(s.isRefreshing()).toBe(true);
+  });
+
+  it('runs an overdue refresh when the tab becomes visible after a hidden timer tick', () => {
+    config.set({ appRefreshSeconds: 300 });
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden');
+    const s = store();
+
+    vi.advanceTimersByTime(300_000);
+    expect(api.refreshAll).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(api.refreshAll).toHaveBeenCalledOnce();
+    expect(s.isRefreshing()).toBe(true);
+  });
+
+  it('uses the latest configured interval when the user preference changes', () => {
+    config.set({ appRefreshSeconds: 600 });
+    store();
+
+    config.set({ appRefreshSeconds: 300 });
+    TestBed.tick();
+    vi.advanceTimersByTime(299_999);
+    expect(api.refreshAll).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+
+    expect(api.refreshAll).toHaveBeenCalledOnce();
   });
 
   it('clears the offline flag when the browser reports it is back online', () => {

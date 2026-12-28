@@ -130,6 +130,8 @@ public sealed class TradingDecisionsServiceTests
         var afterRefresh = await harness.Service.GetAsync(UserId, CancellationToken.None);
 
         Assert.DoesNotContain(afterRefresh.Rows, r => r.Symbol == "CAT.TO");
+        var monitoring = await harness.Service.GetForMonitoringAsync(UserId, CancellationToken.None);
+        Assert.Contains(monitoring.Rows, r => r.Symbol == "CAT.TO");
         Assert.Equal(0, afterRefresh.Summary.WatchCandidates);
         var nowDate = TradingCalendar.TorontoDate(DateTime.UtcNow);
         var boardDate = TradingCalendar.IsTradingDay(nowDate, MarketExchange.Tsx)
@@ -139,6 +141,91 @@ public sealed class TradingDecisionsServiceTests
             System.Text.Json.JsonDocument.Parse(
                 db.UserPreferences.Single(p => p.PreferenceKey == TradingDecisionsService.HiddenPreferenceKey).PreferenceValue)
                 .RootElement.GetProperty("tradingDate").GetString());
+    }
+
+    [Fact]
+    public void TradingSessionDate_UsesEachListingsExchangeCalendar()
+    {
+        var observedBoxingDay = new DateTime(2026, 12, 28, 14, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(new DateOnly(2026, 12, 28),
+            TradingDecisionsService.TradingSessionDate("PG", observedBoxingDay));
+        Assert.Equal(new DateOnly(2026, 12, 24),
+            TradingDecisionsService.TradingSessionDate("PG.TO", observedBoxingDay));
+    }
+
+    [Fact]
+    public async Task MonitoredQuote_RecalculatesDistancesWithoutChangingTradingLevelSelection()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var providerAt = DateTime.UtcNow;
+        var levelKey = row.PrimaryTechnicalLevel?.LevelKey;
+        var state = new TradingDecisionMonitorState
+        {
+            Symbol = row.Symbol,
+            Currency = "CAD",
+            LastObservedPrice = 21m,
+            LastQuoteTimestampUtc = providerAt,
+            LastProcessedAtUtc = providerAt,
+        };
+
+        var updated = TradingDecisionsService.WithMonitoredQuote(row, state);
+
+        Assert.Equal(21m, updated.Quote.Price);
+        Assert.Equal("TradingDecisionMonitor", updated.Quote.Source);
+        Assert.Equal(providerAt, updated.Quote.ProviderPriceAtUtc);
+        Assert.Equal(levelKey, updated.PrimaryTechnicalLevel?.LevelKey);
+        Assert.Equal(
+            Math.Round((updated.PrimaryTechnicalLevel!.AnchorPrice!.Value - 21m) / 21m * 100m, 2),
+            Math.Round(updated.PrimaryTechnicalLevel.DistancePct!.Value, 2));
+    }
+
+    [Fact]
+    public async Task CurrentMonitorQuote_DoesNotReplaceANewerSnapshotQuote()
+    {
+        var now = new DateTime(2026, 12, 28, 17, 15, 0, DateTimeKind.Utc);
+        var state = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-5),
+        };
+        var newerSnapshotQuote = now.AddMinutes(-2);
+
+        await using var db = Db();
+        var harness = Create(db);
+        var original = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var row = original with
+        {
+            Symbol = "CABA",
+            Quote = original.Quote with { ProviderPriceAtUtc = newerSnapshotQuote },
+        };
+
+        Assert.True(TradingDecisionsService.IsCurrentMonitorQuote(state, row.Symbol, now, 10));
+        Assert.False(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
+    }
+
+    [Fact]
+    public void CurrentMonitorQuote_RejectsOldOrClosedSessionEvidence()
+    {
+        var now = new DateTime(2026, 12, 28, 15, 0, 0, DateTimeKind.Utc);
+        var state = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-2),
+        };
+
+        Assert.True(TradingDecisionsService.IsCurrentMonitorQuote(state, "CABA", now, 10));
+        var old = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-11),
+        };
+        Assert.False(TradingDecisionsService.IsCurrentMonitorQuote(old, "CABA", now, 10));
+        Assert.False(TradingDecisionsService.IsCurrentMonitorQuote(state, "AVGO.TO", now, 10));
     }
 
     [Fact]
@@ -180,6 +267,31 @@ public sealed class TradingDecisionsServiceTests
         Assert.True(manualOnly.HasManualPlan);
         Assert.Equal(0, afterHide.Summary.Buys);
         Assert.Equal(1, afterHide.Summary.ManualPlans);
+    }
+
+    [Fact]
+    public async Task ManualOnlyRow_ReusesExistingOpportunityLevels()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(79, "AVGO", "Swing", "ADD", "ADD on Pullback") with
+        {
+            EntryPrice = 390m,
+            TargetPrice = 400m,
+            Currency = "USD",
+            LastQuotePrice = 397.86m,
+            LastQuoteCurrency = "USD",
+        });
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "AVGO");
+
+        Assert.Equal(390m, row.PrimaryTechnicalLevel?.AnchorPrice);
+        Assert.Equal(400m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal(403m, row.ResistanceTechnicalLevel?.AnchorPrice);
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Kind == "Support" && level.AnchorPrice == 378.66m);
+        Assert.Equal("Current", row.TechnicalEvidenceState);
     }
 
     [Fact]
@@ -368,7 +480,8 @@ public sealed class TradingDecisionsServiceTests
                 SnapshotId, "test", "synthetic", DateTime.UtcNow, DateTime.UtcNow,
                 TradingCalendar.TorontoDate(DateTime.UtcNow), "Succeeded", null, null,
                 new OpportunityUniverseCountsDto(1, 1, 1, 3), false, false, false,
-                [OpportunityRow("EXIT.TO", "Avoid"), OpportunityRow("BUY.TO", "ENTRY CANDIDATE"), OpportunityRow("CAT.TO", "BUY WATCH")]);
+                [OpportunityRow("EXIT.TO", "Avoid"), OpportunityRow("BUY.TO", "ENTRY CANDIDATE"),
+                    OpportunityRow("CAT.TO", "BUY WATCH"), OpportunityRow("AVGO", "WATCH")]);
 
         private OpportunityRowDto OpportunityRow(string symbol, string candidateAction)
         {
@@ -378,24 +491,32 @@ public sealed class TradingDecisionsServiceTests
                 "ma-confirmed-buy", candidateAction != "BUY WATCH", "CurrentValid", "Fresh", "Candidate reason",
                 ["CANDIDATE_REASON"], new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5));
             return new OpportunityRowDto(
-                symbol, $"{symbol} Company", symbol, SelfMappingUsesUnderlying, "TSX", Currency, ["Fixture"],
+                symbol, $"{symbol} Company", symbol, SelfMappingUsesUnderlying,
+                symbol == "AVGO" ? "NYSE" : "TSX", symbol == "AVGO" ? "USD" : Currency, ["Fixture"],
                 symbol == "EXIT.TO", [], ["Swing"],
                 "Swing", "Technology", "Software", "Fixture", score, score,
                 new OpportunitySectorHeatDto(1m, 2m, 3m, 2m, "Matched", "Positive", 1, "TEST"),
-                new OpportunitySetupDto("ValidCandidate", 20m, 18m, Target, "Resistance", 2m, 10m, 20m, 10m, Currency, []),
+                new OpportunitySetupDto(
+                    "ValidCandidate", 20m, 18m, symbol == "AVGO" ? null : Target, "Resistance", 2m, 10m, 20m, 10m,
+                    symbol == "AVGO" ? "USD" : Currency, []),
                 new OpportunityRiskDto("Low", 10m, 2m, false, "Risk to stop"),
                 new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5),
                 new OpportunityFinalActionDto("None", null, null, null, null, false, null, null, null, 0, []),
-                new OpportunityIndicatorsDto(CurrentPrice, 1m, 28m, 25m, 0.2m, 19m, 18m, 17m, 1m, 1.2m, 25m, 12m, 18m,
+                new OpportunityIndicatorsDto(
+                    symbol == "AVGO" ? 397.86m : CurrentPrice,
+                    1m, 28m, 25m, 0.2m, 19m, 18m, 17m, 1m, 1.2m, 25m, 12m, 18m,
                     "Bull Turn", "Bullish", "Neutral", "None", 1m, 2m),
                 new OpportunityFreshnessDto(
                     TradingCalendar.TorontoDate(DateTime.UtcNow), TradingCalendar.TorontoDate(DateTime.UtcNow),
                     DateTime.UtcNow.AddHours(-1), false, null, null),
                 "Ok",
                 SetupQuality: new SetupQualityResult(
-                    "Poor", SetupQualityCalculator.PolicyVersion, true, "CAD", 20m, null, 18m,
+                    "Poor", SetupQualityCalculator.PolicyVersion, true,
+                    symbol == "AVGO" ? "USD" : "CAD", 20m, null, symbol == "AVGO" ? 378.66m : 18m,
                     TradingCalendar.TorontoDate(DateTime.UtcNow).AddDays(-3), 1m, CredibleTarget, "Resistance",
-                    CredibleTarget, 22m, TradingCalendar.TorontoDate(DateTime.UtcNow).AddDays(-10), 2m, 1m,
+                    symbol == "AVGO" ? null : CredibleTarget,
+                    symbol == "AVGO" ? 403m : 22m,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow).AddDays(-10), 2m, 1m,
                     TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow.AddHours(-1),
                     ["NoValidStop", "StopOutsideVolatilityBand"]),
                 CandidateActions: new OpportunityCandidateActionsDto(candidate, candidate with { Role = "Strategic" }));
