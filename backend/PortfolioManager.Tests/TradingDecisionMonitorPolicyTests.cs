@@ -51,7 +51,8 @@ public sealed class TradingDecisionMonitorPolicyTests
         Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, result.CurrentState);
         Assert.Equal(TradingDecisionMonitorEventTypes.ManualPlanReview, result.EventType);
         Assert.True(result.ShouldPersistEvent);
-        Assert.Contains("without an intermediate sample", result.Reason);
+        Assert.Contains("Personal target crossed", result.Reason);
+        Assert.Contains("50", result.Reason);
     }
 
     [Fact]
@@ -71,6 +72,21 @@ public sealed class TradingDecisionMonitorPolicyTests
         Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, repeated.CurrentState);
         Assert.True(rearmed.Rearmed);
         Assert.Equal(TradingDecisionMonitorStates.Wait, rearmed.CurrentState);
+    }
+
+    [Fact]
+    public void ManualInitialTargetObservation_DoesNotClaimTargetWasAchievedByCrossing()
+    {
+        var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
+        {
+            ManualIntent = "BUY",
+        };
+
+        var result = TradingDecisionMonitorPolicy.Evaluate(target, null, 50.1m, Options());
+
+        Assert.True(result.ShouldPersistEvent);
+        Assert.Contains("already at or above", result.Reason);
+        Assert.Contains("no prior crossing", result.Reason);
     }
 
     [Fact]

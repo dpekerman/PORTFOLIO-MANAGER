@@ -179,8 +179,12 @@ public sealed class TradingDecisionMonitorService(
                     state.LastEventKey = monitorEvent.EventKey;
                     try
                     {
-                        await outbox.QueueAsync(monitorEvent, ct);
-                        deliveries++;
+                        var delivery = await outbox.QueueAsync(monitorEvent, ct);
+                        if (delivery is not null
+                            && (ReferenceEquals(delivery.Event, monitorEvent)
+                                || string.Equals(delivery.Event.EventKey, monitorEvent.EventKey,
+                                    StringComparison.Ordinal)))
+                            deliveries++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {

@@ -58,7 +58,9 @@ public static class TradingDecisionMonitorPolicy
         if (shouldTrigger && !IsTriggeredState(previous))
         {
             var (nextState, eventType, severity) = TriggeredState(target);
-            var reason = GapReason(direction, state?.LastObservedPrice, currentPrice, trigger);
+            var reason = target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                ? ManualConditionReason(target, state?.LastObservedPrice, currentPrice, trigger, direction)
+                : GapReason(direction, state?.LastObservedPrice, currentPrice, trigger);
             return new(previous, nextState, eventType, severity, reason, true);
         }
 
@@ -143,6 +145,28 @@ public static class TradingDecisionMonitorPolicy
         return skipped
             ? "Five-minute observation crossed the level without an intermediate sample; exact touch time is unavailable."
             : "The validated price entered the monitored level.";
+    }
+
+    private static string ManualConditionReason(
+        TradingDecisionMonitorTarget target, decimal? previous, decimal current,
+        decimal threshold, string direction)
+    {
+        var level = target.LevelKind == "PersonalTarget"
+            ? "Personal target"
+            : target.LevelKind == "PersonalInvalidation" ? "Personal invalidation"
+                : "Personal entry condition";
+        var comparison = direction == TradingDecisionTriggerDirections.Up
+            ? "at or above"
+            : "at or below";
+        if (previous is null)
+            return $"{level} was already {comparison} {threshold:0.####} on the first valid observation; "
+                + "no prior crossing is claimed.";
+        var crossed = direction == TradingDecisionTriggerDirections.Up
+            ? previous < threshold && current >= threshold
+            : previous > threshold && current <= threshold;
+        if (crossed)
+            return $"{level} crossed the {threshold:0.####} condition; the exact intervening touch is unavailable.";
+        return $"{level} is {comparison} {threshold:0.####} at the validated observation.";
     }
 }
 

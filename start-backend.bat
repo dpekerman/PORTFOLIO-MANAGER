@@ -6,12 +6,12 @@ echo  Swagger: http://localhost:5000/swagger
 echo ================================================
 echo.
 
-:: Kill any existing instance to avoid file lock
-taskkill /IM PortfolioManager.Api.exe /F >nul 2>&1
-
-:: Free port 5000
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":5000 " ^| findstr "LISTENING"') do (
-    taskkill /PID %%p /F >nul 2>&1
+:: Stop only Portfolio Manager-owned backend listeners; refuse to kill unrelated processes.
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". '%~dp0scripts\backend-port-ownership.ps1'; Stop-PortfolioManagerBackendPortOwners -Port 5000"
+if errorlevel 1 (
+    echo ERROR: Port 5000 could not be safely released. No backend was started.
+    pause
+    exit /b 1
 )
 
 cd /d "%~dp0backend\PortfolioManager.Api"

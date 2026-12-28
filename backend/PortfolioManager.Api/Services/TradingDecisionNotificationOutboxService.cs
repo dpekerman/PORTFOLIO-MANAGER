@@ -42,11 +42,18 @@ public sealed class TradingDecisionNotificationOutbox(
         var mode = options.LiveDeliveryEnabled && options.DeliveryMode == TradingDecisionNotificationModes.Live
             ? TradingDecisionNotificationModes.Live
             : TradingDecisionNotificationModes.Shadow;
-        var key = Hash(string.Join('|', monitorEvent.UserId, monitorEvent.EventKey, monitorEvent.EventType, mode));
-        var existing = await db.TradingDecisionNotificationDeliveries
-            .FirstOrDefaultAsync(d => d.DeliveryKey == key, ct);
+        var key = EconomicDeliveryKey(monitorEvent, mode);
+        var existing = db.TradingDecisionNotificationDeliveries.Local
+            .FirstOrDefault(d => d.DeliveryKey == key)
+            ?? await db.TradingDecisionNotificationDeliveries
+                .Include(d => d.Event)
+                .FirstOrDefaultAsync(d => d.DeliveryKey == key, ct);
         if (existing is not null)
+        {
+            AppendConsolidatedEvidence(existing, monitorEvent);
+            existing.UpdatedAtUtc = clock.GetUtcNow().UtcDateTime;
             return existing;
+        }
         var (subject, html) = Render(monitorEvent);
         var covered = await CoveredBySwingAsync(monitorEvent, ct);
         var status = covered is not null
@@ -73,6 +80,68 @@ public sealed class TradingDecisionNotificationOutbox(
         };
         db.TradingDecisionNotificationDeliveries.Add(delivery);
         return delivery;
+    }
+
+    internal static string EconomicIdentity(TradingDecisionMonitorEvent monitorEvent)
+    {
+        if (monitorEvent.EventType == TradingDecisionMonitorEventTypes.ConfirmedEntry)
+            return string.Join('|',
+                monitorEvent.UserId,
+                monitorEvent.Symbol.ToUpperInvariant(),
+                monitorEvent.Currency,
+                monitorEvent.EventType,
+                monitorEvent.ApplicationFinalActionId ?? monitorEvent.ApplicationFinalAction ?? "",
+                monitorEvent.EvidenceSession.ToString("yyyy-MM-dd"),
+                monitorEvent.EpisodeSequence);
+
+        if (monitorEvent.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan)
+            return string.Join('|',
+                monitorEvent.UserId,
+                monitorEvent.Symbol.ToUpperInvariant(),
+                monitorEvent.Currency,
+                monitorEvent.EventType,
+                monitorEvent.ManualPlanId,
+                monitorEvent.ManualIntent,
+                monitorEvent.ManualAction,
+                monitorEvent.TriggerDirection,
+                Math.Round(monitorEvent.AnchorPrice, 4)
+                    .ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
+                monitorEvent.EpisodeSequence);
+
+        return string.Join('|',
+            monitorEvent.UserId,
+            monitorEvent.Symbol.ToUpperInvariant(),
+            monitorEvent.Currency,
+            monitorEvent.EventType,
+            monitorEvent.LevelKind,
+            monitorEvent.TriggerDirection,
+            Math.Round(monitorEvent.AnchorPrice, 4)
+                .ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            monitorEvent.EvidenceSession.ToString("yyyy-MM-dd"),
+            monitorEvent.EpisodeSequence);
+    }
+
+    private static string EconomicDeliveryKey(
+        TradingDecisionMonitorEvent monitorEvent, string mode) =>
+        Hash(string.Join('|', EconomicIdentity(monitorEvent), mode));
+
+    private static void AppendConsolidatedEvidence(
+        TradingDecisionNotificationDelivery delivery,
+        TradingDecisionMonitorEvent monitorEvent)
+    {
+        if (ReferenceEquals(delivery.Event, monitorEvent)
+            || string.Equals(delivery.Event.EventKey, monitorEvent.EventKey, StringComparison.Ordinal))
+            return;
+        var marker = $"Consolidated evidence: {monitorEvent.LevelKind} / {monitorEvent.AnchorPrice:F4}";
+        if (delivery.PreviewHtml.Contains(marker, StringComparison.Ordinal))
+            return;
+        var evidence = WebUtility.HtmlEncode(
+            $"Consolidated evidence: {monitorEvent.Label} · {monitorEvent.LevelKind} / {monitorEvent.AnchorPrice:F4} {monitorEvent.Currency} · {monitorEvent.Classification}");
+        delivery.PreviewHtml = delivery.PreviewHtml.Replace(
+            "</body></html>",
+            $"<p style=\"color:#546e7a\"><strong>{evidence}</strong></p></body></html>",
+            StringComparison.Ordinal);
+        delivery.BodyHash = Hash(delivery.PreviewHtml);
     }
 
     public async Task<int> DispatchPendingAsync(CancellationToken ct)

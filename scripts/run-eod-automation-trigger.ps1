@@ -34,6 +34,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "backend-port-ownership.ps1")
 $logPrefix = "[EodAutomationTrigger]"
 $repoDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $backendProjectDir = Join-Path $repoDir "backend\PortfolioManager.Api"
@@ -109,17 +110,11 @@ function Ensure-PublishedBuildCurrent {
 function Clear-HungPortOwner {
     param([int]$Port)
     try {
-        $conns = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-        foreach ($conn in $conns) {
-            $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
-            if ($proc -and $proc.ProcessName -like "PortfolioManager.Api*") {
-                Write-Log "Found unresponsive '$($proc.ProcessName)' (PID $($proc.Id)) holding port $Port but failing /api/health - force-killing it."
-                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds 2
-            }
-        }
+        Stop-PortfolioManagerBackendPortOwners -Port $Port
     } catch {
-        Write-Log "WARNING: Clear-HungPortOwner check failed (non-fatal): $($_.Exception.Message)"
+        $reason = "Backend port ownership check failed: $($_.Exception.Message)"
+        Write-Log "ERROR: $reason"
+        throw $reason
     }
 }
 
@@ -203,6 +198,8 @@ try {
 }
 
 if (Test-Healthy -and -not $publishedWasRefreshed) {
+    $uri = [Uri]$BaseUrl
+    Assert-NoBackendPortConflict -Port $uri.Port
     Write-Log "Backend already healthy at $BaseUrl."
 } else {
     if ($publishedWasRefreshed -and (Test-Healthy)) {
@@ -212,9 +209,8 @@ if (Test-Healthy -and -not $publishedWasRefreshed) {
         if ($healthyOwner) {
             $healthyProcess = Get-Process -Id $healthyOwner.OwningProcess -ErrorAction SilentlyContinue
             if ($healthyProcess -and $healthyProcess.ProcessName -like "PortfolioManager.Api*") {
-                Write-Log "Published build changed; restarting the healthy backend so the scheduled run uses the latest code."
-                Stop-Process -Id $healthyProcess.Id -Force -ErrorAction Stop
-                Start-Sleep -Seconds 2
+                Write-Log "Published build changed; releasing all Portfolio Manager backend listeners."
+                Stop-PortfolioManagerBackendPortOwners -Port $uri.Port
             }
         }
     }
@@ -261,6 +257,14 @@ if (Test-Healthy -and -not $publishedWasRefreshed) {
         exit 1
     }
     Write-Log "Backend became healthy."
+}
+
+$uri = [Uri]$BaseUrl
+Assert-NoBackendPortConflict -Port $uri.Port
+$owners = @(Get-BackendPortOwners -Port $uri.Port)
+$owner = $owners | Select-Object -First 1
+if ($owner) {
+    Write-Log "Backend identity: PID $($owner.Process.Id), started $($owner.Process.StartTime.ToString('o')), executable $($owner.Process.Path)."
 }
 
 # ── Step 4: read + DPAPI-unprotect the automation secret, POST the trigger ───

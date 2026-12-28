@@ -84,6 +84,107 @@ public sealed class TradingDecisionNotificationOutboxTests
     }
 
     [Fact]
+    public async Task EquivalentTechnicalLevels_ConsolidateIntoOneDelivery()
+    {
+        await using var db = Db();
+        var first = Event(403m);
+        first.EventKey = "resistance-one";
+        first.IdempotencyKey = "resistance-one";
+        first.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        first.LevelKey = "setup-quality:resistance:403";
+        first.LevelKind = "ResistanceTarget";
+        first.Classification = "VerifiedStructural";
+        first.ManualPlanId = null;
+        first.ApplicationFinalAction = "BUY WATCH";
+        first.ApplicationFinalActionId = "BUY WATCH";
+        var second = Event(403m);
+        second.EventKey = "resistance-two";
+        second.IdempotencyKey = "resistance-two";
+        second.SourceType = first.SourceType;
+        second.LevelKey = "strategic-quality:resistance:403";
+        second.LevelKind = first.LevelKind;
+        second.Classification = first.Classification;
+        second.ManualPlanId = null;
+        second.ApplicationFinalAction = first.ApplicationFinalAction;
+        second.ApplicationFinalActionId = first.ApplicationFinalActionId;
+        db.TradingDecisionMonitorEvents.AddRange(first, second);
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        var delivery = await service.QueueAsync(first, default);
+        var consolidated = await service.QueueAsync(second, default);
+
+        Assert.Same(delivery, consolidated);
+        Assert.Single(db.TradingDecisionNotificationDeliveries.Local);
+        Assert.Contains("Consolidated evidence", consolidated!.PreviewHtml);
+    }
+
+    [Fact]
+    public async Task AuthoritativeEodAction_ConsolidatesAcrossSupportAndResistance()
+    {
+        await using var db = Db();
+        var support = Event(.246m);
+        support.Symbol = "CABA";
+        support.Currency = "USD";
+        support.Exchange = "Nyse";
+        support.EventKey = "eod-support";
+        support.IdempotencyKey = "eod-support";
+        support.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        support.LevelKind = "Support";
+        support.Classification = "VerifiedStructural";
+        support.EventType = TradingDecisionMonitorEventTypes.ConfirmedEntry;
+        support.Severity = TradingDecisionEventSeverities.Confirmed;
+        support.ApplicationFinalAction = "Add / Staged Entry";
+        support.ApplicationFinalActionId = "ADD/STAGED ENTRY";
+        support.ManualPlanId = null;
+        var resistance = Event(1.22m);
+        resistance.Symbol = support.Symbol;
+        resistance.Currency = support.Currency;
+        resistance.Exchange = support.Exchange;
+        resistance.EventKey = "eod-resistance";
+        resistance.IdempotencyKey = "eod-resistance";
+        resistance.SourceType = support.SourceType;
+        resistance.LevelKey = "resistance:1.22";
+        resistance.LevelKind = "ResistanceTarget";
+        resistance.Classification = support.Classification;
+        resistance.EventType = support.EventType;
+        resistance.Severity = support.Severity;
+        resistance.ApplicationFinalAction = support.ApplicationFinalAction;
+        resistance.ApplicationFinalActionId = support.ApplicationFinalActionId;
+        resistance.ManualPlanId = null;
+        db.TradingDecisionMonitorEvents.AddRange(support, resistance);
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        var first = await service.QueueAsync(support, default);
+        var second = await service.QueueAsync(resistance, default);
+
+        Assert.Same(first, second);
+        Assert.Single(db.TradingDecisionNotificationDeliveries.Local);
+        Assert.Contains("Add / Staged Entry", second!.Subject + second.PreviewHtml);
+    }
+
+    [Fact]
+    public async Task DistinctManualInstruction_RemainsDistinct()
+    {
+        await using var db = Db();
+        var entry = Event(390m);
+        entry.LevelKind = "PersonalEntry";
+        entry.ManualAction = "Buy only after pullback";
+        entry.ManualIntent = "BUY";
+        var target = Event(400m);
+        target.EventKey = "target-400";
+        target.IdempotencyKey = "target-400";
+        target.LevelKind = "PersonalTarget";
+        target.ManualAction = "Trim at target";
+        target.ManualIntent = "TRIM";
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        await service.QueueAsync(entry, default);
+        await service.QueueAsync(target, default);
+
+        Assert.Equal(2, db.TradingDecisionNotificationDeliveries.Local.Count);
+    }
+
+    [Fact]
     public async Task LiveUncertainOutcome_IsPreservedWithoutBlindRetry()
     {
         await using var db = Db();
