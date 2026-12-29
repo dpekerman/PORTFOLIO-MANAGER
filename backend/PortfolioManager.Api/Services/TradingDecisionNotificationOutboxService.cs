@@ -113,7 +113,7 @@ public sealed class TradingDecisionNotificationOutbox(
             monitorEvent.Symbol.ToUpperInvariant(),
             monitorEvent.Currency,
             monitorEvent.EventType,
-            monitorEvent.LevelKind,
+            EconomicTechnicalKind(monitorEvent.LevelKind),
             monitorEvent.TriggerDirection,
             Math.Round(monitorEvent.AnchorPrice, 4)
                 .ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
@@ -124,6 +124,11 @@ public sealed class TradingDecisionNotificationOutbox(
     private static string EconomicDeliveryKey(
         TradingDecisionMonitorEvent monitorEvent, string mode) =>
         Hash(string.Join('|', EconomicIdentity(monitorEvent), mode));
+
+    private static string EconomicTechnicalKind(string levelKind) =>
+        levelKind is "Support" or "RetestZone"
+            ? "SupportTest"
+            : levelKind;
 
     private static void AppendConsolidatedEvidence(
         TradingDecisionNotificationDelivery delivery,

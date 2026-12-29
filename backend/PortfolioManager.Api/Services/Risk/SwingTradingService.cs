@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
+using PortfolioManager.Api.Services.SwingAlerts;
 
 namespace PortfolioManager.Api.Services.Risk;
 
@@ -17,7 +18,8 @@ public sealed record SwingTradeRowDto(
     IReadOnlyList<BrokerStopDto> BrokerStops, decimal? CoveredQuantity, string CoverageState,
     string Protection, IReadOnlyList<string> RiskStatuses, string Severity, int SeverityRank, bool NeedsAttention,
     decimal? DistanceAbs, decimal? DistancePct, string?     GoverningStopSource, string? Observation,
-        string PlannedStopState);
+    string PlannedStopState,
+    string MonitoringState = "NotMonitored", string? MonitoringReason = null, DateTime? MonitoringAsOfUtc = null);
 
     public sealed record CurrencyTotalDto(string Currency, decimal MarketValue, decimal UnrealizedPnl, decimal UnrealizedPnlPct);
 
@@ -33,6 +35,7 @@ public sealed record OpenTradesResponse(
 
 public sealed record BrokerOrderReminderDto(string Account, string Symbol, BrokerStopDto Stop);
 public sealed record BrokerOrderReminderGroupDto(string Account, string Symbol, DateTime? EpisodeOpenDate, IReadOnlyList<BrokerStopDto> Orders);
+public sealed record SwingMonitoringAssessment(string State, string? Reason, DateTime? AsOfUtc);
 
 public sealed record JournalHistoryItemDto(DateTime OccurredAtUtc, string EventType, string Summary);
 
@@ -90,6 +93,10 @@ public sealed class SwingTradingService(
         var lots = await _user.OwnedLots(db).AsNoTracking().ToListAsync(ct);
         var positions = snap.Positions.Select(p => p.Position).ToList();
         var stops = snap.AllStops;
+        var observedSymbols = positions.Select(p => p.Symbol).ToArray();
+        var observations = await db.SwingQuoteObservations.AsNoTracking()
+            .Where(o => observedSymbols.Contains(o.Symbol))
+            .ToDictionaryAsync(o => o.Symbol, StringComparer.OrdinalIgnoreCase, ct);
         var rows = new List<SwingTradeRowDto>();
 
         foreach (var rp in snap.Positions)
@@ -104,6 +111,10 @@ public sealed class SwingTradingService(
             var planCurrent = rp.PlanCurrent;
             var active = rp.ActiveStops.ToList();
             var eval = rp.Evaluation;
+            var monitored = (planCurrent && (plan?.PlannedStopPrice is > 0m || plan?.TargetPrice is > 0m))
+                            || active.Count > 0;
+            observations.TryGetValue(pos.Symbol, out var observation);
+            var monitoring = AssessMonitoring(pos.Symbol, quote, observation, monitored, config, now);
             var avg = swingLots.Sum(l => l.AverageCostBasis * l.Shares) / pos.SwingQuantity;
             decimal? price = evidence.Price is > 0 ? evidence.Price : null;
             decimal? mv = price is null ? null : Math.Round(price.Value * pos.SwingQuantity, 2);
@@ -118,13 +129,15 @@ public sealed class SwingTradingService(
                 anchor.DecisionSource, pos.EpisodeOpenDate, pos.FirstPurchaseDate, pos.LastExecutionDate,
                 pos.EpisodeOpenDate is null ? null : TradeEpisodeResolver.DaysHeld(pos.EpisodeOpenDate, now),
                 pos.Resolution, pos.ResolutionNote, pos.SwingQuantity, pos.TotalQuantity, pos.MixedRole, Math.Round(avg, 4),
-                currency, basis, price, evidence.AsOfUtc, evidence.SessionDate, evidence.Basis, evidence.Source, mv, pnl, pnlPct,
+                currency, basis, price, evidence.AsOfUtc, evidence.SessionDate, evidence.Basis, evidence.Source,
+                mv, pnl, pnlPct,
                 planCurrent ? plan!.PlannedStopPrice : null, planCurrent ? plan!.TargetPrice : null, planCurrent ? plan!.StopType : null,
                 plan is not null && !planCurrent,
                 top?.TriggerPrice, top?.OrderType, top?.UserStatus, top?.BrokerVerificationStatus,
                 active.Select(s => RiskService.ToDto(s, pos)).ToList(), eval.CoveredQuantity, eval.CoverageState,
                 eval.Protection, eval.Statuses, eval.Severity, eval.Rank, eval.NeedsAttention,
-                eval.DistanceAbs, eval.DistancePct, eval.GoverningStopSource, eval.Observation, eval.PlannedStopState));
+                eval.DistanceAbs, eval.DistancePct, eval.GoverningStopSource, eval.Observation, eval.PlannedStopState,
+                monitoring.State, monitoring.Reason, monitoring.AsOfUtc));
         }
 
         var ordered = rows.OrderBy(r => r.SeverityRank).ThenBy(r => r.DistancePct ?? decimal.MaxValue).ThenBy(r => r.Symbol).ToList();
@@ -156,8 +169,62 @@ public sealed class SwingTradingService(
             .Select(g => new BrokerOrderReminderGroupDto(g.Key.Account, g.Key.Symbol, g.Key.Episode, g.Select(x => x.Stop).ToList()))
             .ToList();
         return new OpenTradesResponse(new OpenTradesSummaryDto(ordered.Count, ordered.Count(r => r.NeedsAttention), totals, asOf,
-            ordered.Any(r => r.PriceBasis == PriceBases.Stale), ordered.Any(r => r.PriceBasis == PriceBases.Unavailable)),
+            ordered.Any(r => r.PriceBasis == PriceBases.Stale || r.MonitoringState == "MonitoringStale"),
+            ordered.Any(r => r.PriceBasis == PriceBases.Unavailable || r.MonitoringState == "MonitoringUnavailable")),
             ordered, threshold, ThresholdNote) { BrokerOrderReminders = reminders, BrokerOrderReminderGroups = reminderGroups };
+    }
+
+    internal static SwingMonitoringAssessment AssessMonitoring(
+        string symbol,
+        StockQuote? quote,
+        SwingQuoteObservation? observation,
+        bool hasLevels,
+        IConfiguration config,
+        DateTime utcNow)
+    {
+        if (!hasLevels)
+            return new("NotMonitored", null, null);
+        if (!TradingCalendar.IsRegularSessionOpen(utcNow, symbol))
+            return new("Closed", "Expected market closure; no open-session risk evaluation is required.", observation?.LastProviderTimestampUtc);
+        if (quote is null)
+            return new("MonitoringUnavailable", "No listing quote is available for stop/target monitoring.", null);
+        if (!TradingCurrency.IsListingQuote(symbol, quote))
+            return new("MonitoringUnavailable", "The provider quote is not for the traded listing or currency.", null);
+
+        var providerTime = observation?.LastProviderTimestampUtc
+            ?? (quote.SourcePriceTimestamp is > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(quote.SourcePriceTimestamp.Value).UtcDateTime
+                : (DateTime?)null);
+        if (providerTime is null)
+            return new("MonitoringUnavailable", "The quote has no provider timestamp.", null);
+        if (providerTime > utcNow)
+            return new("MonitoringStale", "The provider timestamp is in the future.", providerTime);
+        if (TradingCalendar.TorontoDate(providerTime.Value) != TradingCalendar.TorontoDate(utcNow))
+            return new("MonitoringStale", "The provider quote is outside the current listed exchange session.", providerTime);
+
+        var age = utcNow - providerTime.Value;
+        var maxAge = TimeSpan.FromMinutes(config.GetValue(
+            SwingPriceAlertService.MaxQuoteAgeKey,
+            SwingPriceAlertService.DefaultMaxQuoteAgeMinutes));
+        var feedClass = SwingPriceAlertService.FeedClassOf(symbol);
+        var allowance = TimeSpan.FromMinutes(config.GetValue(
+            $"{SwingPriceAlertService.FeedDelayAllowanceKey}:{feedClass}", 0));
+        var limit = maxAge + allowance;
+        if (age > limit)
+            return new("MonitoringStale",
+                $"Quote is {age.TotalMinutes:0.#} minutes old (limit {limit.TotalMinutes:0.#}); stop/target monitoring is unavailable.",
+                providerTime);
+        if (age > maxAge)
+        {
+            var progressionWindow = TimeSpan.FromMinutes(config.GetValue(
+                SwingPriceAlertService.ProgressionWindowKey,
+                SwingPriceAlertService.DefaultProgressionWindowMinutes));
+            if (observation?.LastAdvancedAtUtc is not { } advanced || utcNow - advanced > progressionWindow)
+                return new("MonitoringStale",
+                    "Delayed provider timestamp is not advancing; stop/target monitoring is unavailable.",
+                    providerTime);
+        }
+        return new("Available", null, providerTime);
     }
 
     public async Task<IReadOnlyList<JournalRowDto>> GetJournalAsync(CancellationToken ct = default)

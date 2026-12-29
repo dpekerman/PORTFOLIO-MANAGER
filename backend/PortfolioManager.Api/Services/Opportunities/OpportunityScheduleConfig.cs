@@ -32,6 +32,8 @@ public sealed class OpportunityScheduleConfig
     public DateTime? LastRunAtUtc { get; private set; }
     public string? LastRunStatus { get; private set; }
     public string? LastRunMessage { get; private set; }
+    public DateOnly? LastCompletedNyseSessionEt { get; private set; }
+    public DateOnly? LastCompletedTsxSessionEt { get; private set; }
 
     public static bool IsValidTime(string? value) =>
         value is { Length: 5 } && TimeOnly.TryParseExact(value, "HH:mm", out _);
@@ -47,7 +49,12 @@ public sealed class OpportunityScheduleConfig
         }
     }
 
-    public void RecordRun(string dateEt, string status, string? message)
+    public void RecordRun(
+        string dateEt,
+        DateOnly nyseSession,
+        DateOnly tsxSession,
+        string status,
+        string? message)
     {
         lock (_lock)
         {
@@ -55,9 +62,44 @@ public sealed class OpportunityScheduleConfig
             LastRunAtUtc = DateTime.UtcNow;
             LastRunStatus = status;
             LastRunMessage = message is { Length: > 500 } ? message[..500] : message;
+            if (!string.Equals(status, "Failed", StringComparison.OrdinalIgnoreCase))
+                RecordCompletedSessionsCore(nyseSession, tsxSession);
             Save();
         }
     }
+
+    public void RecordRun(string dateEt, string status, string? message)
+    {
+        if (!DateOnly.TryParseExact(dateEt, "yyyy-MM-dd", out var session))
+            throw new ArgumentException("The run date must be yyyy-MM-dd.", nameof(dateEt));
+        RecordRun(dateEt, session, session, status, message);
+    }
+
+    public void RecordCompletedSessions(DateOnly nyseSession, DateOnly tsxSession)
+    {
+        lock (_lock)
+        {
+            RecordCompletedSessionsCore(nyseSession, tsxSession);
+            Save();
+        }
+    }
+
+    public (DateOnly Nyse, DateOnly Tsx) LastCompletedSessions(DateTime utcNow)
+    {
+        var fallback = HasCompletedSessionHistory
+            && DateOnly.TryParseExact(LastRunDateEt, "yyyy-MM-dd", out var legacy)
+            ? legacy
+            : TradingCalendar.LastCompletedSession(utcNow.AddDays(-2), MarketExchange.Nyse);
+        return (
+            LastCompletedNyseSessionEt ?? fallback,
+            LastCompletedTsxSessionEt ?? fallback);
+    }
+
+    public bool HasCompletedSessionHistory =>
+        LastCompletedNyseSessionEt.HasValue
+        || LastCompletedTsxSessionEt.HasValue
+        || (!string.Equals(LastRunStatus, "Failed", StringComparison.OrdinalIgnoreCase)
+            && DateOnly.TryParseExact(LastRunDateEt, "yyyy-MM-dd", out _));
 
     public void LoadFromFile()
     {
@@ -73,9 +115,20 @@ public sealed class OpportunityScheduleConfig
             LastRunAtUtc = dto.LastRunAtUtc;
             LastRunStatus = dto.LastRunStatus;
             LastRunMessage = dto.LastRunMessage;
+            LastCompletedNyseSessionEt = ParseDate(dto.LastCompletedNyseSessionEt);
+            LastCompletedTsxSessionEt = ParseDate(dto.LastCompletedTsxSessionEt);
         }
         catch { /* ignore a corrupt file; defaults apply */ }
     }
+
+    private void RecordCompletedSessionsCore(DateOnly nyseSession, DateOnly tsxSession)
+    {
+        LastCompletedNyseSessionEt = nyseSession;
+        LastCompletedTsxSessionEt = tsxSession;
+    }
+
+    private static DateOnly? ParseDate(string? value) =>
+        DateOnly.TryParseExact(value, "yyyy-MM-dd", out var date) ? date : null;
 
     private void Save()
     {
@@ -85,6 +138,8 @@ public sealed class OpportunityScheduleConfig
             {
                 Enabled = Enabled, TimeEt = TimeEt, Days = Days.ToList(), LastRunDateEt = LastRunDateEt,
                 LastRunAtUtc = LastRunAtUtc, LastRunStatus = LastRunStatus, LastRunMessage = LastRunMessage,
+                LastCompletedNyseSessionEt = LastCompletedNyseSessionEt?.ToString("yyyy-MM-dd"),
+                LastCompletedTsxSessionEt = LastCompletedTsxSessionEt?.ToString("yyyy-MM-dd"),
             }, JsonOpts));
         }
         catch { /* non-critical */ }
@@ -99,5 +154,7 @@ public sealed class OpportunityScheduleConfig
         public DateTime? LastRunAtUtc { get; set; }
         public string? LastRunStatus { get; set; }
         public string? LastRunMessage { get; set; }
+        public string? LastCompletedNyseSessionEt { get; set; }
+        public string? LastCompletedTsxSessionEt { get; set; }
     }
 }

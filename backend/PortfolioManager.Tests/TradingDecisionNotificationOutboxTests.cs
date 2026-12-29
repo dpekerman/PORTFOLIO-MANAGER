@@ -119,6 +119,123 @@ public sealed class TradingDecisionNotificationOutboxTests
     }
 
     [Fact]
+    public async Task SupportAndRetestAtTheSameAnchor_ConsolidateIntoOneDelivery()
+    {
+        await using var db = Db();
+        var support = Event(114.1539m);
+        support.EventKey = "support";
+        support.IdempotencyKey = "support";
+        support.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        support.LevelKind = "Support";
+        support.Classification = "VerifiedStructural";
+        support.TriggerDirection = TradingDecisionTriggerDirections.Down;
+        support.ManualPlanId = null;
+        support.ApplicationFinalAction = "BUY WATCH";
+        support.ApplicationFinalActionId = "BUY WATCH";
+        var retest = Event(114.1539m);
+        retest.EventKey = "retest";
+        retest.IdempotencyKey = "retest";
+        retest.SourceType = support.SourceType;
+        retest.LevelKey = "retest:114.1539";
+        retest.LevelKind = "RetestZone";
+        retest.Classification = support.Classification;
+        retest.TriggerDirection = support.TriggerDirection;
+        retest.ManualPlanId = null;
+        retest.ApplicationFinalAction = support.ApplicationFinalAction;
+        retest.ApplicationFinalActionId = support.ApplicationFinalActionId;
+        db.TradingDecisionMonitorEvents.AddRange(support, retest);
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        var delivery = await service.QueueAsync(support, default);
+        var consolidated = await service.QueueAsync(retest, default);
+
+        Assert.Same(delivery, consolidated);
+        Assert.Single(db.TradingDecisionNotificationDeliveries.Local);
+        Assert.Contains("Consolidated evidence", consolidated!.PreviewHtml);
+    }
+
+    [Fact]
+    public async Task DifferentTechnicalDirections_RemainDistinctAtTheSamePrice()
+    {
+        await using var db = Db();
+        var support = Event(114.1539m);
+        support.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        support.LevelKind = "Support";
+        support.TriggerDirection = TradingDecisionTriggerDirections.Down;
+        support.ManualPlanId = null;
+        var resistance = Event(114.1539m);
+        resistance.EventKey = "resistance-direction";
+        resistance.IdempotencyKey = "resistance-direction";
+        resistance.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        resistance.LevelKind = "ResistanceTarget";
+        resistance.TriggerDirection = TradingDecisionTriggerDirections.Up;
+        resistance.ManualPlanId = null;
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        await service.QueueAsync(support, default);
+        await service.QueueAsync(resistance, default);
+
+        Assert.Equal(2, db.TradingDecisionNotificationDeliveries.Local.Count);
+    }
+
+    [Fact]
+    public async Task EquivalentTechnicalEvent_DeduplicatesAfterServiceRestart()
+    {
+        await using var db = Db();
+        var support = Event(114.1539m);
+        support.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        support.LevelKind = "Support";
+        support.TriggerDirection = TradingDecisionTriggerDirections.Down;
+        support.ManualPlanId = null;
+        db.TradingDecisionMonitorEvents.Add(support);
+        var first = await Outbox(db, new TradingDecisionMonitorOptions()).QueueAsync(support, default);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var retest = Event(114.1539m);
+        retest.EventKey = "retest-after-restart";
+        retest.IdempotencyKey = "retest-after-restart";
+        retest.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        retest.LevelKind = "RetestZone";
+        retest.TriggerDirection = TradingDecisionTriggerDirections.Down;
+        retest.ManualPlanId = null;
+        db.TradingDecisionMonitorEvents.Add(retest);
+        var restartedService = Outbox(db, new TradingDecisionMonitorOptions());
+        var second = await restartedService.QueueAsync(retest, default);
+
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(first!.DeliveryKey, second!.DeliveryKey);
+        Assert.Equal(1, await db.TradingDecisionNotificationDeliveries.CountAsync());
+    }
+
+    [Fact]
+    public async Task GenuineNewEpisode_RemainsASeparateDelivery()
+    {
+        await using var db = Db();
+        var first = Event(114.1539m);
+        first.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        first.LevelKind = "Support";
+        first.TriggerDirection = TradingDecisionTriggerDirections.Down;
+        first.ManualPlanId = null;
+        var second = Event(114.1539m);
+        second.EventKey = "new-episode";
+        second.IdempotencyKey = "new-episode";
+        second.SourceType = first.SourceType;
+        second.LevelKind = "Support";
+        second.TriggerDirection = first.TriggerDirection;
+        second.ManualPlanId = null;
+        second.EpisodeKey = "episode-2";
+        second.EpisodeSequence = 2;
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        await service.QueueAsync(first, default);
+        await service.QueueAsync(second, default);
+
+        Assert.Equal(2, db.TradingDecisionNotificationDeliveries.Local.Count);
+    }
+
+    [Fact]
     public async Task AuthoritativeEodAction_ConsolidatesAcrossSupportAndResistance()
     {
         await using var db = Db();

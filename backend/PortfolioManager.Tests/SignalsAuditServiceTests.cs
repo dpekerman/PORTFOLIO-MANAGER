@@ -1076,6 +1076,18 @@ public sealed partial class SignalsAuditServiceTests
     }
 
     [Fact]
+    public async Task FailedLaterEvaluation_KeepsCurrentSessionRecommendationInActiveView()
+    {
+        var (h, _) = await OpenRecommendationAsync();
+
+        await h.Service.RecordEvaluationFailureAsync(User);
+        var active = await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "Active" });
+
+        Assert.Equal("FOO", Assert.Single(active.Items).Symbol);
+        Assert.True(active.Items[0].IsActionable);
+    }
+
+    [Fact]
     public async Task SaveSettings_KeepsEvaluationMarkersAndLifecycleBaseline()
     {
         var (h, _) = await OpenRecommendationAsync();
@@ -1473,7 +1485,7 @@ public sealed partial class SignalsAuditServiceTests
     }
 
     [Fact]
-    public async Task StrategicHistoricalRisk_InTheTracker_IsAHistoricalWarning_NotActionable_AfterAFailedAttempt()
+    public async Task StrategicHistoricalRisk_RemainsActionableAfterAnUnrelatedFailedSameSessionAttempt()
     {
         var h = await WithFinalActionAsync("TRM", "Trim / Review");
         h.FinalActions.ExtraWatchlist.Clear();
@@ -1483,8 +1495,8 @@ public sealed partial class SignalsAuditServiceTests
         var settings = await h.Service.GetSettingsAsync(User);
         var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery())).Items, r => r.Symbol == "TRM");
         Assert.Equal(SignalStatuses.Active, row.Status);
-        Assert.False(row.IsActionable);
-        Assert.Equal("HistoricalWarning", row.EffectiveState);
+        Assert.True(row.IsActionable);
+        Assert.Equal("PriorSessionValid", row.EffectiveState);
     }
 
     [Theory]

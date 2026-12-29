@@ -59,6 +59,24 @@ describe('priceView', () => {
     expect(priceView(swingRow({ priceBasis: 'Stale' })).warning).toBe('Stale');
     expect(priceView(swingRow({ priceBasis: 'Unavailable', currentPrice: null, priceAsOfUtc: null })).warning).toBe('No price');
   });
+
+  it('warns when the intraday risk monitor is stale even if the UI quote is still displayable', () => {
+    const v = priceView(swingRow({
+      priceBasis: 'Live',
+      monitoringState: 'MonitoringStale',
+      monitoringReason: 'Quote is 12 minutes old; stop/target monitoring is unavailable.',
+    }));
+
+    expect(v.warning).toBe('Monitoring stale');
+    expect(v.tooltip).toContain('12 minutes old');
+  });
+
+  it('does not warn during expected market closure', () => {
+    expect(priceView(swingRow({
+      priceBasis: 'EOD',
+      monitoringState: 'Closed',
+    })).warning).toBeNull();
+  });
 });
 
 describe('brokerStopView', () => {

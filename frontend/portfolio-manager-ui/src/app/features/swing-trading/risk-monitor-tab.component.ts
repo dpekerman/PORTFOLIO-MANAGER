@@ -92,6 +92,9 @@ export class RiskMonitorTabComponent {
   });
 
   protected readonly breached = computed(() => this.rows().filter((r) => r.riskStatuses.includes('StopBreached')));
+  protected readonly monitoringUnavailable = computed(() =>
+    this.store.rows().filter((r) =>
+      r.monitoringState === 'MonitoringStale' || r.monitoringState === 'MonitoringUnavailable'));
 
   protected mv(value: number | null): number | null {
     return value === null ? null : this.demo.maskValue(value);

@@ -1089,15 +1089,12 @@ public sealed class SignalsAuditService(
     /// <summary>Per-exchange cut-off: a Final Action recommendation is confirmed when it was validated at or after the latest completed session's close.</summary>
     private sealed record Confirmation(DateTime Tsx, DateTime Nyse);
 
-    private async Task<Confirmation> ConfirmationAsync(string userId, CancellationToken ct)
+    private Task<Confirmation> ConfirmationAsync(string userId, CancellationToken ct)
     {
         var nowUtc = DateTime.UtcNow;
-        // A failed or incomplete latest evaluation confirms nothing.
-        if ((await EvaluationStatusReader.ReadAsync(db, userId, nowUtc, ct)).LastAttemptFailed)
-            return new Confirmation(DateTime.MaxValue, DateTime.MaxValue);
-        return new Confirmation(
+        return Task.FromResult(new Confirmation(
             TradingCalendar.SessionCloseUtc(TradingCalendar.LastCompletedSession(nowUtc, MarketExchange.Tsx), MarketExchange.Tsx),
-            TradingCalendar.SessionCloseUtc(TradingCalendar.LastCompletedSession(nowUtc, MarketExchange.Nyse), MarketExchange.Nyse));
+            TradingCalendar.SessionCloseUtc(TradingCalendar.LastCompletedSession(nowUtc, MarketExchange.Nyse), MarketExchange.Nyse)));
     }
 
     private async Task<IQueryable<SignalAuditEvent>> FilteredEventsAsync(string userId, SignalsAuditQuery q, CancellationToken ct)

@@ -142,18 +142,18 @@ public sealed class OpenDecisionsServiceTests
     }
 
     [Fact]
-    public async Task Validation_FailedOrIncompleteLatestPass_IsUnavailable_AndKeepsExistingRows()
+    public async Task Validation_FailedOrIncompleteLatestPass_IsUnavailable_ButPreservesSameSessionRows()
     {
         var (db, svc) = await SeedAsync(Row("KEEP", "TRIM/REVIEW", SignalSources.Portfolio), Row("ADD1", "ADD/STAGED ENTRY", SignalSources.Portfolio, role: "Swing"));
         await SeedSettingsAsync(db, Evaluated(DateTime.UtcNow.AddHours(-20), lastPassComplete: false, attemptAt: DateTime.UtcNow));
         var r = await svc.GetAsync(User, null);
         Assert.Equal("Unavailable", r.Validation.State);
-        // A failed evaluation cannot renew a decision: it is no longer counted as actionable, but nothing is hidden or deleted.
-        Assert.Equal(0, r.Summary.TotalOpen);
-        Assert.Equal(1, r.Summary.HistoricalWarnings);          // confirmed Strategic/Core risk stays visible as a historical warning
-        Assert.Equal(1, r.Summary.AwaitingData);
-        Assert.Equal(["ADD1", "KEEP"], r.NotActionable!.Select(i => i.Symbol).Order());
-        Assert.True(r.NotActionable!.Single(i => i.Symbol == "KEEP").IsHistoricalWarning);
+        // Global automation health is unavailable, but the earlier completed symbol/session validation remains usable.
+        Assert.Equal(2, r.Summary.TotalOpen);
+        Assert.Equal(0, r.Summary.HistoricalWarnings);
+        Assert.Equal(0, r.Summary.AwaitingData);
+        Assert.Equal(["ADD1", "KEEP"], r.Items.Select(i => i.Symbol).Order());
+        Assert.Empty(r.NotActionable ?? []);
         Assert.Equal(2, (await db.SignalAuditEvents.CountAsync(e => e.Status == SignalStatuses.Active)));   // history intact
     }
 

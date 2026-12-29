@@ -77,6 +77,25 @@
   </section>
 }
 
+@if (monitoringUnavailable(); as unavailable) {
+  @if (unavailable.length > 0) {
+    <section class="rm-alert" role="status" aria-label="Swing risk monitoring unavailable" data-testid="risk-monitoring-warning">
+      <strong>{{ unavailable.length }} {{ unavailable.length === 1 ? 'position has' : 'positions have' }} no current stop/target evaluation.</strong>
+      Stale or unavailable listing quotes are not used to confirm or rule out a risk condition.
+      <ul>
+        @for (row of unavailable; track row.key) {
+          <li>
+            {{ row.symbol }} · {{ row.monitoringReason ?? 'Risk monitoring is temporarily unavailable.' }}
+            @if (row.monitoringAsOfUtc) {
+              Last provider observation {{ row.monitoringAsOfUtc | date: 'yyyy-MM-dd HH:mm':'UTC' }} UTC.
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+}
+
 @if (store.loading() && store.rows().length === 0) {
   <p class="st-empty" role="status">Loading risk…</p>
 } @else if (store.error(); as err) {

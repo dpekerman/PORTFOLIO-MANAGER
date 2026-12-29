@@ -622,6 +622,18 @@ test.describe('PM-016 Swing grid cleanup', () => {
     await expectNoHorizontalPageOverflow(page);
   });
 
+  test('risk monitor shows a per-position warning while stop monitoring is stale', async ({ page }) => {
+    await openSwing(page);
+    await page.getByRole('tab', { name: 'Risk Monitor', exact: true }).click();
+
+    const warning = page.getByTestId('risk-monitoring-warning');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('EMP-A.TO');
+    await expect(warning).toContainText('stop/target monitoring is unavailable');
+    const riskRow = page.getByTestId('risk-table').locator('tr.mat-mdc-row').filter({ hasText: 'EMP-A.TO' });
+    await expect(riskRow.getByTestId('price-warning')).toContainText('Monitoring stale');
+  });
+
   test('a breached Planned Stop is red with one flag, a full explanation and no broker-execution claim', async ({ page }, info) => {
     await openSwing(page);
     await showAllFields(page, info.project.name);

@@ -47,7 +47,8 @@ public sealed class OpportunityService(
     ValueScreenerPersistenceService valuePersistence,
     ILogger<OpportunityService> logger,
     IConfiguration? configuration = null,
-    IRsiDivergenceEvidenceService? divergence = null) : IOpportunityService
+    IRsiDivergenceEvidenceService? divergence = null,
+    OpportunityScheduleConfig? schedule = null) : IOpportunityService
 {
     public const string IndexCode = "TSX60";
     public const string SourceWatchlist = "Watchlist";
@@ -90,13 +91,17 @@ public sealed class OpportunityService(
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
         var session = DateOnly.FromDateTime(snap.DataAsOfSession);
+        var nowUtc = DateTime.UtcNow;
+        var rows = payload.Records
+            .Select(r => ProjectCurrentFreshness(ProjectListingName(r.Row, listingNames), nowUtc))
+            .ToList();
         return new OpportunitySnapshotDto(
             snap.Id, snap.ScoringVersion, OpportunityScoringConfig.DisclaimerFor(snap.ScoringVersion), snap.ComputedAtUtc, snap.FinalActionComputedAtUtc, session,
             snap.Status, snap.ErrorSummary, lastAttempt, payload.Counts,
-            session < TradingCalendar.LastCompletedSession(DateTime.UtcNow, MarketExchange.Tsx),
+            IsSnapshotStale(session, rows, nowUtc),
             portfolioSnapshot?.UpdatedAt is { } now && payload.PortfolioUpdatedAtUtc is { } then ? now > then : portfolioSnapshot is not null && payload.PortfolioUpdatedAtUtc is null,
             inFlight,
-            await WithDivergenceAsync(userId, payload.Records.Select(r => ProjectListingName(r.Row, listingNames)).ToList(), ct));
+            await WithDivergenceAsync(userId, rows, ct));
     }
 
     /// <summary>Attaches the shared RSI divergence evidence to each row. Read-only; a failure leaves the rows unchanged.</summary>
@@ -190,7 +195,8 @@ public sealed class OpportunityService(
         if (record is null) return null;
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
-        var projected = (await WithDivergenceAsync(userId, [ProjectListingName(record.Row, listingNames)], ct))[0];
+        var projected = (await WithDivergenceAsync(userId,
+            [ProjectCurrentFreshness(ProjectListingName(record.Row, listingNames), DateTime.UtcNow)], ct))[0];
         return record with { SnapshotId = snap.Id, Row = projected };
     }
 
@@ -207,7 +213,7 @@ public sealed class OpportunityService(
             .SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
         var rows = payload.Records
-            .Select(r => ProjectListingName(r.Row, listingNames))
+            .Select(r => ProjectCurrentFreshness(ProjectListingName(r.Row, listingNames), DateTime.UtcNow))
             .ToList();
         var projectedRows = await WithDivergenceAsync(userId, rows, ct);
         var bySymbol = projectedRows.ToDictionary(r => r.Symbol, StringComparer.OrdinalIgnoreCase);
@@ -231,6 +237,7 @@ public sealed class OpportunityService(
                 var (payload, evaluation, warnings) = await BuildAsync(userId, ct);
                 var status = warnings.Count == 0 ? "Succeeded" : "Partial";
                 var errorSummary = warnings.Count == 0 ? null : Truncate(string.Join("; ", warnings), 1900);
+                var required = OpportunityRefreshSchedulerService.RequiredSessions(startedAt);
                 var snapshot = new OpportunitySnapshot
                 {
                     UserId = userId,
@@ -238,7 +245,7 @@ public sealed class OpportunityService(
                     EvaluationId = evaluation.EvaluationId.ToString(),
                     ComputedAtUtc = DateTime.UtcNow,
                     FinalActionComputedAtUtc = evaluation.Snapshot.ComputedAtUtc,
-                    DataAsOfSession = TradingCalendar.LastCompletedSession(startedAt, MarketExchange.Tsx).ToDateTime(TimeOnly.MinValue),
+                    DataAsOfSession = (required.Nyse >= required.Tsx ? required.Nyse : required.Tsx).ToDateTime(TimeOnly.MinValue),
                     Status = status,
                     ErrorSummary = errorSummary,
                     SnapshotJson = JsonSerializer.Serialize(payload, Json),
@@ -254,6 +261,7 @@ public sealed class OpportunityService(
                     await db.SaveChangesAsync(ct);
                 }
                 await SetStateAsync(userId, startedAt, status, errorSummary, snapshot.Id, ct);
+                schedule?.RecordCompletedSessions(required.Nyse, required.Tsx);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -721,6 +729,44 @@ public sealed class OpportunityService(
     private static OpportunitySnapshotPayload Deserialize(string json) =>
         JsonSerializer.Deserialize<OpportunitySnapshotPayload>(json, Json)
         ?? new OpportunitySnapshotPayload(new OpportunityUniverseCountsDto(0, 0, 0, 0), null, []);
+
+    internal static OpportunityRowDto ProjectCurrentFreshness(OpportunityRowDto row, DateTime utcNow)
+    {
+        var analysisSymbol = row.AnalysisTicker ?? row.Symbol;
+        var freshness = ProjectCurrentFreshness(
+            row.Freshness, analysisSymbol, row.Exchange, utcNow);
+        return row with { Freshness = freshness };
+    }
+
+    internal static OpportunityFreshnessDto ProjectCurrentFreshness(
+        OpportunityFreshnessDto freshness,
+        string analysisSymbol,
+        string exchangeBasis,
+        DateTime utcNow)
+    {
+        var exchange = TradingCalendar.ExchangeFor(analysisSymbol, exchangeBasis);
+        var expected = TradingCalendar.LastCompletedSession(utcNow, exchange);
+        var stale = freshness.DataAsOfDate is { } data
+            ? data != expected
+            : freshness.IsStale;
+        return freshness with
+        {
+            ExpectedSession = expected,
+            IsStale = stale,
+        };
+    }
+
+    private static bool IsSnapshotStale(
+        DateOnly legacySession,
+        IReadOnlyList<OpportunityRowDto> rows,
+        DateTime utcNow)
+    {
+        var required = OpportunityRefreshSchedulerService.RequiredSessions(utcNow);
+        var newestRequired = required.Nyse >= required.Tsx ? required.Nyse : required.Tsx;
+        return legacySession < newestRequired
+            || rows.Any(row => row.Freshness.DataAsOfDate is { } data
+                              && data < row.Freshness.ExpectedSession);
+    }
 
     private static List<ValueScreenerResult> DeserializeValues(string? json)
     {
