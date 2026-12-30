@@ -30,6 +30,34 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
+    public async Task CurrentDiscoveredTechnicalLevel_IsAdmittedToMonitoringTargets()
+    {
+        await using var db = Db();
+        var plan = Plan("BUY", illustrative: false);
+        var session = new DateOnly(2026, 12, 24);
+        var technical = PersonalTarget(plan) with
+        {
+            LevelKey = "discovered-support",
+            Kind = "Support",
+            Classification = "VerifiedStructural",
+            Label = "Confirmed support",
+            Source = "PM-009 technical snapshot",
+            AnchorPrice = 46m,
+            LowerPrice = 46m,
+            UpperPrice = 46m,
+            PriceBasis = "ListingComparable",
+            EvidenceSession = session,
+        };
+        var service = Service(db, new FakeDecisions(Board(plan, technical)), new FakeOutbox());
+
+        var target = Assert.Single(await service.GetTargetsAsync("owner", default));
+
+        Assert.Equal(TradingDecisionMonitorSourceTypes.Technical, target.SourceType);
+        Assert.Equal(session, target.EvidenceSession);
+        Assert.Equal("discovered-support", target.LevelKey);
+    }
+
+    [Fact]
     public async Task ManualIllustrativeTarget_PersistsOneReviewAndDoesNotDuplicate()
     {
         await using var db = Db();
@@ -351,6 +379,8 @@ public sealed class TradingDecisionMonitorServiceTests
             Task.FromResult(Response);
         public Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildTechnicalEvidenceAsync(
             string userId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureTechnicalEvidenceAsync(
+            string userId, string symbol, CancellationToken ct) => throw new NotSupportedException();
         public Task HideAsync(string userId, string rowKey, CancellationToken ct) =>
             Task.CompletedTask;
     }

@@ -39,6 +39,8 @@ interface TradingDecisionsState {
   refreshingQuotes: boolean;
   rebuildingTechnical: boolean;
   technicalMessage: string | null;
+  technicalPendingSymbols: string[];
+  technicalRecoveryRunning: boolean;
   archivedPlans: TradingDecisionPlan[];
   archivedLoading: boolean;
   manualSaving: boolean;
@@ -146,6 +148,8 @@ export const TradingDecisionsStore = signalStore(
     refreshingQuotes: false,
     rebuildingTechnical: false,
     technicalMessage: null,
+    technicalPendingSymbols: [],
+    technicalRecoveryRunning: false,
     archivedPlans: [],
     archivedLoading: false,
     manualSaving: false,
@@ -194,7 +198,10 @@ export const TradingDecisionsStore = signalStore(
         switchMap(() =>
           api.get().pipe(
             tapResponse({
-              next: (response) => patchState(store, { response }, setLoaded()),
+              next: (response) => {
+                patchState(store, { response }, setLoaded());
+                recoverTechnicalEvidence(response);
+              },
               error: () => patchState(store, setError('Could not load Trading Decisions.')),
             }),
           ),
@@ -208,7 +215,10 @@ export const TradingDecisionsStore = signalStore(
         switchMap(() =>
           api.refreshQuotes().pipe(
             tapResponse({
-              next: (response) => patchState(store, { response, refreshingQuotes: false }),
+              next: (response) => {
+                patchState(store, { response, refreshingQuotes: false });
+                recoverTechnicalEvidence(response);
+              },
               error: () =>
                 patchState(store, {
                   refreshingQuotes: false,
@@ -244,6 +254,63 @@ export const TradingDecisionsStore = signalStore(
       }
     };
 
+    const ensureTechnicalEvidence = async (
+      symbol: string,
+      reloadAfterCompletion = true,
+    ): Promise<void> => {
+      const normalized = symbol.trim().toUpperCase();
+      if (!normalized || store.technicalPendingSymbols().includes(normalized)) return;
+      patchState(store, {
+        technicalPendingSymbols: [...store.technicalPendingSymbols(), normalized],
+        technicalMessage: `Analyzing technical evidence for ${normalized}…`,
+      });
+      try {
+        const result = await firstValueFrom(api.ensureTechnicalEvidence(normalized));
+        if (reloadAfterCompletion) await reload();
+        patchState(store, {
+          technicalMessage:
+            result.unavailableSymbols > 0
+              ? `Technical evidence for ${normalized} is currently unavailable. The manual plan remains saved.${result.warnings.length ? ` ${result.warnings[0]}` : ''}`
+              : `Technical evidence for ${normalized} is available.`,
+        });
+      } catch (error) {
+        patchState(store, {
+          technicalMessage: backendMessage(
+            error,
+            `Technical analysis for ${normalized} could not complete. The manual plan remains saved.`,
+          ),
+        });
+      } finally {
+        patchState(store, {
+          technicalPendingSymbols: store.technicalPendingSymbols().filter(item => item !== normalized),
+        });
+      }
+    };
+
+    const recoverTechnicalEvidence = (response: TradingDecisionsResponse): void => {
+      if (store.technicalRecoveryRunning() || store.rebuildingTechnical()) return;
+      const symbols = [...new Set(
+        response.rows
+          .filter(row =>
+            row.category === 'Manual'
+            && (row.technicalEvidenceState === 'Unavailable'
+              || row.technicalEvidenceState === 'Stale'))
+          .map(row => row.symbol.trim().toUpperCase())
+          .filter(Boolean),
+      )];
+      if (symbols.length === 0) return;
+      patchState(store, { technicalRecoveryRunning: true });
+      void (async () => {
+        try {
+          for (const symbol of symbols)
+            await ensureTechnicalEvidence(symbol, false);
+          await reload();
+        } finally {
+          patchState(store, { technicalRecoveryRunning: false });
+        }
+      })();
+    };
+
     const hide = async (rowKey: string): Promise<void> => {
       try {
         await firstValueFrom(api.hide(rowKey));
@@ -276,8 +343,9 @@ export const TradingDecisionsStore = signalStore(
       patchState(store, { manualSaving: true, manualError: null });
       let saved = false;
       try {
-        await firstValueFrom(api.createManualPlan(request));
+        const plan = await firstValueFrom(api.createManualPlan(request));
         saved = true;
+        void ensureTechnicalEvidence(plan.symbol);
         await reload();
         patchState(store, { manualSaving: false });
       } catch (error) {
@@ -298,8 +366,9 @@ export const TradingDecisionsStore = signalStore(
       patchState(store, { manualSaving: true, manualError: null });
       let saved = false;
       try {
-        await firstValueFrom(api.updateManualPlan(id, request));
+        const plan = await firstValueFrom(api.updateManualPlan(id, request));
         saved = true;
+        void ensureTechnicalEvidence(plan.symbol);
         await reload();
         patchState(store, { manualSaving: false });
       } catch (error) {

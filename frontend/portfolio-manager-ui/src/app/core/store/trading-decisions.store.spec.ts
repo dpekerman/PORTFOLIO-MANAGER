@@ -1,8 +1,12 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
-import { TradingDecisionRow, TradingDecisionsResponse } from '../models/portfolio.models';
+import {
+  RebuildTradingDecisionTechnicalEvidenceResult,
+  TradingDecisionRow,
+  TradingDecisionsResponse,
+} from '../models/portfolio.models';
 import { TradingDecisionsApiService } from '../services/trading-decisions-api.service';
 import { AuthStore } from './auth.store';
 import { TradingDecisionsStore } from './trading-decisions.store';
@@ -93,6 +97,7 @@ describe('TradingDecisionsStore', () => {
     get: vi.fn(),
     refreshQuotes: vi.fn(),
     rebuildTechnicalEvidence: vi.fn(),
+    ensureTechnicalEvidence: vi.fn(),
     hide: vi.fn(),
     getManualPlans: vi.fn(),
     createManualPlan: vi.fn(),
@@ -107,6 +112,13 @@ describe('TradingDecisionsStore', () => {
     api.rebuildTechnicalEvidence.mockReset().mockReturnValue(of({
       requestedSymbols: 2,
       reusedSymbols: 1,
+      rebuiltSymbols: 1,
+      unavailableSymbols: 0,
+      warnings: [],
+    }));
+    api.ensureTechnicalEvidence.mockReset().mockReturnValue(of({
+      requestedSymbols: 1,
+      reusedSymbols: 0,
       rebuiltSymbols: 1,
       unavailableSymbols: 0,
       warnings: [],
@@ -240,6 +252,69 @@ describe('TradingDecisionsStore', () => {
     expect(api.get).toHaveBeenCalledTimes(2);
     expect(store.filter()).toBe('Manual');
     expect(store.technicalMessage()).toContain('1 rebuilt');
+  });
+
+  it('starts automatic technical evidence after a manual plan saves without blocking the save', async () => {
+    const pending = new Subject<RebuildTradingDecisionTechnicalEvidenceResult>();
+    api.createManualPlan.mockReturnValue(of({ id: 44, symbol: 'NEW.TO' } as never));
+    api.ensureTechnicalEvidence.mockReturnValue(pending.asObservable());
+    const store = createStore();
+
+    await store.createManual({ symbol: 'NEW.TO' } as never);
+
+    expect(api.ensureTechnicalEvidence).toHaveBeenCalledWith('NEW.TO');
+    expect(store.manualSaving()).toBe(false);
+    expect(store.technicalPendingSymbols()).toContain('NEW.TO');
+  });
+
+  it('reloads the affected board when automatic technical evidence completes', async () => {
+    api.createManualPlan.mockReturnValue(of({ id: 44, symbol: 'NEW.TO' } as never));
+    const store = createStore();
+
+    await store.createManual({ symbol: 'NEW.TO' } as never);
+    await vi.waitFor(() => {
+      expect(api.get).toHaveBeenCalledTimes(3);
+      expect(store.technicalPendingSymbols()).not.toContain('NEW.TO');
+    });
+    expect(store.technicalMessage()).toContain('available');
+  });
+
+  it('recovers stale manual-only evidence on the next board load', async () => {
+    api.get.mockReturnValue(of({
+      ...board,
+      summary: { ...board.summary, manualPlans: 1 },
+      rows: [{
+        ...row('manual:44', 'Manual', 'LOST.TO', 2),
+        technicalEvidenceState: 'Stale',
+        manualPlans: [{ id: 44 }] as never,
+      }],
+    }));
+    const store = createStore();
+
+    await vi.waitFor(() => expect(api.ensureTechnicalEvidence).toHaveBeenCalledWith('LOST.TO'));
+    await vi.waitFor(() => expect(store.technicalRecoveryRunning()).toBe(false));
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks automatic technical evidence after a manual plan update', async () => {
+    api.updateManualPlan.mockReturnValue(of({ id: 44, symbol: 'NEW.TO' } as never));
+    const store = createStore();
+
+    await store.updateManual(44, { symbol: 'NEW.TO' } as never);
+
+    expect(api.ensureTechnicalEvidence).toHaveBeenCalledWith('NEW.TO');
+  });
+
+  it('keeps a saved manual plan when automatic technical analysis fails', async () => {
+    api.createManualPlan.mockReturnValue(of({ id: 44, symbol: 'FAIL.TO' } as never));
+    api.ensureTechnicalEvidence.mockReturnValue(throwError(() => new Error('provider offline')));
+    const store = createStore();
+
+    await store.createManual({ symbol: 'FAIL.TO' } as never);
+    await vi.waitFor(() => expect(store.technicalMessage()).toContain('manual plan remains saved'));
+
+    expect(store.manualSaving()).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(2);
   });
 
   it('exposes every matching row before the top-N limit for export', () => {

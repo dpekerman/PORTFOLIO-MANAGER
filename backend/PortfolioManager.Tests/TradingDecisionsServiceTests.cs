@@ -295,6 +295,64 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
+    public async Task EnsureTechnicalEvidence_ReusesCurrentOpportunityWithoutReanalysis()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(80, "AVGO", "Swing", "ADD", "ADD on Pullback"));
+
+        var result = await harness.Service.EnsureTechnicalEvidenceAsync(
+            UserId, "AVGO", CancellationToken.None);
+
+        Assert.Equal(1, result.ReusedSymbols);
+        Assert.Equal(0, harness.Technical.EnsureCalls);
+    }
+
+    [Fact]
+    public async Task EnsureTechnicalEvidence_AnalyzesManualOnlySymbolWhenOpportunityIsMissing()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(80, "PMX.TO", "Swing", "BUY", "BUY on retest"));
+
+        var result = await harness.Service.EnsureTechnicalEvidenceAsync(
+            UserId, "PMX.TO", CancellationToken.None);
+
+        Assert.Equal(1, result.RebuiltSymbols);
+        Assert.Equal(1, harness.Technical.EnsureCalls);
+        Assert.Equal("PMX.TO", harness.Technical.LastSymbol);
+    }
+
+    [Fact]
+    public async Task ManualOnlyRow_PrefersPersistedComparableSnapshotOverUnderlyingAnalysisBasis()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.SelfMappingUsesUnderlying = true;
+        harness.Plans.Items.Add(ManualPlan(80, "AVGO", "Swing", "ADD", "ADD on Pullback"));
+        harness.Technical.Latest["AVGO"] = new TradingDecisionTechnicalEvidenceSnapshotDto(
+            "AVGO", "AVGO", "US", "USD",
+            TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow, "Succeeded",
+            TradingTechnicalEvidenceProjector.PolicyVersion, "hash",
+            [
+                new TradingDecisionTechnicalLevelDto(
+                    "persisted-support", "Support", "VerifiedStructural", "Persisted support",
+                    390m, 390m, 390m, "USD", "AVGO", "ListingComparable",
+                    0m, 0m, 0m, 5m, true, null, "PM-009 snapshot",
+                    TradingTechnicalEvidenceProjector.PolicyVersion,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow,
+                    1m, [], "Monitor the persisted support."),
+            ],
+            null);
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "AVGO");
+
+        Assert.Equal("persisted-support", row.PrimaryTechnicalLevel?.LevelKey);
+        Assert.Equal("Succeeded", row.TechnicalEvidenceState);
+    }
+
+    [Fact]
     public async Task OwnedSwing_UsesRiskPlanTarget_WithoutReplacingItWithManualTarget()
     {
         await using var db = Db();
@@ -383,13 +441,15 @@ public sealed class TradingDecisionsServiceTests
         FakeMarketDataProvider Market,
         FakeTradingDecisionPlanService Plans,
         FakeOpenDecisionsService Open,
-        FakeSwingTradingService Swing) Create(AppDbContext db)
+        FakeSwingTradingService Swing,
+        FakeTechnicalEvidenceService Technical) Create(AppDbContext db)
     {
         var open = new FakeOpenDecisionsService();
         var opportunities = new FakeOpportunityService();
         var market = new FakeMarketDataProvider();
         var plans = new FakeTradingDecisionPlanService();
         var swing = new FakeSwingTradingService();
+        var technical = new FakeTechnicalEvidenceService();
         var service = new TradingDecisionsService(
             open,
             opportunities,
@@ -397,11 +457,11 @@ public sealed class TradingDecisionsServiceTests
             new FakeWatchlistSnapshotService(),
             swing,
             plans,
-            new FakeTechnicalEvidenceService(),
+            technical,
             market,
             db,
             NullLogger<TradingDecisionsService>.Instance);
-        return (service, opportunities, market, plans, open, swing);
+        return (service, opportunities, market, plans, open, swing, technical);
     }
 
     private static TradingDecisionPlanDto ManualPlan(
@@ -576,13 +636,26 @@ public sealed class TradingDecisionsServiceTests
 
     private sealed class FakeTechnicalEvidenceService : ITradingDecisionTechnicalEvidenceService
     {
+        public int EnsureCalls { get; private set; }
+        public string? LastSymbol { get; private set; }
+        public Dictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto> Latest { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
         public Task<IReadOnlyDictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>> GetLatestAsync(
             string userId, IReadOnlyCollection<string> symbols, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>>(
-                new Dictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>(StringComparer.OrdinalIgnoreCase));
+                Latest.Where(item => symbols.Contains(item.Key)).ToDictionary(
+                    item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase));
         public Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildAsync(
             string userId, IReadOnlyCollection<string> symbols, CancellationToken ct) =>
             throw new NotSupportedException();
+        public Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureAsync(
+            string userId, string symbol, CancellationToken ct)
+        {
+            EnsureCalls++;
+            LastSymbol = symbol;
+            return Task.FromResult(new RebuildTradingDecisionTechnicalEvidenceResult(
+                1, 0, 1, 0, []));
+        }
     }
 
     private sealed class FakeMarketDataProvider : IMarketDataProvider

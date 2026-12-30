@@ -9,4 +9,7 @@ public interface ITradingDecisionTechnicalEvidenceService
 
     Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildAsync(
         string userId, IReadOnlyCollection<string> symbols, CancellationToken ct);
+
+    Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureAsync(
+        string userId, string symbol, CancellationToken ct);
 }

@@ -42,14 +42,43 @@ public sealed class TradingDecisionsService(
         string userId, CancellationToken ct)
     {
         var opportunity = await opportunities.GetLatestAsync(userId, ct);
-        var opportunitySymbols = opportunity.Rows.Select(r => r.Symbol)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var details = (await opportunities.GetLatestDetailsAsync(userId, ct))
+            .GroupBy(detail => detail.Row.Symbol, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var rows = opportunity.Rows
+            .GroupBy(row => row.Symbol, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         var manualSymbols = (await manualPlans.GetActiveAsync(userId, ct))
-            .Select(p => p.Symbol)
-            .Where(symbol => !opportunitySymbols.Contains(symbol))
+            .Where(plan => !rows.TryGetValue(plan.Symbol, out var row)
+                           || !HasCurrentOpportunityTechnicalEvidence(plan, row, details.GetValueOrDefault(plan.Symbol)))
+            .Select(plan => plan.Symbol)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         return await technicalEvidence.RebuildAsync(userId, manualSymbols, ct);
+    }
+
+    public async Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureTechnicalEvidenceAsync(
+        string userId, string symbol, CancellationToken ct)
+    {
+        var normalized = symbol.Trim().ToUpperInvariant();
+        var plan = (await manualPlans.GetActiveAsync(userId, ct))
+            .FirstOrDefault(item => string.Equals(item.Symbol, normalized, StringComparison.OrdinalIgnoreCase));
+        if (plan is null)
+            throw new TradingDecisionTechnicalEvidenceException(
+                $"{normalized}: no active manual plan.");
+
+        var opportunity = await opportunities.GetLatestAsync(userId, ct);
+        var row = opportunity.Rows.FirstOrDefault(item =>
+            string.Equals(item.Symbol, normalized, StringComparison.OrdinalIgnoreCase));
+        if (row is not null)
+        {
+            var detail = (await opportunities.GetLatestDetailsAsync(userId, ct))
+                .FirstOrDefault(item => string.Equals(item.Row.Symbol, normalized, StringComparison.OrdinalIgnoreCase));
+            if (HasCurrentOpportunityTechnicalEvidence(plan, row, detail))
+                return new(1, 1, 0, 0, []);
+        }
+
+        return await technicalEvidence.EnsureAsync(userId, normalized, ct);
     }
 
     public async Task HideAsync(string userId, string rowKey, CancellationToken ct)
@@ -264,9 +293,11 @@ public sealed class TradingDecisionsService(
         var opportunityLevels = ToTechnicalLevels(
             plan.Symbol, NormalizeLegacyIdentity(opportunity), opportunityDetail,
             null, null, false, false, true);
-        var existingLevels = opportunityLevels.Count > 0
+        var useOpportunityEvidence = opportunity is not null
+            && HasCurrentOpportunityTechnicalEvidence(plan, opportunity, opportunityDetail);
+        var existingLevels = useOpportunityEvidence
             ? opportunityLevels
-            : technical?.Levels ?? [];
+            : technical?.Levels ?? opportunityLevels;
         var technicalLevels = AddPersonalLevels(existingLevels, plan, currentQuote);
         var primary = PrimaryLevel(technicalLevels, "Manual",
             plan.Intent is "BUY" or "ADD");
@@ -318,7 +349,7 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             primary,
             primary?.NextCondition,
-            opportunity is not null
+            useOpportunityEvidence
                 ? TechnicalState(opportunity, opportunityLevels)
                 : technical is null ? "Unavailable" : technical.Status));
     }
@@ -701,6 +732,34 @@ public sealed class TradingDecisionsService(
                 ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                     status, trigger, row.Category, row.UsesUnderlying, row.Quote.Currency, row.AppAction),
         };
+    }
+
+    private static bool HasCurrentOpportunityTechnicalEvidence(
+        TradingDecisionPlanDto plan,
+        OpportunityRowDto row,
+        OpportunityDetailDto? detail)
+    {
+        if (row.Freshness.IsStale)
+            return false;
+        var levels = TradingTechnicalEvidenceProjector.Project(
+            new TradingTechnicalProjectionInput(
+                row.Symbol,
+                row.AnalysisTicker,
+                row.UsesUnderlying,
+                row.Currency,
+                row.Indicators.Price,
+                row.Freshness.DataAsOfDate,
+                row.Freshness.ScannedAtUtc,
+                row,
+                detail,
+                null,
+                false,
+                false,
+                plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add));
+        return levels.Any(level =>
+            level.Classification == "VerifiedStructural"
+            && level.IsDistanceComparable
+            && level.PriceBasis == "ListingComparable");
     }
 
     private static IReadOnlyList<string> ManualPlanDataIssues(

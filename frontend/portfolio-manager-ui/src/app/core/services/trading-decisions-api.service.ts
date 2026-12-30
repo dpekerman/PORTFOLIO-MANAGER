@@ -31,6 +31,15 @@ export class TradingDecisionsApiService {
     );
   }
 
+  ensureTechnicalEvidence(
+    symbol: string,
+  ): Observable<RebuildTradingDecisionTechnicalEvidenceResult> {
+    return this.http.post<RebuildTradingDecisionTechnicalEvidenceResult>(
+      `${BASE}/technical-evidence/${encodeURIComponent(symbol)}`,
+      {},
+    );
+  }
+
   hide(rowKey: string): Observable<void> {
     return this.http.post<void>(`${BASE}/hide`, { rowKey });
   }
