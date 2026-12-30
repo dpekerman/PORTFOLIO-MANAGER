@@ -161,7 +161,7 @@ test.describe('PM-033 Swing Trading workspace', () => {
       await expect(showAll).toHaveAttribute('aria-checked', 'true');
     }
     await expect(rowFor(page, 'WELL.TO')).toContainText('Unresolved');
-    await expect(rowFor(page, 'EMP-A.TO')).toContainText('Stale');
+    await expect(rowFor(page, 'EMP-A.TO')).toContainText('Monitoring stale');
     await expect(rowFor(page, 'EFR.TO').getByTestId('protection-chip')).toHaveText('Stop Not Confirmed');
     await expect(rowFor(page, 'WELL.TO').getByTestId('protection-chip')).toHaveText('Stop Not Confirmed');
     await expect(rowFor(page, 'TA.TO').getByTestId('protection-chip')).toHaveText('Unverified');
@@ -309,7 +309,7 @@ test.describe('PM-033 Risk Monitor', () => {
     await openSwing(page);
     await page.getByRole('tab', { name: 'Risk Monitor' }).click();
     const empA = page.locator('[data-testid="risk-table"] tr.mat-mdc-row').filter({ hasText: 'EMP-A.TO' });
-    await expect(empA).toContainText('Stale');
+    await expect(empA).toContainText('Monitoring stale');
     await expect(empA).not.toContainText('At/below stop');
   });
 });
@@ -618,7 +618,7 @@ test.describe('PM-016 Swing grid cleanup', () => {
     expect(label).toContain('2026-10-28 20:00 UTC');
     const stale = rowFor(page, 'EMP-A.TO').getByTestId('price-warning');
     await expect(stale).toBeVisible();
-    await expect(stale).toContainText('Stale');
+    await expect(stale).toContainText('Monitoring stale');
     await expectNoHorizontalPageOverflow(page);
   });
 
