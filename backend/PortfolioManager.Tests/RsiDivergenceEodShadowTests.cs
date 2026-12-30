@@ -277,7 +277,7 @@ public sealed class RsiDivergenceEodShadowTests : IDisposable
     {
         var rig = await BuildAsync();
         var runner = Runner();
-        var t1 = DateTime.UtcNow;
+        var t1 = TradingCalendar.SessionCloseUtc(rig.Session, MarketExchange.Tsx).Add(TradingCalendar.EvidenceGrace);
 
         var first = await runner.RunAsync(rig.Evaluation, true, t1, default);
         var second = await runner.RunAsync(rig.Evaluation, true, t1.AddHours(2), default);
