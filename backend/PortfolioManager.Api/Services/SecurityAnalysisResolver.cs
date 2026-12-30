@@ -175,6 +175,12 @@ public sealed class SecurityAnalysisResolver(AppDbContext db, IMarketDataProvide
 
     private static ResolvedSecurityAnalysis ToResolved(SecurityAnalysisMapping mapping, string tradingTicker)
     {
+        if (mapping.ResolutionStatus == UnderlyingResolutionStatus.Resolved
+            && string.Equals(tradingTicker, mapping.UnderlyingTicker, StringComparison.OrdinalIgnoreCase))
+        {
+            return SelfResolved(tradingTicker) with { MappingSource = mapping.MappingSource };
+        }
+
         if (mapping.ResolutionStatus != UnderlyingResolutionStatus.Resolved
             || !mapping.UseUnderlyingForAnalysis
             || string.IsNullOrWhiteSpace(mapping.UnderlyingTicker))
@@ -203,8 +209,8 @@ public sealed class SecurityAnalysisResolver(AppDbContext db, IMarketDataProvide
     }
 
     private static ResolvedSecurityAnalysis SelfResolved(string ticker) =>
-        new(ticker, ticker, ticker.EndsWith(".TO", StringComparison.OrdinalIgnoreCase) ? "CA" : "US",
-            ticker.EndsWith(".TO", StringComparison.OrdinalIgnoreCase) ? "CAD" : "USD",
+        new(ticker, ticker, TradingCalendar.ExchangeFor(ticker) == MarketExchange.Tsx ? "CA" : "US",
+            TradingCalendar.ExchangeFor(ticker) == MarketExchange.Tsx ? "CAD" : "USD",
             false, UnderlyingResolutionStatus.NotApplicable, null);
 
     private static bool IsWrapperCandidate(string name) =>

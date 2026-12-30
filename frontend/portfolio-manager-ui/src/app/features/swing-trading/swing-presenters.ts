@@ -30,7 +30,16 @@ export function priceView(row: SwingTradeRow): PriceView {
   const stale = row.priceBasis === 'Stale' || row.priceBasis === 'Unavailable';
   const basis = PRICE_BASIS_DETAIL[row.priceBasis] ?? priceBasisLabel(row.priceBasis);
   const asOf = row.priceAsOfUtc ? ` · as of ${asOfLabel(row.priceAsOfUtc)}` : '';
-  return { warning: stale ? priceBasisLabel(row.priceBasis) : null, tooltip: `${basis}${asOf} · ${row.priceSource}` };
+  const monitoringWarning = row.monitoringState === 'MonitoringStale'
+    ? 'Monitoring stale'
+    : row.monitoringState === 'MonitoringUnavailable'
+      ? 'Monitoring unavailable'
+      : null;
+  const monitoring = row.monitoringReason ? ` · ${row.monitoringReason}` : '';
+  return {
+    warning: monitoringWarning ?? (stale ? priceBasisLabel(row.priceBasis) : null),
+    tooltip: `${basis}${asOf} · ${row.priceSource}${monitoring}`,
+  };
 }
 
 // ── Planned Stop ──────────────────────────────────────────────────────────────────────────

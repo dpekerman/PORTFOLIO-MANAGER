@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services.FinalAction;
+using PortfolioManager.Api.Services.Risk;
 
 namespace PortfolioManager.Api.Services.Opportunities;
 
@@ -18,6 +19,10 @@ public interface IOpportunityService
 
     /// <summary>One row's detail from a specific snapshot (or the latest). Null when the snapshot no longer exists (HTTP 410).</summary>
     Task<OpportunityDetailDto?> GetDetailAsync(string userId, string symbol, int? snapshotId, CancellationToken ct = default);
+
+    /// <summary>All immutable detail records from the latest snapshot for server-side technical evidence consumers.</summary>
+    Task<IReadOnlyList<OpportunityDetailDto>> GetLatestDetailsAsync(
+        string userId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OpportunityDetailDto>>([]);
 
     /// <summary>Builds and stores a new snapshot. Single-flight per user: throws <see cref="OpportunityRefreshInProgressException"/>.</summary>
     Task<OpportunitySnapshotDto> RefreshAsync(string userId, CancellationToken ct = default);
@@ -42,7 +47,8 @@ public sealed class OpportunityService(
     ValueScreenerPersistenceService valuePersistence,
     ILogger<OpportunityService> logger,
     IConfiguration? configuration = null,
-    IRsiDivergenceEvidenceService? divergence = null) : IOpportunityService
+    IRsiDivergenceEvidenceService? divergence = null,
+    OpportunityScheduleConfig? schedule = null) : IOpportunityService
 {
     public const string IndexCode = "TSX60";
     public const string SourceWatchlist = "Watchlist";
@@ -85,13 +91,17 @@ public sealed class OpportunityService(
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
         var session = DateOnly.FromDateTime(snap.DataAsOfSession);
+        var nowUtc = DateTime.UtcNow;
+        var rows = payload.Records
+            .Select(r => ProjectCurrentFreshness(ProjectListingName(r.Row, listingNames), nowUtc))
+            .ToList();
         return new OpportunitySnapshotDto(
             snap.Id, snap.ScoringVersion, OpportunityScoringConfig.DisclaimerFor(snap.ScoringVersion), snap.ComputedAtUtc, snap.FinalActionComputedAtUtc, session,
             snap.Status, snap.ErrorSummary, lastAttempt, payload.Counts,
-            session < TradingCalendar.LastCompletedSession(DateTime.UtcNow, MarketExchange.Tsx),
+            IsSnapshotStale(session, rows, nowUtc),
             portfolioSnapshot?.UpdatedAt is { } now && payload.PortfolioUpdatedAtUtc is { } then ? now > then : portfolioSnapshot is not null && payload.PortfolioUpdatedAtUtc is null,
             inFlight,
-            await WithDivergenceAsync(userId, payload.Records.Select(r => ProjectListingName(r.Row, listingNames)).ToList(), ct));
+            await WithDivergenceAsync(userId, rows, ct));
     }
 
     /// <summary>Attaches the shared RSI divergence evidence to each row. Read-only; a failure leaves the rows unchanged.</summary>
@@ -185,8 +195,31 @@ public sealed class OpportunityService(
         if (record is null) return null;
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
         var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
-        var projected = (await WithDivergenceAsync(userId, [ProjectListingName(record.Row, listingNames)], ct))[0];
+        var projected = (await WithDivergenceAsync(userId,
+            [ProjectCurrentFreshness(ProjectListingName(record.Row, listingNames), DateTime.UtcNow)], ct))[0];
         return record with { SnapshotId = snap.Id, Row = projected };
+    }
+
+    public async Task<IReadOnlyList<OpportunityDetailDto>> GetLatestDetailsAsync(
+        string userId, CancellationToken ct = default)
+    {
+        var snap = await db.OpportunitySnapshots.AsNoTracking().Where(s => s.UserId == userId)
+            .OrderByDescending(s => s.ComputedAtUtc).ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync(ct);
+        if (snap is null) return [];
+
+        var payload = Deserialize(snap.SnapshotJson);
+        var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking()
+            .SingleOrDefaultAsync(p => p.UserId == userId, ct);
+        var listingNames = await ExistingListingNamesAsync(userId, portfolioSnapshot, ct);
+        var rows = payload.Records
+            .Select(r => ProjectCurrentFreshness(ProjectListingName(r.Row, listingNames), DateTime.UtcNow))
+            .ToList();
+        var projectedRows = await WithDivergenceAsync(userId, rows, ct);
+        var bySymbol = projectedRows.ToDictionary(r => r.Symbol, StringComparer.OrdinalIgnoreCase);
+        return payload.Records
+            .Select(r => r with { SnapshotId = snap.Id, Row = bySymbol[r.Row.Symbol] })
+            .ToArray();
     }
 
     // ── Refresh ───────────────────────────────────────────────────────────────
@@ -204,6 +237,7 @@ public sealed class OpportunityService(
                 var (payload, evaluation, warnings) = await BuildAsync(userId, ct);
                 var status = warnings.Count == 0 ? "Succeeded" : "Partial";
                 var errorSummary = warnings.Count == 0 ? null : Truncate(string.Join("; ", warnings), 1900);
+                var required = OpportunityRefreshSchedulerService.RequiredSessions(startedAt);
                 var snapshot = new OpportunitySnapshot
                 {
                     UserId = userId,
@@ -211,7 +245,7 @@ public sealed class OpportunityService(
                     EvaluationId = evaluation.EvaluationId.ToString(),
                     ComputedAtUtc = DateTime.UtcNow,
                     FinalActionComputedAtUtc = evaluation.Snapshot.ComputedAtUtc,
-                    DataAsOfSession = TradingCalendar.LastCompletedSession(startedAt, MarketExchange.Tsx).ToDateTime(TimeOnly.MinValue),
+                    DataAsOfSession = (required.Nyse >= required.Tsx ? required.Nyse : required.Tsx).ToDateTime(TimeOnly.MinValue),
                     Status = status,
                     ErrorSummary = errorSummary,
                     SnapshotJson = JsonSerializer.Serialize(payload, Json),
@@ -227,6 +261,7 @@ public sealed class OpportunityService(
                     await db.SaveChangesAsync(ct);
                 }
                 await SetStateAsync(userId, startedAt, status, errorSummary, snapshot.Id, ct);
+                schedule?.RecordCompletedSessions(required.Nyse, required.Tsx);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -494,7 +529,7 @@ public sealed class OpportunityService(
 
         return new OpportunityRowDto(
             m.Symbol, companyName, scan?.AnalysisTicker is { Length: > 0 } at ? at : null, scan?.UsesUnderlyingSecurity == true,
-            p.Exchange.ToString(), FirstUsable(scan?.AnalysisCurrency),
+            TradingCalendar.ExchangeFor(m.Symbol).ToString(), FirstUsable(scan?.AnalysisCurrency),
             sources, p.Lots.Count > 0, accounts, roles, m.WatchlistRole,
             p.Classification.Sector, p.Classification.Industry, p.Classification.Source,
             Summary(swing), Summary(strategic),
@@ -521,7 +556,9 @@ public sealed class OpportunityService(
             new OpportunityFreshnessDto(scan?.TradingDate, p.ExpectedSession, scan?.ScannedAt, scan is null || stale,
                 p.Value?.AnalyzedAt, valueOrigin),
             rowStatus, p.InstrumentType, FibonacciSwing: !stale && scan?.FibonacciSwing is { } fib
-                && fib.Matches(m.Symbol) ? fib : null);
+                && fib.Matches(m.Symbol) ? fib : null,
+            ListingExchange: TradingCalendar.ExchangeFor(m.Symbol).ToString(),
+            ListingCurrency: TradingCurrency.Resolve(m.Symbol, null).Code);
     }
 
     private static OpportunityScoreSummaryDto Summary(ScoreResult s) =>
@@ -693,6 +730,44 @@ public sealed class OpportunityService(
         JsonSerializer.Deserialize<OpportunitySnapshotPayload>(json, Json)
         ?? new OpportunitySnapshotPayload(new OpportunityUniverseCountsDto(0, 0, 0, 0), null, []);
 
+    internal static OpportunityRowDto ProjectCurrentFreshness(OpportunityRowDto row, DateTime utcNow)
+    {
+        var analysisSymbol = row.AnalysisTicker ?? row.Symbol;
+        var freshness = ProjectCurrentFreshness(
+            row.Freshness, analysisSymbol, row.Exchange, utcNow);
+        return row with { Freshness = freshness };
+    }
+
+    internal static OpportunityFreshnessDto ProjectCurrentFreshness(
+        OpportunityFreshnessDto freshness,
+        string analysisSymbol,
+        string exchangeBasis,
+        DateTime utcNow)
+    {
+        var exchange = TradingCalendar.ExchangeFor(analysisSymbol, exchangeBasis);
+        var expected = TradingCalendar.LastCompletedSession(utcNow, exchange);
+        var stale = freshness.DataAsOfDate is { } data
+            ? data != expected
+            : freshness.IsStale;
+        return freshness with
+        {
+            ExpectedSession = expected,
+            IsStale = stale,
+        };
+    }
+
+    private static bool IsSnapshotStale(
+        DateOnly legacySession,
+        IReadOnlyList<OpportunityRowDto> rows,
+        DateTime utcNow)
+    {
+        var required = OpportunityRefreshSchedulerService.RequiredSessions(utcNow);
+        var newestRequired = required.Nyse >= required.Tsx ? required.Nyse : required.Tsx;
+        return legacySession < newestRequired
+            || rows.Any(row => row.Freshness.DataAsOfDate is { } data
+                              && data < row.Freshness.ExpectedSession);
+    }
+
     private static List<ValueScreenerResult> DeserializeValues(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
@@ -710,8 +785,28 @@ public sealed class OpportunityService(
     /// A CDR/wrapper analysed through its mapped underlying is classified by the underlying security; the wrapper listing's own
     /// (often "ETF") type must not defer scoring. Any other row keeps the verified listing type first.
     /// </summary>
-    internal static string? ResolveInstrumentType(RsiScanResult? scan, string? listingType) =>
-        scan?.UsesUnderlyingSecurity == true ? scan.InstrumentType : listingType ?? scan?.InstrumentType;
+    internal static string? ResolveInstrumentType(RsiScanResult? scan, string? listingType)
+    {
+        if (scan?.UsesUnderlyingSecurity == true)
+            return scan.InstrumentType;
+        if (IsLikelyCdrListing(scan, listingType))
+            return "CDR";
+        return listingType ?? scan?.InstrumentType;
+    }
+
+    private static bool IsLikelyCdrListing(RsiScanResult? scan, string? listingType)
+    {
+        if (scan is null
+            || !scan.Symbol.EndsWith(".TO", StringComparison.OrdinalIgnoreCase)
+            && !scan.Symbol.EndsWith(".NE", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(listingType ?? scan.InstrumentType, "ETF", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var name = scan.CompanyName ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string[] fundTerms = ["ETF", "FUND", "INDEX", "TRUST", "UNITS", "PORTFOLIO"];
+        return fundTerms.All(term => !name.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string? FirstUsable(params string?[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) && !string.Equals(v.Trim(), "ETFs & Funds", StringComparison.OrdinalIgnoreCase))?.Trim();

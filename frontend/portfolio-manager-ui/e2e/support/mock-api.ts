@@ -66,6 +66,16 @@ import {
   resetOpportunities,
 } from '../fixtures/opportunities';
 import { resetRsi, rsiResponse, rsiStatusResponse } from '../fixtures/rsi-divergence';
+import {
+  archiveManualPlanMock,
+  completeTechnicalEvidenceFixture,
+  createManualPlanMock,
+  hideSystemDecisionMock,
+  resetTradingDecisions,
+  restoreManualPlanMock,
+  tradingDecisionState,
+  updateManualPlanMock,
+} from '../fixtures/trading-decisions';
 
 /** Applies the server-side filters the real endpoint supports (enough for the e2e scenarios). */
 function filterSignalRows(q: URLSearchParams) {
@@ -160,6 +170,29 @@ get(/^\/api\/notification\/status$/, {
 
 // â”€â”€ Automation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 get(/^\/api\/automation\/settings$/, automationSettings);
+const pm009MonitorSettings = {
+  enabled: false,
+  deliveryMode: 'Shadow',
+  liveDeliveryEnabled: false,
+  approachAtrMultiple: 0.5,
+  confirmationAtrMultiple: 0.1,
+  rearmAtrMultiple: 0.25,
+  maxQuoteAgeMinutes: 10,
+  maxDeliveryAttempts: 5,
+  retryDelayMinutes: 5,
+};
+get(/^\/api\/automation\/trading-decision-monitor-settings$/, pm009MonitorSettings);
+on('PUT', /^\/api\/automation\/trading-decision-monitor-settings$/, (request) => ({
+  ...pm009MonitorSettings,
+  ...((request.body ?? {}) as object),
+  deliveryMode: 'Shadow',
+  liveDeliveryEnabled: false,
+}));
+on('POST', /^\/api\/notification\/trading-decision-alert-test$/, () => ({
+  success: true,
+  message: '3 synthetic Trading Decisions emails sent to 2 recipients.',
+  recipientCount: 2,
+}));
 get(/^\/api\/automation\/last-run$/, automationRun);
 get(/^\/api\/automation\/awaiting-data$/, {
   symbols: [],
@@ -197,6 +230,56 @@ get(/^\/api\/close-decisions\/effectiveness$/, (r) => closeDecisionResponse(r.qu
 get(/^\/api\/analytics\/performance$/, (r) => performanceResponse(r.query));
 get(/^\/api\/analytics\/performance-summary$/, performanceSummary);
 get(/^\/api\/analytics\/action-scores$/, actionScores);
+get(/^\/api\/trading-decisions$/, () => tradingDecisionState.board);
+get(/^\/api\/trading-decisions\/manual-plans$/, (request) =>
+  request.query.get('includeArchived') === 'true'
+    ? tradingDecisionState.archived
+    : tradingDecisionState.board.rows.flatMap((row) => row.manualPlans ?? []),
+);
+on('POST', /^\/api\/trading-decisions\/refresh-quotes$/, () => ({
+  ...tradingDecisionState.board,
+  quotesRefreshed: true,
+  generatedAtUtc: '2026-12-26T21:05:00Z',
+  rows: tradingDecisionState.board.rows.map((decision) => ({
+    ...decision,
+    quote: {
+      ...decision.quote,
+      price: (decision.quote.price ?? 0) + 0.25,
+      fetchedAtUtc: '2026-12-26T21:05:00Z',
+      providerPriceAtUtc: '2026-12-24T21:00:00Z',
+      marketState: 'CLOSED',
+      freshness: 'OutOfSession',
+      source: 'QuoteRefresh',
+    },
+  })),
+}));
+on('POST', /^\/api\/trading-decisions\/rebuild-technical-evidence$/, () => ({
+  requestedSymbols: 0,
+  reusedSymbols: 0,
+  rebuiltSymbols: 0,
+  unavailableSymbols: 0,
+  warnings: [],
+}));
+on('POST', /^\/api\/trading-decisions\/hide$/, (request) => {
+  hideSystemDecisionMock(
+    ((request.body as { rowKey?: string } | null)?.rowKey ?? ''),
+  );
+  return NO_CONTENT;
+});
+on('POST', /^\/api\/trading-decisions\/manual-plans$/, (request) =>
+  createManualPlanMock(request.body as never),
+);
+on('PUT', /^\/api\/trading-decisions\/manual-plans\/(\d+)$/, (request) => {
+  const id = Number(request.path.split('/').pop());
+  return updateManualPlanMock(id, request.body as never);
+});
+on('POST', /^\/api\/trading-decisions\/manual-plans\/(\d+)\/archive$/, (request) => {
+  archiveManualPlanMock(Number(request.path.split('/').slice(-2)[0]));
+  return NO_CONTENT;
+});
+on('POST', /^\/api\/trading-decisions\/manual-plans\/(\d+)\/restore$/, (request) =>
+  restoreManualPlanMock(Number(request.path.split('/').slice(-2)[0])),
+);
 
 // â”€â”€ Portfolio / quotes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 get(/^\/api\/portfolio$/, portfolioItems);
@@ -496,6 +579,8 @@ export async function installApiMocks(page: Page): Promise<ApiMocks> {
   resetSwing();
   resetOpportunities();
   resetRsi();
+  resetTradingDecisions();
+  completeTechnicalEvidenceFixture();
 
   await page.route(
     (url) => url.pathname.startsWith('/api/') && url.hostname === 'localhost',

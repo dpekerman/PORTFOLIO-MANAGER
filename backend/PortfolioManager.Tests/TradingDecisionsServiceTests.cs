@@ -1,0 +1,613 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using PortfolioManager.Api.Data;
+using PortfolioManager.Api.Models;
+using PortfolioManager.Api.Services;
+using PortfolioManager.Api.Services.FinalAction;
+using PortfolioManager.Api.Services.Opportunities;
+using PortfolioManager.Api.Services.Risk;
+
+namespace PortfolioManager.Tests;
+
+public sealed class TradingDecisionsServiceTests
+{
+    private const string UserId = "trading-decisions-user";
+
+    [Fact]
+    public async Task Board_ComposesActionableAndWatchRows_WithoutCountingWatchAsBuy()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.SelfMappingUsesUnderlying = true;
+
+        var result = await harness.Service.GetAsync(UserId, CancellationToken.None);
+
+        Assert.Equal((1, 1, 0, 1, 3), (
+            result.Summary.Buys,
+            result.Summary.Exits,
+            result.Summary.ManualPlans,
+            result.Summary.WatchCandidates,
+            result.Summary.Total));
+        Assert.Equal(["ExitAction", "BuyAction", "BUY WATCH"], result.Rows.Select(r => r.AppAction));
+        Assert.Equal("Watch", result.Rows.Single(r => r.Symbol == "CAT.TO").Category);
+        Assert.False(result.Rows.Single(r => r.Symbol == "CAT.TO").CandidateIsActionable);
+        var cabaLike = result.Rows.Single(r => r.Symbol == "BUY.TO");
+        Assert.Equal("BuyAction", cabaLike.AppAction);
+        Assert.Equal("Buy", cabaLike.Category);
+        Assert.False(cabaLike.UsesUnderlying);
+        Assert.Contains(cabaLike.TechnicalLevels!, level =>
+            level.Classification == "VerifiedStructural" || level.Classification == "Unavailable");
+        Assert.Contains("NoValidStop", cabaLike.Details.ExecutionGaps!);
+        Assert.DoesNotContain("NoValidStop", cabaLike.Details.ReasonsFor!);
+    }
+
+    [Fact]
+    public async Task Board_PrefersCapturedSignalTrigger_ForEntryDecision()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.SelfMappingUsesUnderlying = true;
+        harness.Opportunities.CurrentPrice = 176.49m;
+        harness.Opportunities.Currency = "USD";
+        harness.Opportunities.Target = null;
+        harness.Opportunities.CredibleTarget = null;
+        harness.Open.BuyContextJson = """
+            {
+              "technicalFacts": {
+                "priceStructure": {
+                  "keyLevelPrice": 175.40765,
+                  "keyLevelLow": 175.07,
+                  "keyLevelHigh": 175.7453,
+                  "keyLevelState": "SUPPORT_TEST",
+                  "keyLevelRole": "SUPPORT",
+                  "atr": 2.4192875453404021428571428571,
+                  "keyLevelSources": ["Signal-time support"]
+                }
+              }
+            }
+            """;
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+
+        Assert.Equal("CapturedThesis", row.PrimaryTechnicalLevel?.Classification);
+        Assert.Equal(175.40765m, row.PrimaryTechnicalLevel?.AnchorPrice);
+        Assert.True(row.PrimaryTechnicalLevel?.IsDistanceComparable);
+        Assert.Equal("USD", row.PrimaryTechnicalLevel?.Currency);
+        Assert.Equal(-0.61m, Math.Round(row.PrimaryTechnicalLevel!.DistancePct!.Value, 2));
+        Assert.Null(row.TargetTechnicalLevel);
+        Assert.Equal("WAIT", row.DecisionStatus);
+        Assert.Contains("captured thesis", row.PrimaryTechnicalLevel!.Source,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Cdr_WithoutComparableListingLevel_IsDataIssue_WithNoTrigger()
+    {
+        var level = new TradingDecisionTechnicalLevelDto(
+            "captured:mcd", "RetestZone", "CapturedThesis", "Signal-time entry trigger",
+            286m, 286m, 286m, "USD", "MCD", "Analysis", null, null, null, 2m,
+            false, "Listing and underlying analysis basis differ.", "Signal Tracker", "v1",
+            new DateOnly(2026, 12, 24), DateTime.UtcNow, 1m, [], "Validate CAD basis.");
+
+        var trigger = TradingDecisionLevelSelectionPolicy.SelectTrigger("Buy", [level], false);
+
+        Assert.Null(trigger);
+        Assert.Equal("DATA ISSUE",
+            TradingDecisionLevelSelectionPolicy.InitialStatus("Buy", false, true, "Current", trigger));
+    }
+
+    [Fact]
+    public async Task ManualPlans_WithoutOptionalPrices_RemainManual_NotDataIssue()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(81, "CNR.TO", "Non-Swing", "BUY", "BUY REPLACEMENT"));
+        harness.Plans.Items.Add(ManualPlan(82, "CP.TO", "Non-Swing", "SELL", "REDUCE / ROTATE"));
+
+        var rows = (await harness.Service.GetAsync(UserId, CancellationToken.None)).Rows;
+        var cnr = rows.Single(row => row.Symbol == "CNR.TO");
+        var cp = rows.Single(row => row.Symbol == "CP.TO");
+
+        Assert.Equal("MANUAL", cnr.DecisionStatus);
+        Assert.Equal("Set review level", cnr.ShortNextCondition);
+        Assert.Equal("BUY REPLACEMENT", cnr.ManualPlans!.Single().ManualAction);
+        Assert.Equal("MANUAL", cp.DecisionStatus);
+        Assert.Equal("Review my plan", cp.ShortNextCondition);
+        Assert.Equal("REDUCE / ROTATE", cp.ManualPlans!.Single().ManualAction);
+    }
+
+    [Fact]
+    public async Task Hide_IsStableAcrossSameDaySnapshotRefresh()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None)).Rows.Single(r => r.Symbol == "CAT.TO");
+
+        await harness.Service.HideAsync(UserId, row.RowKey, CancellationToken.None);
+        harness.Opportunities.SnapshotId = 88;
+
+        var afterRefresh = await harness.Service.GetAsync(UserId, CancellationToken.None);
+
+        Assert.DoesNotContain(afterRefresh.Rows, r => r.Symbol == "CAT.TO");
+        var monitoring = await harness.Service.GetForMonitoringAsync(UserId, CancellationToken.None);
+        Assert.Contains(monitoring.Rows, r => r.Symbol == "CAT.TO");
+        Assert.Equal(0, afterRefresh.Summary.WatchCandidates);
+        var nowDate = TradingCalendar.TorontoDate(DateTime.UtcNow);
+        var boardDate = TradingCalendar.IsTradingDay(nowDate, MarketExchange.Tsx)
+            ? nowDate
+            : TradingCalendar.PreviousTradingDay(nowDate, MarketExchange.Tsx);
+        Assert.Equal(boardDate.ToString("yyyy-MM-dd"),
+            System.Text.Json.JsonDocument.Parse(
+                db.UserPreferences.Single(p => p.PreferenceKey == TradingDecisionsService.HiddenPreferenceKey).PreferenceValue)
+                .RootElement.GetProperty("tradingDate").GetString());
+    }
+
+    [Fact]
+    public void TradingSessionDate_UsesEachListingsExchangeCalendar()
+    {
+        var observedBoxingDay = new DateTime(2026, 12, 28, 14, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(new DateOnly(2026, 12, 28),
+            TradingDecisionsService.TradingSessionDate("PG", observedBoxingDay));
+        Assert.Equal(new DateOnly(2026, 12, 24),
+            TradingDecisionsService.TradingSessionDate("PG.TO", observedBoxingDay));
+    }
+
+    [Fact]
+    public async Task MonitoredQuote_RecalculatesDistancesWithoutChangingTradingLevelSelection()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var providerAt = DateTime.UtcNow;
+        var levelKey = row.PrimaryTechnicalLevel?.LevelKey;
+        var state = new TradingDecisionMonitorState
+        {
+            Symbol = row.Symbol,
+            Currency = "CAD",
+            LastObservedPrice = 21m,
+            LastQuoteTimestampUtc = providerAt,
+            LastProcessedAtUtc = providerAt,
+        };
+
+        var updated = TradingDecisionsService.WithMonitoredQuote(row, state);
+
+        Assert.Equal(21m, updated.Quote.Price);
+        Assert.Equal("TradingDecisionMonitor", updated.Quote.Source);
+        Assert.Equal(providerAt, updated.Quote.ProviderPriceAtUtc);
+        Assert.Equal(levelKey, updated.PrimaryTechnicalLevel?.LevelKey);
+        Assert.Equal(
+            Math.Round((updated.PrimaryTechnicalLevel!.AnchorPrice!.Value - 21m) / 21m * 100m, 2),
+            Math.Round(updated.PrimaryTechnicalLevel.DistancePct!.Value, 2));
+    }
+
+    [Fact]
+    public async Task CurrentMonitorQuote_DoesNotReplaceANewerSnapshotQuote()
+    {
+        var now = new DateTime(2026, 12, 28, 17, 15, 0, DateTimeKind.Utc);
+        var state = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-5),
+        };
+        var newerSnapshotQuote = now.AddMinutes(-2);
+
+        await using var db = Db();
+        var harness = Create(db);
+        var original = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var row = original with
+        {
+            Symbol = "CABA",
+            Quote = original.Quote with { ProviderPriceAtUtc = newerSnapshotQuote },
+        };
+
+        Assert.True(TradingDecisionsService.IsCurrentMonitorQuote(state, row.Symbol, now, 10));
+        Assert.False(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
+    }
+
+    [Fact]
+    public void CurrentMonitorQuote_RejectsOldOrClosedSessionEvidence()
+    {
+        var now = new DateTime(2026, 12, 28, 15, 0, 0, DateTimeKind.Utc);
+        var state = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-2),
+        };
+
+        Assert.True(TradingDecisionsService.IsCurrentMonitorQuote(state, "CABA", now, 10));
+        var old = new TradingDecisionMonitorState
+        {
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-11),
+        };
+        Assert.False(TradingDecisionsService.IsCurrentMonitorQuote(old, "CABA", now, 10));
+        Assert.False(TradingDecisionsService.IsCurrentMonitorQuote(state, "AVGO.TO", now, 10));
+    }
+
+    [Fact]
+    public async Task QuoteRefresh_UsesProviderOnly_AndNeverRefreshesTechnicalEvidence()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+
+        var result = await harness.Service.RefreshQuotesAsync(UserId, CancellationToken.None);
+
+        Assert.True(result.QuotesRefreshed);
+        Assert.Equal(1, harness.Market.BatchCalls);
+        Assert.Equal(0, harness.Opportunities.RefreshCalls);
+        Assert.All(result.Rows, row => Assert.Equal("QuoteRefresh", row.Quote.Source));
+        Assert.All(result.Rows, row => Assert.Equal("Fresh", row.Quote.Freshness));
+    }
+
+    [Fact]
+    public async Task ManualPlan_CombinesWithSystemRow_AndHidingSystemKeepsTheManualPlan()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(77, "BUY.TO", "Swing", "SELL", "REDUCE / ROTATE"));
+
+        var board = await harness.Service.GetAsync(UserId, CancellationToken.None);
+        var combined = board.Rows.Single(r => r.Symbol == "BUY.TO");
+
+        Assert.True(combined.HasManualPlan);
+        Assert.Equal("signal:2", combined.SystemRowKey);
+        Assert.Single(combined.ManualPlans!);
+        Assert.Equal(1, board.Summary.Buys);
+        Assert.Equal(1, board.Summary.ManualPlans);
+
+        await harness.Service.HideAsync(UserId, combined.SystemRowKey!, CancellationToken.None);
+        var afterHide = await harness.Service.GetAsync(UserId, CancellationToken.None);
+        var manualOnly = afterHide.Rows.Single(r => r.Symbol == "BUY.TO");
+
+        Assert.Equal("Manual", manualOnly.Category);
+        Assert.True(manualOnly.HasManualPlan);
+        Assert.Equal(0, afterHide.Summary.Buys);
+        Assert.Equal(1, afterHide.Summary.ManualPlans);
+    }
+
+    [Fact]
+    public async Task ManualOnlyRow_ReusesExistingOpportunityLevels()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(79, "AVGO", "Swing", "ADD", "ADD on Pullback") with
+        {
+            EntryPrice = 390m,
+            TargetPrice = 400m,
+            Currency = "USD",
+            LastQuotePrice = 397.86m,
+            LastQuoteCurrency = "USD",
+        });
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "AVGO");
+
+        Assert.Equal(390m, row.PrimaryTechnicalLevel?.AnchorPrice);
+        Assert.Equal(400m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal(403m, row.ResistanceTechnicalLevel?.AnchorPrice);
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Kind == "Support" && level.AnchorPrice == 378.66m);
+        Assert.Equal("Current", row.TechnicalEvidenceState);
+    }
+
+    [Fact]
+    public async Task OwnedSwing_UsesRiskPlanTarget_WithoutReplacingItWithManualTarget()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Open.ExitAction = "EXIT / TAKE PROFIT";
+        harness.Open.ExitContextJson = """
+            {
+              "finalActionReason":"Technical exit signal evaluated on 2026-12-24.",
+              "trendShift":"Active Sell Trigger",
+              "trendSetup":"Overbought Weakness Exit",
+              "technicalFacts":{
+                "priceStructure":{"keyLevelState":"RESISTANCE_TEST","keyLevelRole":"RESISTANCE"}
+              }
+            }
+            """;
+        harness.Swing.Rows.Add(RiskRow("EXIT.TO", 14.15m, 16.25m));
+        harness.Plans.Items.Add(ManualPlan(78, "EXIT.TO", "Swing", "WATCH", "WATCH for Confirmation") with
+        {
+            TargetPrice = 99m,
+        });
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "EXIT.TO");
+
+        Assert.Equal("Risk Plan", row.TargetTechnicalLevel?.Source);
+        Assert.Equal(16.25m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal("WAIT", row.DecisionStatus);
+        Assert.Equal("EXIT remains active", row.ShortNextCondition);
+        Assert.Equal(14.15m, row.Details.SavedRisk.Single().PlannedStop);
+        Assert.Equal(99m, row.ManualPlans!.Single().TargetPrice);
+        Assert.Contains(row.Details.ReasonsFor!, reason => reason.Contains("Active Sell Trigger"));
+        Assert.DoesNotContain(row.Details.ReasonsFor!, reason => reason.Contains("evaluated on"));
+    }
+
+    [Fact]
+    public async Task ConflictingSwingRiskTargets_MakeTargetUnavailable_WithExplicitGap()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Swing.Rows.Add(RiskRow("EXIT.TO", 14.15m, 16.25m));
+        harness.Swing.Rows.Add(RiskRow("EXIT.TO", 14.15m, 16.75m) with
+        {
+            Account = "SECOND_ACCOUNT",
+        });
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "EXIT.TO");
+
+        Assert.Null(row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal("Risk Plan", row.TargetTechnicalLevel?.Source);
+        Assert.Contains(row.Details.ExecutionGaps!, gap =>
+            gap.Contains("MultipleRiskPlanTargets", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AvgoExit_KeepsAuthoritativeActionWhileWaitIsMonitoringOnly()
+    {
+        var resistance = new TradingDecisionTechnicalLevelDto(
+            "avgo-resistance", "ResistanceTarget", "VerifiedStructural", "Resistance",
+            15.23m, 15.23m, 15.23m, "CAD", "AVGO.TO", "ListingComparable",
+            0.16m, 1.06m, null, 0.45m, true, null, "Current Decision Level",
+            "pm029-technical", new DateOnly(2026, 12, 24), DateTime.UtcNow, 1m, [],
+            "Review resistance; it is not an automatic exit.");
+
+        var selected = TradingDecisionLevelSelectionPolicy.SelectResistance([resistance]);
+        var condition = TradingDecisionLevelSelectionPolicy.ShortNextCondition(
+            "WAIT", null, "Exit", false, "CAD", "EXIT / TAKE PROFIT");
+
+        Assert.Same(resistance, selected);
+        Assert.Equal("EXIT remains active", condition);
+        Assert.Equal("WAIT", TradingDecisionLevelSelectionPolicy.InitialStatus(
+            "Exit", false, false, "Current", null));
+    }
+
+    private static AppDbContext Db()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        return new AppDbContext(options);
+    }
+
+    private static (
+        TradingDecisionsService Service,
+        FakeOpportunityService Opportunities,
+        FakeMarketDataProvider Market,
+        FakeTradingDecisionPlanService Plans,
+        FakeOpenDecisionsService Open,
+        FakeSwingTradingService Swing) Create(AppDbContext db)
+    {
+        var open = new FakeOpenDecisionsService();
+        var opportunities = new FakeOpportunityService();
+        var market = new FakeMarketDataProvider();
+        var plans = new FakeTradingDecisionPlanService();
+        var swing = new FakeSwingTradingService();
+        var service = new TradingDecisionsService(
+            open,
+            opportunities,
+            new FakePortfolioSnapshotService(),
+            new FakeWatchlistSnapshotService(),
+            swing,
+            plans,
+            new FakeTechnicalEvidenceService(),
+            market,
+            db,
+            NullLogger<TradingDecisionsService>.Instance);
+        return (service, opportunities, market, plans, open, swing);
+    }
+
+    private static TradingDecisionPlanDto ManualPlan(
+        long id, string symbol, string role, string intent, string action) =>
+        new(
+            id, symbol, $"{symbol} Company", role, intent, action, null, null, null, "CAD",
+            null, null, "Review existing evidence.", null, false, true, null, null, symbol, "CA", "CAD",
+            TradingDecisionIdentityStatuses.Verified, null, 20m, 1m, "CAD", "CLOSED",
+            DateTime.UtcNow.AddHours(-1), DateTime.UtcNow.AddHours(-2), DateTime.UtcNow.AddDays(-2),
+            DateTime.UtcNow.AddHours(-1), null, null, "version");
+
+    private static OpenDecisionDto Decision(long id, string symbol, string action, string bucket) =>
+        new(
+            id, symbol, "Holding", "Swing", action, action, bucket, bucket == "RiskReview" ? "Urgent" : "Normal",
+            "Authoritative reason", "Signal Tracker / EOD", "2026-12-24", DateTime.UtcNow.AddHours(-1),
+            false, "Active", "Pending", 20m, "Live", "CurrentValid", 0, false, ["ACTION_REASON"], DateTime.UtcNow.AddHours(-2));
+
+    private static SwingTradeRowDto RiskRow(string symbol, decimal stop, decimal target) =>
+        new(
+            $"test|TFSA|{symbol}", symbol, $"{symbol} Company", "TFSA", 1, [1],
+            "App Signal", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-1), 10,
+            "Persisted", null, 100m, 100m, false, 20m, "CAD", "Listing",
+            20m, DateTime.UtcNow, DateOnly.FromDateTime(DateTime.UtcNow), "Stored", "Fixture", 2000m, 0m, 0m,
+            stop, target, "Fixed", false, null, null, null, null, [], null, "Unknown", "Advisory", [],
+            "Normal", 4, false, null, null, "PlannedStop", null, "Clear");
+
+    private sealed class FakeOpenDecisionsService : IOpenDecisionsService
+    {
+        public string? BuyContextJson { get; set; }
+        public string? ExitContextJson { get; set; }
+        public string ExitAction { get; set; } = "ExitAction";
+
+        public Task<OpenDecisionsResponse> GetAsync(string userId, string? filter, CancellationToken ct = default) =>
+            Task.FromResult(new OpenDecisionsResponse(
+                new ActionSummaryDto(1, 0, 1, 2, DateTime.UtcNow, DateTime.UtcNow),
+                [
+                    Decision(1, "EXIT.TO", ExitAction, nameof(DecisionBucket.RiskReview)) with
+                    {
+                        TechnicalContextJson = ExitContextJson,
+                    },
+                    Decision(2, "BUY.TO", "BuyAction", nameof(DecisionBucket.EntryAdd)) with
+                    {
+                        TechnicalContextJson = BuyContextJson,
+                    },
+                ],
+                new ValidationStatusDto("Validated", DateTime.UtcNow, DateTime.UtcNow, 0)));
+    }
+
+    private sealed class FakeOpportunityService : IOpportunityService
+    {
+        public int SnapshotId { get; set; } = 42;
+        public int RefreshCalls { get; private set; }
+        public bool SelfMappingUsesUnderlying { get; set; }
+        public decimal CurrentPrice { get; set; } = 20m;
+        public string Currency { get; set; } = "CAD";
+        public decimal? Target { get; set; } = 24m;
+        public decimal? CredibleTarget { get; set; } = 22m;
+
+        public Task<OpportunitySnapshotDto> GetLatestAsync(string userId, CancellationToken ct = default) =>
+            Task.FromResult(Snapshot());
+
+        public Task<OpportunitySnapshotDto> RefreshAsync(string userId, CancellationToken ct = default)
+        {
+            RefreshCalls++;
+            return Task.FromResult(Snapshot());
+        }
+
+        public Task<IReadOnlyList<OpportunityScanHistoryDto>> GetHistoryAsync(string userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<OpportunityScanHistoryDto>>([]);
+
+        public Task<OpportunityDetailDto?> GetDetailAsync(string userId, string symbol, int? snapshotId, CancellationToken ct = default) =>
+            Task.FromResult<OpportunityDetailDto?>(null);
+
+        private OpportunitySnapshotDto Snapshot() =>
+            new(
+                SnapshotId, "test", "synthetic", DateTime.UtcNow, DateTime.UtcNow,
+                TradingCalendar.TorontoDate(DateTime.UtcNow), "Succeeded", null, null,
+                new OpportunityUniverseCountsDto(1, 1, 1, 3), false, false, false,
+                [OpportunityRow("EXIT.TO", "Avoid"), OpportunityRow("BUY.TO", "ENTRY CANDIDATE"),
+                    OpportunityRow("CAT.TO", "BUY WATCH"), OpportunityRow("AVGO", "WATCH")]);
+
+        private OpportunityRowDto OpportunityRow(string symbol, string candidateAction)
+        {
+            var score = new OpportunityScoreSummaryDto(72, 100m, "Verified", "Attractive", []);
+            var candidate = new OpportunityCandidateDto(
+                "Swing", candidateAction, candidateAction, candidateAction == "BUY WATCH" ? "Advisory" : "Entry",
+                "ma-confirmed-buy", candidateAction != "BUY WATCH", "CurrentValid", "Fresh", "Candidate reason",
+                ["CANDIDATE_REASON"], new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5));
+            return new OpportunityRowDto(
+                symbol, $"{symbol} Company", symbol, SelfMappingUsesUnderlying,
+                symbol == "AVGO" ? "NYSE" : "TSX", symbol == "AVGO" ? "USD" : Currency, ["Fixture"],
+                symbol == "EXIT.TO", [], ["Swing"],
+                "Swing", "Technology", "Software", "Fixture", score, score,
+                new OpportunitySectorHeatDto(1m, 2m, 3m, 2m, "Matched", "Positive", 1, "TEST"),
+                new OpportunitySetupDto(
+                    "ValidCandidate", 20m, 18m, symbol == "AVGO" ? null : Target, "Resistance", 2m, 10m, 20m, 10m,
+                    symbol == "AVGO" ? "USD" : Currency, []),
+                new OpportunityRiskDto("Low", 10m, 2m, false, "Risk to stop"),
+                new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5),
+                new OpportunityFinalActionDto("None", null, null, null, null, false, null, null, null, 0, []),
+                new OpportunityIndicatorsDto(
+                    symbol == "AVGO" ? 397.86m : CurrentPrice,
+                    1m, 28m, 25m, 0.2m, 19m, 18m, 17m, 1m, 1.2m, 25m, 12m, 18m,
+                    "Bull Turn", "Bullish", "Neutral", "None", 1m, 2m),
+                new OpportunityFreshnessDto(
+                    TradingCalendar.TorontoDate(DateTime.UtcNow), TradingCalendar.TorontoDate(DateTime.UtcNow),
+                    DateTime.UtcNow.AddHours(-1), false, null, null),
+                "Ok",
+                SetupQuality: new SetupQualityResult(
+                    "Poor", SetupQualityCalculator.PolicyVersion, true,
+                    symbol == "AVGO" ? "USD" : "CAD", 20m, null, symbol == "AVGO" ? 378.66m : 18m,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow).AddDays(-3), 1m, CredibleTarget, "Resistance",
+                    symbol == "AVGO" ? null : CredibleTarget,
+                    symbol == "AVGO" ? 403m : 22m,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow).AddDays(-10), 2m, 1m,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow.AddHours(-1),
+                    ["NoValidStop", "StopOutsideVolatilityBand"]),
+                CandidateActions: new OpportunityCandidateActionsDto(candidate, candidate with { Role = "Strategic" }));
+        }
+    }
+
+    private sealed class FakePortfolioSnapshotService : IPortfolioSnapshotService
+    {
+        public Task<IReadOnlyList<PortfolioSummaryDto>?> GetLatestAsync(string userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<PortfolioSummaryDto>?>([]);
+        public Task SaveAsync(string userId, IReadOnlyList<PortfolioSummaryDto> data, CancellationToken ct = default) => Task.CompletedTask;
+        public Task PatchHoldingRoleAsync(string userId, int itemId, string holdingRole, CancellationToken ct = default) => Task.CompletedTask;
+        public Task PatchFinalActionsAsync(string userId, IReadOnlyList<FinalActionSyncItem> items, CancellationToken ct = default) => Task.CompletedTask;
+        public Task UpsertItemsAsync(string userId, IReadOnlyList<PortfolioItemDto> items, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RemoveItemAsync(string userId, int itemId, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeWatchlistSnapshotService : IWatchlistSnapshotService
+    {
+        public Task<IReadOnlyList<WatchlistSummaryDto>?> GetLatestAsync(string userId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<WatchlistSummaryDto>?>([]);
+        public Task SaveAsync(string userId, IReadOnlyList<WatchlistSummaryDto> data, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeSwingTradingService : ISwingTradingService
+    {
+        public List<SwingTradeRowDto> Rows { get; } = [];
+
+        public Task<OpenTradesResponse> GetOpenTradesAsync(CancellationToken ct = default) =>
+            Task.FromResult(new OpenTradesResponse(
+                new OpenTradesSummaryDto(Rows.Count, 0, [], DateTime.UtcNow, false, false), Rows, 2m, "test"));
+        public Task<IReadOnlyList<JournalRowDto>> GetJournalAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<JournalRowDto>>([]);
+    }
+
+    private sealed class FakeTradingDecisionPlanService : ITradingDecisionPlanService
+    {
+        public List<TradingDecisionPlanDto> Items { get; } = [];
+        public Task<IReadOnlyList<TradingDecisionPlanDto>> GetActiveAsync(string userId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TradingDecisionPlanDto>>(Items);
+        public Task<IReadOnlyList<TradingDecisionPlanDto>> GetArchivedAsync(string userId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TradingDecisionPlanDto>>([]);
+        public Task<TradingDecisionPlanDto> CreateAsync(string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<TradingDecisionPlanDto> UpdateAsync(string userId, long id, UpdateTradingDecisionPlanRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task ArchiveAsync(string userId, long id, ArchiveTradingDecisionPlanRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<TradingDecisionPlanDto> RestoreAsync(string userId, long id, RestoreTradingDecisionPlanRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<SeedTradingDecisionPlansResult> ReconcileApprovedAsync(string userId, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task UpdateQuoteSnapshotsAsync(
+            string userId, IReadOnlyDictionary<string, StockQuote> quotes, DateTime fetchedAtUtc, CancellationToken ct) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class FakeTechnicalEvidenceService : ITradingDecisionTechnicalEvidenceService
+    {
+        public Task<IReadOnlyDictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>> GetLatestAsync(
+            string userId, IReadOnlyCollection<string> symbols, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>>(
+                new Dictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>(StringComparer.OrdinalIgnoreCase));
+        public Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildAsync(
+            string userId, IReadOnlyCollection<string> symbols, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeMarketDataProvider : IMarketDataProvider
+    {
+        public int BatchCalls { get; private set; }
+        public Task<Dictionary<string, StockQuote>> GetBatchQuotesAsync(IEnumerable<string> symbols, CancellationToken ct = default)
+        {
+            BatchCalls++;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return Task.FromResult(symbols.ToDictionary(
+                symbol => symbol,
+                symbol => new StockQuote
+                {
+                    Symbol = symbol, CurrentPrice = 20.5m, ChangePercent = 1.25m, Currency = "CAD",
+                    MarketState = "REGULAR", Timestamp = now, SourcePriceTimestamp = now,
+                },
+                StringComparer.OrdinalIgnoreCase));
+        }
+        public Task<StockQuote?> GetQuoteAsync(string symbol, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MarketDailyClose>?> GetDailyClosesAsync(string symbol, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<(string sector, string industry)> GetSectorAsync(string symbol, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SymbolSearchResult>> SearchSymbolAsync(string query, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Dictionary<string, decimal>> GetAnalystTargetsAsync(IEnumerable<string> symbols, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<FundamentalsSnapshot?> GetFundamentalsAsync(string symbol, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Dictionary<string, DateTime>> GetEarningsDatesAsync(IEnumerable<string> symbols, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Dictionary<string, decimal>> GetHistoricalClosingPricesAsync(string dateStr, IEnumerable<string> symbols, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+}

@@ -15,7 +15,17 @@ public static class SwingAlertRunOutcomes
     public const string Failed = "Failed";
 }
 
-public sealed record SwingAlertRunResult(string Outcome, string? Status, int PositionsMonitored, int UsableQuotes, int AlertsRaised, int DeliveryFailures);
+public sealed record SwingAlertRunResult(
+    string Outcome,
+    string? Status,
+    int PositionsMonitored,
+    int UsableQuotes,
+    int AlertsRaised,
+    int DeliveryFailures,
+    int Pm009SymbolsMonitored = 0,
+    int Pm009UsableQuotes = 0,
+    int Pm009EventsCreated = 0,
+    int Pm009DeliveriesCreated = 0);
 
 public interface ISwingAlertCheckRunner
 {
@@ -34,7 +44,10 @@ public sealed class SwingAlertCheckRunner(
     IAutomationRunNotificationService operationalNotifications,
     IConfiguration config,
     TimeProvider clock,
-    ILogger<SwingAlertCheckRunner> logger) : ISwingAlertCheckRunner
+    ILogger<SwingAlertCheckRunner> logger,
+    IMarketDataProvider? marketData = null,
+    ITradingDecisionMonitorService? tradingDecisions = null,
+    TradingDecisionMonitorOptions? monitorOptions = null) : ISwingAlertCheckRunner
 {
     public const string EnabledConfigKey = "SwingAlerts:Enabled";
     public const int ConsecutiveDegradedBeforeWarning = 3;
@@ -54,10 +67,17 @@ public sealed class SwingAlertCheckRunner(
 
     public async Task<SwingAlertRunResult> RunIntradayAsync(CancellationToken ct = default)
     {
-        if (!Enabled) return new(SwingAlertRunOutcomes.Disabled, null, 0, 0, 0, 0);
+        var monitorEnabled = tradingDecisions is not null && monitorOptions?.Enabled == true;
+        if (!Enabled && !monitorEnabled)
+            return new(SwingAlertRunOutcomes.Disabled, null, 0, 0, 0, 0);
 
         var (et, tradingDate) = EasternNow();
-        if (!MarketHoursGate.IsMarketHours(et) || !await sessionGuard.IsTodayATradingDayAsync(ct))
+        var sessionDate = DateOnly.FromDateTime(et);
+        var anyRelevantExchangeOpen = TradingCalendar.IsTradingDay(sessionDate, MarketExchange.Tsx)
+            || TradingCalendar.IsTradingDay(sessionDate, MarketExchange.Nyse);
+        if (!MarketHoursGate.IsMarketHours(et)
+            || (monitorEnabled ? !anyRelevantExchangeOpen
+                : !await sessionGuard.IsTodayATradingDayAsync(ct)))
             return new(SwingAlertRunOutcomes.NotTradingSession, null, 0, 0, 0, 0);
 
         if (!await RunLock.WaitAsync(0, ct)) return new(SwingAlertRunOutcomes.AlreadyRunning, null, 0, 0, 0, 0);
@@ -72,15 +92,68 @@ public sealed class SwingAlertCheckRunner(
 
             try
             {
-                var r = await alerts.RunIntradayAsync(owner, ct);
+                SwingAlertCheckResult r;
+                TradingDecisionMonitorRunResult? monitorResult = null;
+                if (marketData is not null && monitorEnabled)
+                {
+                    var swingSymbols = Enabled
+                        ? await alerts.GetMonitoredSymbolsAsync(owner, ct)
+                        : [];
+                    var monitorTargets = await tradingDecisions!.GetTargetsAsync(owner, ct);
+                    var symbols = swingSymbols
+                        .Concat(monitorTargets.Select(t => t.Symbol))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    Dictionary<string, StockQuote> quotes;
+                    try
+                    {
+                        quotes = await marketData.GetBatchQuotesAsync(symbols, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger.LogWarning(ex, "[IntradayMonitor] Shared quote acquisition failed.");
+                        quotes = new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase);
+                    }
+                    r = Enabled
+                        ? await alerts.RunIntradayAsync(owner, quotes, ct)
+                        : new(0, 0, 0, 0, []);
+                    monitorResult = await tradingDecisions.RunIntradayAsync(owner, quotes, ct);
+                }
+                else
+                {
+                    r = Enabled
+                        ? await alerts.RunIntradayAsync(owner, ct)
+                        : new(0, 0, 0, 0, []);
+                }
+
                 var parts = new List<string>();
                 if (r.Unusable.Count > 0) parts.Add(string.Join("; ", r.Unusable));
                 if (r.QuoteAges is { Count: > 0 }) parts.Add("quote age: " + string.Join(", ", r.QuoteAges));
+                if (monitorResult is { Warnings.Count: > 0 })
+                    parts.Add("PM-009: " + string.Join("; ", monitorResult.Warnings));
                 var detail = parts.Count == 0 ? null : string.Join(" | ", parts);
-                var status = r.DeliveryFailures > 0 && r.Status == SwingCheckStatuses.Healthy ? SwingCheckStatuses.Degraded : r.Status;
+                var status = monitorResult is not null
+                    && (monitorResult.SymbolsRequested > monitorResult.UsableQuotes
+                        || monitorResult.Warnings.Count > 0)
+                    ? (r.Status == SwingCheckStatuses.Healthy || !Enabled
+                        ? SwingCheckStatuses.Degraded
+                        : r.Status)
+                    : r.DeliveryFailures > 0 && r.Status == SwingCheckStatuses.Healthy
+                        ? SwingCheckStatuses.Degraded
+                        : r.Status;
+                if (!Enabled && monitorEnabled)
+                    status = monitorResult!.UsableQuotes == 0 && monitorResult.SymbolsRequested > 0
+                        ? SwingCheckStatuses.QuotesUnavailable
+                        : monitorResult.Warnings.Count == 0
+                            ? SwingCheckStatuses.Healthy
+                            : SwingCheckStatuses.Degraded;
                 await RecordAsync(tradingDate, status, r.PositionsMonitored, r.UsableQuotes, r.AlertsRaised, r.DeliveryFailures, detail, ct);
                 await WarnIfSustainedAsync(tradingDate, r, ct);
-                return new(SwingAlertRunOutcomes.Completed, status, r.PositionsMonitored, r.UsableQuotes, r.AlertsRaised, r.DeliveryFailures);
+                return new(
+                    SwingAlertRunOutcomes.Completed, status, r.PositionsMonitored, r.UsableQuotes,
+                    r.AlertsRaised, r.DeliveryFailures,
+                    monitorResult?.SymbolsRequested ?? 0, monitorResult?.UsableQuotes ?? 0,
+                    monitorResult?.EventsCreated ?? 0, monitorResult?.DeliveriesCreated ?? 0);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

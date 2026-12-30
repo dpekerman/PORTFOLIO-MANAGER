@@ -12,6 +12,8 @@ import {
   DatabaseBackupResultDto,
   MissedDataRecoveryResultDto,
   UpdateAutomationSettingsRequest,
+  TradingDecisionMonitorSettingsDto,
+  UpdateTradingDecisionMonitorSettingsRequest,
 } from '../models/portfolio.models';
 
 /** HTTP transport only, zero state — see AutomationStore for signals/polling. */
@@ -34,6 +36,25 @@ export class AutomationApiService {
 
   updateSettings(request: UpdateAutomationSettingsRequest): Observable<AutomationSettingsDto> {
     return this.withTimeout(this.http.put<AutomationSettingsDto>(`${this.base}/settings`, request));
+  }
+
+  getTradingDecisionMonitorSettings(): Observable<TradingDecisionMonitorSettingsDto> {
+    return this.withTimeout(
+      this.http.get<TradingDecisionMonitorSettingsDto>(
+        `${this.base}/trading-decision-monitor-settings`,
+      ),
+    );
+  }
+
+  updateTradingDecisionMonitorSettings(
+    request: UpdateTradingDecisionMonitorSettingsRequest,
+  ): Observable<TradingDecisionMonitorSettingsDto> {
+    return this.withTimeout(
+      this.http.put<TradingDecisionMonitorSettingsDto>(
+        `${this.base}/trading-decision-monitor-settings`,
+        request,
+      ),
+    );
   }
 
   getLastRun(): Observable<AutomationRunLogDto> {

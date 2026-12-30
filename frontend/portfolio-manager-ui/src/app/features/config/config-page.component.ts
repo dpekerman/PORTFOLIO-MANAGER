@@ -22,6 +22,7 @@ import { OpportunitiesScheduleCardComponent } from './tabs/opportunities/opportu
 import { ScannerTabComponent } from './tabs/scanner/scanner-tab.component';
 import { SectorsTabComponent } from './tabs/sectors/sectors-tab.component';
 import { SignalsAuditTabComponent } from './tabs/signals-audit/signals-audit-tab.component';
+import { TradingDecisionsConfigTabComponent } from './tabs/trading-decisions/trading-decisions-config-tab.component';
 import { UsersTabComponent } from './tabs/users/users-tab.component';
 import { ValueScreenerTabComponent } from './tabs/value-screener/value-screener-tab.component';
 
@@ -57,6 +58,7 @@ import { ValueScreenerTabComponent } from './tabs/value-screener/value-screener-
     ScannerTabComponent,
     SectorsTabComponent,
     SignalsAuditTabComponent,
+    TradingDecisionsConfigTabComponent,
     UsersTabComponent,
     ValueScreenerTabComponent,
   ],

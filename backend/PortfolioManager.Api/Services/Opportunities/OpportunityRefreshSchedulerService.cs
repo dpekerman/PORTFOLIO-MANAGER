@@ -34,22 +34,29 @@ public sealed class OpportunityRefreshSchedulerService(
         if (!cfg.Enabled || !TimeOnly.TryParseExact(cfg.TimeEt, "HH:mm", out var at)) return false;
         var nowEt = TradingCalendar.TorontoNow(utcNow);
         var today = DateOnly.FromDateTime(nowEt);
-        // The PC may have been asleep at the scheduled time: catch up the latest completed session as soon as it is seen missed.
-        var completed = TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx);
-        if (completed < today && cfg.Days.Contains(completed.DayOfWeek) && DateOnly.TryParseExact(cfg.LastRunDateEt, "yyyy-MM-dd", out var lastRun) && lastRun < completed)
-            return true;
-        if (!cfg.Days.Contains(today.DayOfWeek) || !TradingCalendar.IsTradingDay(today, MarketExchange.Tsx)) return false;
+        var required = RequiredSessions(utcNow);
+        var completed = cfg.LastCompletedSessions(utcNow);
+        var hasHistory = cfg.HasCompletedSessionHistory;
+        if (hasHistory && required.Nyse <= completed.Nyse && required.Tsx <= completed.Tsx) return false;
+
+        // The PC may have been asleep at the scheduled time: catch up as soon as a configured
+        // market session newer than the last completed analysis is observed.
+        var missedNyse = hasHistory && required.Nyse < today && cfg.Days.Contains(required.Nyse.DayOfWeek);
+        var missedTsx = hasHistory && required.Tsx < today && cfg.Days.Contains(required.Tsx.DayOfWeek);
+        if (missedNyse || missedTsx) return true;
+        if (!cfg.Days.Contains(today.DayOfWeek)) return false;
         if (TimeOnly.FromDateTime(nowEt) < at) return false;
-        if (cfg.LastRunDateEt == today.ToString("yyyy-MM-dd")) return false;
-        return TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx) == today;
+        return required.Nyse == today || required.Tsx == today;
     }
 
     private async Task RunIfDueAsync(DateTime utcNow, CancellationToken ct)
     {
         if (!IsDue(config, utcNow)) return;
-        // Recorded as the session being scanned, so a catch-up of an earlier session never blocks today's run.
-        var dateEt = TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx).ToString("yyyy-MM-dd");
-        logger.LogInformation("[OpportunityScheduler] Scheduled Trading Opportunities refresh firing for {Date}.", dateEt);
+        var required = RequiredSessions(utcNow);
+        var dateEt = Max(required.Nyse, required.Tsx).ToString("yyyy-MM-dd");
+        logger.LogInformation(
+            "[OpportunityScheduler] Scheduled Trading Opportunities refresh firing for NYSE {NyseDate} / TSX {TsxDate}.",
+            required.Nyse, required.Tsx);
 
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -63,7 +70,7 @@ public sealed class OpportunityRefreshSchedulerService(
         }
         if (userIds.Count == 0)
         {
-            config.RecordRun(dateEt, "Failed", "No user to refresh opportunities for.");
+            config.RecordRun(dateEt, required.Nyse, required.Tsx, "Failed", "No user to refresh opportunities for.");
             return;
         }
 
@@ -83,7 +90,14 @@ public sealed class OpportunityRefreshSchedulerService(
                 return;
             }
         }
-        config.RecordRun(dateEt, failures.Count == 0 ? "Succeeded" : "Failed", failures.FirstOrDefault());
+        config.RecordRun(dateEt, required.Nyse, required.Tsx,
+            failures.Count == 0 ? "Succeeded" : "Failed", failures.FirstOrDefault());
         logger.LogInformation("[OpportunityScheduler] Scheduled refresh finished: {Status}.", failures.Count == 0 ? "Succeeded" : "Failed");
     }
+
+    internal static (DateOnly Nyse, DateOnly Tsx) RequiredSessions(DateTime utcNow) => (
+        TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Nyse),
+        TradingCalendar.LastCompletedSession(utcNow, MarketExchange.Tsx));
+
+    private static DateOnly Max(DateOnly left, DateOnly right) => left >= right ? left : right;
 }

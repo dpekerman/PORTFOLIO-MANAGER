@@ -124,6 +124,17 @@ const CASES: CardTableCase[] = [
     desktopMinHeaders: 9,
     hasSecondaryFields: true,
   },
+  {
+    name: 'trading decisions table',
+    path: '/trading-decisions',
+    landmark: (p) => p.getByRole('heading', { level: 1, name: /Trading Decisions/ }),
+    table: (p) => p.getByTestId('trading-decisions-table'),
+    sortLabel: 'Sort Trading Decisions by',
+    sortOption: 'Action',
+    cellLabel: 'Action',
+    desktopMinHeaders: 6,
+    hasSecondaryFields: true,
+  },
 ];
 
 for (const c of CASES) {

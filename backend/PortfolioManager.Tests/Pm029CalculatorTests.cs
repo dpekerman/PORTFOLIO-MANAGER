@@ -121,6 +121,50 @@ public class Pm029CalculatorTests
         Assert.Equal(expected, OpportunityService.ResolveInstrumentType(scan, listingType));
     }
 
+    [Theory]
+    [InlineData("AVGO.TO", "Broadcom Inc.")]
+    [InlineData("FTNT.TO", "Fortinet, Inc.")]
+    [InlineData("KKR.TO", "KKR & Co. Inc.")]
+    [InlineData("PYPL.TO", "PayPal Holdings, Inc.")]
+    public void CdrLikeCanadianListing_OverridesVendorEtfClassification(
+        string symbol, string company)
+    {
+        var scan = Scan(s =>
+        {
+            s.Symbol = symbol;
+            s.CompanyName = company;
+            s.UsesUnderlyingSecurity = false;
+            s.InstrumentType = "ETF";
+        });
+
+        var resolved = OpportunityService.ResolveInstrumentType(scan, "ETF");
+        Assert.Equal("CDR", resolved);
+        Assert.NotEqual(
+            ScoreStatus.NotEvaluated,
+            OpportunityScoringEngine.ScoreSwing(Input(scan) with { InstrumentType = resolved }).Status);
+    }
+
+    [Theory]
+    [InlineData("BTCC.TO", "Purpose Bitcoin ETF Currency Hedged Units")]
+    [InlineData("HUN.TO", "Global X Natural Gas ETF")]
+    [InlineData("TDOC.TO", "TD Global Healthcare Leaders Index ETF")]
+    [InlineData("XGD.TO", "iShares S&P/TSX Global Gold Index ETF")]
+    public void RealCanadianEtf_RemainsEtf(string symbol, string company)
+    {
+        var scan = Scan(s =>
+        {
+            s.Symbol = symbol;
+            s.CompanyName = company;
+            s.UsesUnderlyingSecurity = false;
+            s.InstrumentType = "ETF";
+        });
+
+        Assert.Equal("ETF", OpportunityService.ResolveInstrumentType(scan, "ETF"));
+        Assert.Equal(
+            ScoreStatus.NotEvaluated,
+            OpportunityScoringEngine.ScoreSwing(Input(scan) with { InstrumentType = "ETF" }).Status);
+    }
+
     [Fact]
     public void UnknownInstrumentAndAnEtfUnderlyingDoNotMisclassifyTheListing()
     {

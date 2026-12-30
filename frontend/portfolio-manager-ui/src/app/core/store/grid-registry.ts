@@ -93,6 +93,26 @@ export function resolveHandsetKeys(
 
 export const GRID_REGISTRY: GridDef[] = [
   {
+    id: 'trading-decisions',
+    label: 'Trading Decisions',
+    page: 'Trading Decisions',
+    pageIcon: 'trending_up',
+    respectDefaultHiddenWhenUnsaved: true,
+    columns: [
+      { key: 'symbol', label: 'Ticker', required: true, priority: 'primary' },
+      { key: 'appAction', label: 'Action', priority: 'primary' },
+      { key: 'price', label: 'Price', priority: 'primary' },
+      { key: 'trigger', label: 'Trigger', priority: 'primary' },
+      { key: 'resistance', label: 'Resistance' },
+      { key: 'target', label: 'Target' },
+      { key: 'status', label: 'Status', priority: 'primary' },
+      { key: 'nextCondition', label: 'Next Condition', priority: 'primary' },
+      { key: 'myPlan', label: 'My Plan', priority: 'primary' },
+      { key: 'actions', label: 'Review', pinned: true },
+      { key: 'colConfig', label: '', pinned: true },
+    ],
+  },
+  {
     id: 'portfolio-stocks',
     label: 'Stocks',
     page: 'Portfolio',

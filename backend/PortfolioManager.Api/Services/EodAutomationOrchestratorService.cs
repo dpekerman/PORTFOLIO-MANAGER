@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
+using PortfolioManager.Api.Services.FinalAction;
 
 namespace PortfolioManager.Api.Services;
 
@@ -42,7 +43,8 @@ public sealed class EodAutomationOrchestratorService(
     PortfolioManager.Api.Services.FinalAction.IFinalActionService finalActions,
     ILogger<EodAutomationOrchestratorService> logger,
     IRsiDivergenceShadowRunner? divergenceShadow = null,
-    IRsiDivergenceEventProducer? divergencePublisher = null) : IEodAutomationOrchestratorService
+    IRsiDivergenceEventProducer? divergencePublisher = null,
+    ITradingDecisionMonitorService? tradingDecisionMonitor = null) : IEodAutomationOrchestratorService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan SnapshotWindowStart = new(16, 30, 0); // matches PortfolioValueEodBackgroundService
@@ -280,6 +282,8 @@ public sealed class EodAutomationOrchestratorService(
             if (!complete)
                 logger.LogWarning("[EodAutomation] Evaluation incomplete (refresh {Refresh}, RSI {Rsi}); existing recommendations are preserved, none will be closed.",
                     log.RefreshStatus, log.RsiStatus);
+            await RunTradingDecisionConfirmationStepAsync(
+                tradingDecisionMonitor, ownerId, snapshot, complete, logger, ct);
             var outcome = await new SignalCaptureCoordinator(signalsAudit, technicalEvents, db, logger).RunAsync(ownerId, snapshot,
                 new CaptureOptions(IsEodPass: true, EvaluationComplete: complete, RunStartedUtc: log.ActualStartUtc), ct);
             if (outcome.Failed)
@@ -333,6 +337,27 @@ public sealed class EodAutomationOrchestratorService(
         {
             logger.LogWarning(ex, "[RsiDivergenceShadow] Shadow step failed; the EOD run is unaffected.");
             return ShadowRunSummary.Skipped("Failed");
+        }
+    }
+
+    internal static async Task<int> RunTradingDecisionConfirmationStepAsync(
+        ITradingDecisionMonitorService? monitor, string ownerId, FinalActionSnapshotDto snapshot,
+        bool evaluationComplete, ILogger logger, CancellationToken ct)
+    {
+        if (monitor is null || !evaluationComplete)
+            return 0;
+        try
+        {
+            var count = await monitor.ProcessEodConfirmationAsync(ownerId, snapshot, ct);
+            logger.LogInformation(
+                "[EodAutomation] PM-009 authoritative confirmation step created {Count} event(s).", count);
+            return count;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex,
+                "[EodAutomation] PM-009 authoritative confirmation failed; the completed EOD evaluation continues.");
+            return 0;
         }
     }
 

@@ -1,0 +1,204 @@
+<section class="decision-details" aria-labelledby="decision-detail-title">
+  <header class="details-header">
+    <div>
+      <span class="eyebrow">Selected decision · {{ provenanceLabel(row().actionProvenance) }}</span>
+      <h2 id="decision-detail-title">{{ row().symbol }} — {{ row().appAction }}</h2>
+      <span class="source">
+        {{ row().companyName }} · {{ row().role ?? 'Non-Swing' }} ·
+        {{ row().quote.currency ?? 'Currency unknown' }}
+        @if (row().usesUnderlying && row().analysisSymbol) { · via {{ row().analysisSymbol }} }
+      </span>
+      <span class="source">Source: {{ row().details.evidenceSource ?? row().source }}</span>
+      @if (row().details.actionReason && isProvenance(row().details.actionReason)) {
+        <span class="source">Rule provenance: {{ row().details.actionReason }}</span>
+      }
+    </div>
+    <button mat-stroked-button type="button" (click)="closed.emit()">
+      <mat-icon>expand_less</mat-icon>
+      Hide Details
+    </button>
+  </header>
+
+  <div class="details-grid">
+    <article class="detail-card for">
+      <h3><mat-icon>check_circle</mat-icon> Reasons FOR</h3>
+      @if (
+        row().details.reasonsFor?.length ||
+        (row().details.actionReason && !isProvenance(row().details.actionReason!)) ||
+        row().details.candidateReason
+      ) {
+        <ul>
+          @for (reason of row().details.reasonsFor ?? []; track reason) {
+            <li>{{ reason }}</li>
+          }
+          @if (row().details.actionReason && !isProvenance(row().details.actionReason)) {
+            <li>{{ row().details.actionReason }}</li>
+          }
+          @if (row().details.candidateReason && row().details.candidateReason !== row().details.actionReason) {
+            <li>{{ row().details.candidateReason }}</li>
+          }
+        </ul>
+      } @else {
+        <p class="muted">No explanatory reason was supplied by the source.</p>
+      }
+    </article>
+
+    <article class="detail-card against">
+      <h3><mat-icon>warning</mat-icon> Reasons AGAINST</h3>
+      @if (row().details.reasonsAgainst?.length || row().details.evidenceReasonCodes.length) {
+        <ul>
+          @for (reason of row().details.reasonsAgainst ?? row().details.evidenceReasonCodes; track reason) {
+            <li>{{ reason }}</li>
+          }
+        </ul>
+      } @else {
+        <p class="muted">No negative evidence reason was supplied.</p>
+      }
+    </article>
+
+    <article class="detail-card gaps">
+      <h3><mat-icon>data_alert</mat-icon> Execution gaps</h3>
+      @if (row().details.executionGaps?.length) {
+        <ul>
+          @for (gap of row().details.executionGaps ?? []; track gap) {
+            <li>{{ gap }}</li>
+          }
+        </ul>
+      } @else {
+        <p class="muted">No unresolved execution gap was supplied.</p>
+      }
+    </article>
+
+    <article class="detail-card levels">
+      <h3><mat-icon>analytics</mat-icon> Technical Watch Levels</h3>
+      <p class="evidence-note">{{ technicalLabel(row()) }}</p>
+      @if (row().technicalLevels?.length) {
+        <div class="technical-levels">
+          @for (level of displayLevels(row()); track level.levelKey) {
+            <article>
+              <div class="technical-title">
+                  <span class="level-kind">{{ evidenceType(level.kind) }}</span>
+                <span
+                  class="classification"
+                  [class.verified]="level.classification === 'VerifiedStructural'"
+                  [class.captured]="level.classification === 'CapturedThesis'"
+                  [class.risk-plan]="level.classification === 'RiskPlan'"
+                  [class.provisional]="level.classification === 'ProvisionalHypothesis'"
+                  [class.personal]="level.classification === 'UserEnteredPersonal'"
+                >{{ classificationLabel(level.classification) }}</span>
+              </div>
+              <strong>{{ level.label }}</strong>
+              <span class="technical-price">
+                @if (level.lowerPrice !== null && level.upperPrice !== null && level.lowerPrice !== level.upperPrice) {
+                  {{ money(level.lowerPrice, level.currency) }} – {{ money(level.upperPrice, level.currency) }}
+                } @else {
+                  {{ money(level.anchorPrice, level.currency) }}
+                }
+              </span>
+              @if (level.isDistanceComparable) {
+                <small>
+                  {{ level.distancePct === null ? '—' : percent(level.distancePct) }}
+                  @if (level.distanceAtr !== null) { · {{ level.distanceAtr.toFixed(2) }} ATR }
+                </small>
+              } @else {
+                <small class="unavailable">{{ level.distanceUnavailableReason }}</small>
+              }
+              <small>
+                {{ duplicateSources(row(), level).join(' · ') }}
+                @if (level.policyVersion) { · {{ level.policyVersion }} }
+              </small>
+              @if (level.nextCondition) {
+                <p>{{ level.nextCondition }}</p>
+              }
+            </article>
+          }
+        </div>
+      } @else {
+        <p class="no-level">No validated level available.</p>
+      }
+      <p class="evidence-note">These values are evidence, not a broker order and not an instruction that overrides Final Action.</p>
+    </article>
+
+    <article class="detail-card next">
+      <h3><mat-icon>event_repeat</mat-icon> What happens next</h3>
+      <p><strong>Application next condition:</strong> {{ row().applicationNextCondition ?? row().nextCondition ?? 'Review the source evidence before taking any action.' }}</p>
+      @if (row().technicalWatchNextCondition) {
+        <p><strong>Technical watch next condition:</strong> {{ row().technicalWatchNextCondition }}</p>
+      }
+      @if (row().manualNextCondition) {
+        <p><strong>My plan next condition:</strong> {{ row().manualNextCondition }}</p>
+      }
+      <div class="timestamps">
+        @if (row().actionEvaluatedAtUtc) {
+          <span>Action as of {{ row().actionEvaluatedAtUtc | date: 'medium' }}</span>
+        }
+        @if (row().technicalEvidenceAtUtc) {
+          <span>Technical evidence as of {{ row().technicalEvidenceAtUtc | date: 'medium' }}</span>
+        }
+        @if (row().quote.providerPriceAtUtc) {
+          <span>Quote as of {{ row().quote.providerPriceAtUtc | date: 'medium' }} ({{ row().quote.marketState }})</span>
+        } @else if (row().quote.fetchedAtUtc) {
+          <span>Stored/fetched quote {{ row().quote.fetchedAtUtc | date: 'medium' }} (provider time unavailable)</span>
+        }
+      </div>
+    </article>
+  </div>
+
+  @if (row().manualPlans?.length) {
+    <section class="manual-plans" aria-label="Persistent manual plans on this row">
+      <h3><mat-icon>assignment</mat-icon> Manual plans</h3>
+      @for (plan of row().manualPlans ?? []; track plan.id) {
+        <article>
+          <div>
+            <strong>{{ plan.manualAction }}</strong>
+            <span>{{ plan.role }} · {{ plan.intent }}</span>
+            @if (plan.isIllustrative) {
+              <span class="illustrative">Illustrative / unvalidated</span>
+            }
+          </div>
+          <dl>
+            <div><dt>Entry</dt><dd>{{ money(plan.entryPrice, plan.currency) }}</dd></div>
+            <div><dt>Target</dt><dd>{{ money(plan.targetPrice, plan.currency) }}</dd></div>
+            <div><dt>Stop</dt><dd>{{ money(plan.stopPrice, plan.currency) }}</dd></div>
+            <div><dt>Percentage</dt><dd>{{ percent(plan.percentage) }}</dd></div>
+            <div><dt>Quantity</dt><dd>{{ plan.quantity ?? '—' }}</dd></div>
+            <div><dt>To entry</dt><dd>{{ percent(plan.entryDistancePct) }}</dd></div>
+            <div><dt>To target</dt><dd>{{ percent(plan.targetDistancePct) }}</dd></div>
+            <div><dt>To stop</dt><dd>{{ percent(plan.stopDistancePct) }}</dd></div>
+            <div><dt>Identity</dt><dd>{{ identityStatusLabel(plan.identityStatus) }}</dd></div>
+          </dl>
+          @if (plan.nextCondition) {
+            <p><strong>Next condition:</strong> {{ plan.nextCondition }}</p>
+          }
+          @if (plan.notes) {
+            <p><strong>Notes:</strong> {{ plan.notes }}</p>
+          }
+          <small>
+            Created {{ plan.createdAtUtc | date: 'medium' }} · Updated {{ plan.updatedAtUtc | date: 'medium' }}
+            @if (plan.relationshipKey) { · Relationship {{ plan.relationshipKey }} }
+          </small>
+        </article>
+      }
+    </section>
+  }
+
+  @if (row().details.savedRisk.length) {
+    <section class="saved-risk" aria-label="Existing saved risk plans and broker reports">
+      <h3><mat-icon>shield</mat-icon> Existing risk records</h3>
+      <div class="risk-list">
+        @for (risk of row().details.savedRisk; track risk.account) {
+          <article>
+            <strong>{{ risk.account }}</strong>
+            <span>Planned stop {{ money(risk.plannedStop, risk.currency) }}</span>
+            <span>Target {{ money(risk.target, risk.currency) }}</span>
+            @if (risk.brokerOrderPresent) {
+              <span>Broker-reported stop {{ money(risk.brokerStop, risk.currency) }} · {{ risk.brokerVerification ?? 'Unverified' }}</span>
+            } @else {
+              <span>No broker stop was reported in Portfolio Manager.</span>
+            }
+          </article>
+        }
+      </div>
+    </section>
+  }
+</section>

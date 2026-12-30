@@ -139,6 +139,14 @@
         <app-automation-tab />
       }
     </div>
+    <div
+      class="cfg-panel cfg-tab"
+      [class.cfg-panel--active]="activeSection() === 'trading-decisions'"
+    >
+      @defer (when isVisited('trading-decisions')) {
+        <app-trading-decisions-config-tab />
+      }
+    </div>
     <div class="cfg-panel cfg-tab" [class.cfg-panel--active]="activeSection() === 'users'">
       @defer (when isVisited('users')) {
         <app-users-tab />

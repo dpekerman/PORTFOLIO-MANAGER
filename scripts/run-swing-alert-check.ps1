@@ -19,6 +19,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "backend-port-ownership.ps1")
 $correlationId = [Guid]::NewGuid().ToString("N")
 $logDirectory = Join-Path $env:LOCALAPPDATA "PortfolioManager\logs"
 $logFile = Join-Path $logDirectory "swing-alert-check-$(Get-Date -Format 'yyyy-MM-dd').log"
@@ -33,6 +34,22 @@ function Write-Log($message) {
 function Test-Healthy {
     try { return (Invoke-WebRequest -Uri "$BaseUrl/api/health" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200 }
     catch { return $false }
+}
+
+$uri = [Uri]$BaseUrl
+if ($BaseUrl -eq "http://localhost:5000") {
+    try {
+        $owners = @(Get-BackendPortOwners -Port $uri.Port)
+        if ($owners.Count -gt 1) {
+            Write-Log "Multiple backend listeners detected on port $($uri.Port); replacing application-owned instances."
+            Stop-PortfolioManagerBackendPortOwners -Port $uri.Port
+        } else {
+            Assert-NoBackendPortConflict -Port $uri.Port
+        }
+    } catch {
+        Write-Log "ERROR: backend port ownership check failed: $($_.Exception.Message)"
+        exit 1
+    }
 }
 
 if (-not (Test-Healthy)) {
@@ -53,6 +70,14 @@ if (-not (Test-Healthy)) {
         exit 1
     }
     Write-Log "Backend became healthy."
+}
+
+$uri = [Uri]$BaseUrl
+Assert-NoBackendPortConflict -Port $uri.Port
+$owners = @(Get-BackendPortOwners -Port $uri.Port)
+$owner = $owners | Select-Object -First 1
+if ($owner) {
+    Write-Log "Backend identity: PID $($owner.Process.Id), started $($owner.Process.StartTime.ToString('o')), executable $($owner.Process.Path)."
 }
 
 Add-Type -AssemblyName System.Security

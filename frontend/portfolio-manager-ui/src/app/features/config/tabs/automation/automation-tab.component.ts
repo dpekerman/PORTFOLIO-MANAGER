@@ -84,6 +84,7 @@ export class AutomationTabComponent implements OnInit {
       const err = this.automationState.error();
       if (err) this.snackBar.open(err, 'Dismiss', { duration: 6000 });
     });
+
   }
 
   ngOnInit(): void {

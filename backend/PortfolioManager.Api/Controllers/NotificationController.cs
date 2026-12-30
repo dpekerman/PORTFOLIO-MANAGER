@@ -176,6 +176,32 @@ public class NotificationController(
     }
 
     /// <summary>
+    /// Sends synthetic technical, manual-plan and authoritative-EOD sample emails to every
+    /// registered recipient. No PM-009 monitor state or production event is persisted.
+    /// </summary>
+    [Authorize(Roles = "Admin")]
+    [HttpPost("trading-decision-alert-test")]
+    public async Task<ActionResult<object>> SendTradingDecisionAlertTest(
+        [FromServices] ITradingDecisionNotificationOutbox outbox, CancellationToken ct)
+    {
+        var result = await outbox.SendSampleAlertsAsync(ct);
+        return result.Failed == 0
+            ? Ok(new
+            {
+                success = true,
+                message = $"{result.Sent} synthetic Trading Decisions emails sent to {result.RecipientCount} recipient(s).",
+                recipientCount = result.RecipientCount,
+            })
+            : UnprocessableEntity(new
+            {
+                success = false,
+                error = result.Error ?? "Trading Decisions sample email failed.",
+                sent = result.Sent,
+                recipientCount = result.RecipientCount,
+            });
+    }
+
+    /// <summary>
     /// Force an immediate RSI scan + notification check (bypasses the background service schedule).
     /// Useful to manually trigger emails for currently CONFIRMED signals.
     /// POST /api/notification/scan-now

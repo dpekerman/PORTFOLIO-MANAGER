@@ -28,6 +28,26 @@ public record UpdateAutomationSettingsRequest(
     int MaxPollMinutes,
     string? MissedRunAlertTimeEt = null);
 
+public sealed record TradingDecisionMonitorSettingsDto(
+    bool Enabled,
+    string DeliveryMode,
+    bool LiveDeliveryEnabled,
+    decimal ApproachAtrMultiple,
+    decimal ConfirmationAtrMultiple,
+    decimal RearmAtrMultiple,
+    int MaxQuoteAgeMinutes,
+    int MaxDeliveryAttempts,
+    int RetryDelayMinutes);
+
+public sealed record UpdateTradingDecisionMonitorSettingsRequest(
+    bool Enabled,
+    decimal ApproachAtrMultiple,
+    decimal ConfirmationAtrMultiple,
+    decimal RearmAtrMultiple,
+    int MaxQuoteAgeMinutes,
+    int MaxDeliveryAttempts,
+    int RetryDelayMinutes);
+
 public record AutomationTaskStatusDto(
     bool Exists,
     string? State,

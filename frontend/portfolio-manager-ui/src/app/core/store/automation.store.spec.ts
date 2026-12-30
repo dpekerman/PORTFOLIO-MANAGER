@@ -16,6 +16,8 @@ describe('AutomationStore', () => {
   const api = {
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
+    getTradingDecisionMonitorSettings: vi.fn(),
+    updateTradingDecisionMonitorSettings: vi.fn(),
     getLastRun: vi.fn(),
     getHistory: vi.fn(),
     getTaskStatus: vi.fn(),
@@ -40,6 +42,12 @@ describe('AutomationStore', () => {
       of({ symbols: [], tradingDate: null, canRetry: false, availableAtUtc: null, reason: null }),
     );
     api.getSettings.mockReturnValue(of({ maxPollMinutes: 90 } as AutomationSettingsDto));
+    api.getTradingDecisionMonitorSettings.mockReturnValue(
+      of({ enabled: false, deliveryMode: 'Shadow', liveDeliveryEnabled: false }),
+    );
+    api.updateTradingDecisionMonitorSettings.mockReturnValue(
+      of({ enabled: true, deliveryMode: 'Shadow', liveDeliveryEnabled: false }),
+    );
     api.getHistory.mockReturnValue(of([]));
     api.getTaskStatus.mockReturnValue(of({ exists: true }));
     api.getStatus.mockReturnValue(of(run('Running')));
@@ -73,6 +81,28 @@ describe('AutomationStore', () => {
     api.getSettings.mockReturnValue(throwError(() => new Error('boom')));
     s.loadSettings();
     expect(s.error()).toBe('Failed to load Automation settings');
+  });
+
+  it('loads and saves Trading Decisions Shadow monitoring settings', () => {
+    const s = store();
+
+    s.loadTradingDecisionMonitorSettings();
+    expect(s.tradingDecisionMonitorSettings()?.enabled).toBe(false);
+
+    s.saveTradingDecisionMonitorSettings({
+      enabled: true,
+      approachAtrMultiple: 0.5,
+      confirmationAtrMultiple: 0.1,
+      rearmAtrMultiple: 0.25,
+      maxQuoteAgeMinutes: 10,
+      maxDeliveryAttempts: 5,
+      retryDelayMinutes: 5,
+    });
+
+    expect(api.updateTradingDecisionMonitorSettings).toHaveBeenCalled();
+    expect(s.tradingDecisionMonitorSettings()?.enabled).toBe(true);
+    expect(s.tradingDecisionMonitorSettings()?.deliveryMode).toBe('Shadow');
+    expect(s.tradingDecisionMonitorSettings()?.liveDeliveryEnabled).toBe(false);
   });
 
   it('treats a missing last run as "no runs yet" rather than an error', () => {

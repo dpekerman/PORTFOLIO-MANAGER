@@ -12,6 +12,8 @@ import {
   DatabaseBackupResultDto,
   MissedDataRecoveryResultDto,
   UpdateAutomationSettingsRequest,
+  TradingDecisionMonitorSettingsDto,
+  UpdateTradingDecisionMonitorSettingsRequest,
 } from '../models/portfolio.models';
 import { AutomationApiService } from '../services/automation-api.service';
 
@@ -21,6 +23,7 @@ interface AutomationState {
   history: AutomationRunLogDto[];
   taskStatus: AutomationTaskStatusDto | null;
   timezoneDiagnostics: AutomationTimezoneDiagnosticsDto | null;
+  tradingDecisionMonitorSettings: TradingDecisionMonitorSettingsDto | null;
 
   loadingSettings: boolean;
   savingSettings: boolean;
@@ -28,6 +31,8 @@ interface AutomationState {
   loadingHistory: boolean;
   loadingTaskStatus: boolean;
   loadingTimezoneDiagnostics: boolean;
+  loadingTradingDecisionMonitorSettings: boolean;
+  savingTradingDecisionMonitorSettings: boolean;
   runInFlight: boolean;
   settingUp: boolean;
   rotatingSecret: boolean;
@@ -51,12 +56,15 @@ const initialState: AutomationState = {
   history: [],
   taskStatus: null,
   timezoneDiagnostics: null,
+  tradingDecisionMonitorSettings: null,
   loadingSettings: false,
   savingSettings: false,
   loadingLastRun: false,
   loadingHistory: false,
   loadingTaskStatus: false,
   loadingTimezoneDiagnostics: false,
+  loadingTradingDecisionMonitorSettings: false,
+  savingTradingDecisionMonitorSettings: false,
   runInFlight: false,
   settingUp: false,
   rotatingSecret: false,
@@ -89,6 +97,22 @@ export const AutomationStore = signalStore(
           patchState(store, {
             error: 'Failed to load Automation settings',
             loadingSettings: false,
+          }),
+      });
+    };
+
+    const loadTradingDecisionMonitorSettings = (): void => {
+      patchState(store, { loadingTradingDecisionMonitorSettings: true });
+      api.getTradingDecisionMonitorSettings().subscribe({
+        next: (settings) =>
+          patchState(store, {
+            tradingDecisionMonitorSettings: settings,
+            loadingTradingDecisionMonitorSettings: false,
+          }),
+        error: () =>
+          patchState(store, {
+            error: 'Failed to load Trading Decisions monitoring settings',
+            loadingTradingDecisionMonitorSettings: false,
           }),
       });
     };
@@ -173,6 +197,7 @@ export const AutomationStore = signalStore(
 
     return {
       loadSettings,
+      loadTradingDecisionMonitorSettings,
       loadHistory,
       loadTaskStatus,
       loadAwaitingData,
@@ -190,6 +215,31 @@ export const AutomationStore = signalStore(
               error: 'Failed to save Automation settings',
               savingSettings: false,
               activeOperation: 'Saving Automation settings timed out or failed.',
+            }),
+        });
+      },
+
+      saveTradingDecisionMonitorSettings(
+        request: UpdateTradingDecisionMonitorSettingsRequest,
+      ): void {
+        patchState(store, {
+          activeOperation: 'Saving Trading Decisions monitoring settings…',
+          savingTradingDecisionMonitorSettings: true,
+        });
+        api.updateTradingDecisionMonitorSettings(request).subscribe({
+          next: (settings) =>
+            patchState(store, {
+              tradingDecisionMonitorSettings: settings,
+              savingTradingDecisionMonitorSettings: false,
+              activeOperation: null,
+            }),
+          error: (err) =>
+            patchState(store, {
+              error:
+                err?.error?.title ??
+                'Failed to save Trading Decisions monitoring settings',
+              savingTradingDecisionMonitorSettings: false,
+              activeOperation: null,
             }),
         });
       },

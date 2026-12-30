@@ -140,14 +140,15 @@ public sealed class FinalActionStatusResolverTests
     }
 
     [Fact]
-    public void FailedLatestAttempt_MakesEveryUnconfirmedRecommendationRevalidationRequired()
+    public void FailedLaterAttempt_PreservesARecommendationValidatedForTheCurrentSession()
     {
         var validated = new DateTime(2026, 11, 27, 21, 48, 0, DateTimeKind.Utc);
         var now = new DateTime(2026, 11, 28, 15, 0, 0, DateTimeKind.Utc);
         var s = FinalActionStatusResolver.Resolve(new ResolveInput(null, DecisionBucket.None, Prior("Add / Staged Entry", validated: validated),
             EvaluationRun.None, validated, true, MarketExchange.Tsx, now));
-        Assert.Equal(EffectiveState.AwaitingData, s.State);
-        Assert.False(s.IsActionable);
+        Assert.Equal(EffectiveState.PriorSessionValid, s.State);
+        Assert.True(s.IsActionable);
+        Assert.Equal(0, s.AgeTradingDays);
     }
 
     [Fact]
@@ -196,13 +197,26 @@ public sealed class FinalActionStatusResolverTests
     }
 
     [Fact]
-    public void FailedLastAttempt_PreventsRenewal_AndStrategicExit_BecomesHistoricalWarning()   // acceptance 3, 10 / adj. 5
+    public void FailedLatestAttempt_DoesNotSuppressAValidStrategicExitForTheSameSession()
     {
         var s = FinalActionStatusResolver.Resolve(In(prior: Prior("Trim / Review", role: "Strategic"), attemptFailed: true));
+        Assert.Equal(EffectiveState.PriorSessionValid, s.State);
+        Assert.False(s.IsHistoricalWarning);
+        Assert.True(s.IsActionable);
+        Assert.Equal(DecisionBucket.TrimExit, s.Bucket);
+    }
+
+    [Fact]
+    public void FailedLatestAttempt_StillPreventsRenewalOfAStaleRecommendation()
+    {
+        var stale = new DateTime(2026, 10, 22, 22, 30, 0, DateTimeKind.Utc);
+        var s = FinalActionStatusResolver.Resolve(In(
+            prior: Prior("Trim / Review", role: "Strategic", validated: stale),
+            attemptFailed: true));
+
         Assert.Equal(EffectiveState.HistoricalWarning, s.State);
         Assert.True(s.IsHistoricalWarning);
         Assert.False(s.IsActionable);
-        Assert.Equal(DecisionBucket.TrimExit, s.Bucket);
     }
 
     [Fact]

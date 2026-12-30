@@ -1,0 +1,47 @@
+<h2 mat-dialog-title>Archived manual plans</h2>
+
+<mat-dialog-content>
+  <p class="muted">
+    Archived plans stay in history and do not return to the daily board unless restored explicitly.
+  </p>
+
+  @if (store.manualError(); as error) {
+    <div class="form-error" role="alert">{{ error }}</div>
+  }
+
+  @if (store.archivedLoading()) {
+    <div class="loading"><mat-spinner diameter="28" /><span>Loading archived plans...</span></div>
+  } @else if (store.archivedPlans().length === 0) {
+    <div class="empty"><mat-icon>inventory_2</mat-icon><span>No archived manual plans.</span></div>
+  } @else {
+    <div class="archived-list">
+      @for (plan of store.archivedPlans(); track plan.id) {
+        <article>
+          <div>
+            <strong>{{ plan.symbol }}</strong>
+            <span>{{ plan.manualAction }}</span>
+            <small>{{ plan.role }} · {{ plan.intent }}</small>
+            <small>Archived {{ plan.archivedAtUtc | date: 'medium' }} · {{ plan.archiveReason }}</small>
+          </div>
+          <div class="plan-values">
+            <span>Target {{ price(plan.targetPrice, plan.currency) }}</span>
+            <span>Stop {{ price(plan.stopPrice, plan.currency) }}</span>
+          </div>
+          <button
+            mat-stroked-button
+            type="button"
+            [disabled]="store.manualSaving()"
+            (click)="restore(plan)"
+          >
+            <mat-icon>restore</mat-icon>
+            Restore
+          </button>
+        </article>
+      }
+    </div>
+  }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button type="button" (click)="close()">Close</button>
+</mat-dialog-actions>

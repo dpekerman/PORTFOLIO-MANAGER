@@ -11,6 +11,7 @@ public sealed class TradingCalendarTests
     [Theory]
     [InlineData("BRK.TO", null, MarketExchange.Tsx)]
     [InlineData("abc.v", null, MarketExchange.Tsx)]
+    [InlineData("NVDA.NE", null, MarketExchange.Tsx)]
     [InlineData("AAPL", null, MarketExchange.Nyse)]
     [InlineData("AAPL", "TSX", MarketExchange.Tsx)]
     [InlineData(null, null, MarketExchange.Nyse)]
@@ -118,6 +119,17 @@ public sealed class TradingCalendarTests
         Assert.Equal(Utc(2026, 11, 27, 18, 0), TradingCalendar.SessionCloseUtc(D(2026, 11, 27), MarketExchange.Nyse));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             TradingCalendar.SessionCloseUtc(D(2026, 11, 28), MarketExchange.Nyse));
+    }
+
+    [Fact]
+    public void RegularSessionOpen_UsesTheListedExchangeCalendar()
+    {
+        var mondayNoonEt = Utc(2026, 12, 28, 17, 0);
+        Assert.True(TradingCalendar.IsRegularSessionOpen(mondayNoonEt, "CABA"));
+        Assert.False(TradingCalendar.IsRegularSessionOpen(mondayNoonEt, "NVDA.NE"));
+        Assert.False(TradingCalendar.IsRegularSessionOpen(Utc(2026, 12, 29, 14, 0), "CNR.TO")); // 09:00 ET
+        Assert.True(TradingCalendar.IsRegularSessionOpen(Utc(2026, 12, 29, 14, 30), "CNR.TO"));
+        Assert.True(TradingCalendar.IsRegularSessionOpen(Utc(2026, 12, 29, 14, 30), "NVDA.NE"));
     }
 
     [Fact]

@@ -175,7 +175,7 @@ public sealed partial class SignalsAuditServiceTests
     }
 
     [Fact]
-    public async Task Lifecycle_FailedEod_ChangesNothing_AndNothingCountsAsConfirmed()
+    public async Task Lifecycle_FailedEod_ChangesNothing_AndPriorSameSessionConfirmationRemainsValid()
     {
         var (h, _) = await OpenRecommendationAsync();
         h.FinalActions.ExtraWatchlist[0] = Result("FOO", "WAIT FOR PULLBACK", SignalSources.Watchlist, 50m);   // would invalidate if trusted
@@ -183,9 +183,9 @@ public sealed partial class SignalsAuditServiceTests
 
         Assert.Equal(0, r.Closed);
         Assert.Equal(SignalStatuses.Active, h.Db.SignalAuditEvents.Single().Status);
-        Assert.Empty((await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "Active" })).Items);
-        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "RevalidationRequired" })).Items);
-        Assert.False(row.IsActionable);
+        var row = Assert.Single((await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "Active" })).Items);
+        Assert.True(row.IsActionable);
+        Assert.Empty((await h.Service.QueryAsync(User, new SignalsAuditQuery { Status = "RevalidationRequired" })).Items);
     }
 
     [Fact]

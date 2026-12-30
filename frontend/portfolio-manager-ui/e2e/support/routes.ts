@@ -130,6 +130,14 @@ export const APP_ROUTES: RouteSpec[] = [
     inLayout: true,
   },
   {
+    path: '/trading-decisions',
+    navLabel: 'Trading Decisions',
+    landmark: heading(1, /Trading Decisions/),
+    hasMatTable: true,
+    primaryControls: (p) => [p.getByTestId('refresh-quotes'), p.getByTestId('buy-card')],
+    inLayout: true,
+  },
+  {
     path: '/config',
     navLabel: 'Configuration',
     landmark: heading(2, /Scanner Settings/),

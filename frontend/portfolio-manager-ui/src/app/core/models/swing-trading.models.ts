@@ -208,6 +208,9 @@ export interface SwingTradeRow {
   priceSessionDate: string | null;
   priceBasis: PriceBasis;
   priceSource: string;
+  monitoringState: 'Available' | 'MonitoringStale' | 'MonitoringUnavailable' | 'Closed' | 'NotMonitored';
+  monitoringReason: string | null;
+  monitoringAsOfUtc: string | null;
   marketValue: number | null;
   unrealizedPnl: number | null;
   unrealizedPnlPct: number | null;

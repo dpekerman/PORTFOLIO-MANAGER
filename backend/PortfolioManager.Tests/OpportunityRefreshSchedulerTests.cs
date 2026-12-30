@@ -64,4 +64,75 @@ public sealed class OpportunityRefreshSchedulerTests
         Assert.False(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-18", "09:00")));
         Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-18", "18:10")));
     }
+
+    [Fact]
+    public void TsxHoliday_StillRunsForTheCompletedUsSession()
+    {
+        var cfg = Config();
+        cfg.RecordRun("2026-12-24", OpportunityRefreshSchedulerService.RequiredSessions(Et("2026-12-24", "18:06")).Nyse,
+            OpportunityRefreshSchedulerService.RequiredSessions(Et("2026-12-24", "18:06")).Tsx, "Succeeded", null);
+
+        Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-12-28", "18:06")));
+    }
+
+    [Fact]
+    public void UsHoliday_StillRunsForTheCompletedTsxSession()
+    {
+        var cfg = Config();
+        cfg.RecordRun("2026-07-02", new DateOnly(2026, 7, 2), new DateOnly(2026, 7, 2), "Succeeded", null);
+
+        Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-07-03", "18:06")));
+    }
+
+    [Fact]
+    public void FailedAttempt_DoesNotAdvanceTheCompletedSessionWatermarks()
+    {
+        var cfg = Config();
+        cfg.RecordRun("2026-11-16", new DateOnly(2026, 11, 16), new DateOnly(2026, 11, 16), "Succeeded", null);
+        cfg.RecordRun("2026-11-17", new DateOnly(2026, 11, 17), new DateOnly(2026, 11, 17), "Failed", "provider failure");
+
+        Assert.True(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-17", "18:06")));
+    }
+
+    [Fact]
+    public void SuccessfulRetry_CompletesBothExchangeSessionsWithoutDuplicateRun()
+    {
+        var cfg = Config();
+        cfg.RecordRun("2026-11-16", new DateOnly(2026, 11, 16), new DateOnly(2026, 11, 16), "Succeeded", null);
+        cfg.RecordRun("2026-11-17", new DateOnly(2026, 11, 17), new DateOnly(2026, 11, 17), "Failed", "provider failure");
+        cfg.RecordRun("2026-11-17", new DateOnly(2026, 11, 17), new DateOnly(2026, 11, 17), "Succeeded", null);
+
+        Assert.False(OpportunityRefreshSchedulerService.IsDue(cfg, Et("2026-11-17", "18:10")));
+    }
+
+    [Fact]
+    public void Freshness_IsRecomputedPerAnalysisExchange()
+    {
+        var now = Et("2026-12-29", "09:00");
+        var us = new OpportunityFreshnessDto(new DateOnly(2026, 12, 28),
+            new DateOnly(2026, 12, 28), null, false, null, null);
+        var tsx = new OpportunityFreshnessDto(new DateOnly(2026, 12, 24),
+            new DateOnly(2026, 12, 24), null, false, null, null);
+
+        var usCurrent = OpportunityService.ProjectCurrentFreshness(us, "AVGO", "Nyse", now);
+        var tsxCurrent = OpportunityService.ProjectCurrentFreshness(tsx, "AVGO.TO", "Tsx", now);
+
+        Assert.False(usCurrent.IsStale);
+        Assert.Equal(new DateOnly(2026, 12, 28), usCurrent.ExpectedSession);
+        Assert.False(tsxCurrent.IsStale);
+        Assert.Equal(new DateOnly(2026, 12, 24), tsxCurrent.ExpectedSession);
+    }
+
+    [Fact]
+    public void FreshTsxEvidence_DoesNotHideStaleUsEvidence()
+    {
+        var now = Et("2026-12-29", "09:00");
+        var staleUs = new OpportunityFreshnessDto(new DateOnly(2026, 12, 24),
+            new DateOnly(2026, 12, 24), null, false, null, null);
+        var freshTsx = new OpportunityFreshnessDto(new DateOnly(2026, 12, 24),
+            new DateOnly(2026, 12, 24), null, false, null, null);
+
+        Assert.True(OpportunityService.ProjectCurrentFreshness(staleUs, "AVGO", "Nyse", now).IsStale);
+        Assert.False(OpportunityService.ProjectCurrentFreshness(freshTsx, "AVGO.TO", "Tsx", now).IsStale);
+    }
 }

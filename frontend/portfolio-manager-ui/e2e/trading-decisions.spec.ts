@@ -1,0 +1,308 @@
+import { expect, test } from './support/test';
+import { expectNoHorizontalPageOverflow } from './support/overflow';
+import { tradingDecisionState } from './fixtures/trading-decisions';
+
+test.describe('PM-009 Trading Decisions', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/trading-decisions');
+    await expect(page.getByRole('heading', { level: 1, name: 'Trading Decisions' })).toBeVisible();
+  });
+
+  test('shows exactly three summary cards and keeps WATCH separate from BUYs', async ({ page }) => {
+    await expect(page.locator('.summary-card')).toHaveCount(3);
+    await expect(page.getByTestId('buy-card')).toContainText('1');
+    await expect(page.getByTestId('exit-card')).toContainText('1');
+    await expect(page.getByTestId('manual-card')).toContainText('4');
+    await expect(page.getByRole('button', { name: 'BUYs', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('decision-count')).toContainText('1 of 1 Buy');
+    await expect(page.getByTestId('trading-decisions-table')).not.toContainText('CAT.TO');
+
+    await page.getByRole('button', { name: /WATCH 2/ }).click();
+    await expect(page.getByTestId('decision-count')).toContainText('2 Watch Candidates');
+    await expect(page.getByTestId('buy-card')).toContainText('1');
+    await expect(page.getByTestId('trading-decisions-table').locator('tr.decision-row')).toHaveCount(2);
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('CAT.TO');
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('ATS.TO');
+  });
+
+  test('opens evidence details and removes a row for today', async ({ page }) => {
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    const exitRow = page.locator('tr.decision-row').filter({ hasText: 'TSTEX.TO' });
+    await exitRow.getByRole('button', { name: 'Details' }).click();
+    await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
+    const immediateExpansion = exitRow.locator('xpath=following-sibling::tr[1]');
+    await expect(immediateExpansion).toHaveClass(/detail-row/);
+    await expect(immediateExpansion).toContainText('TSTEX.TO — REVIEW STOP BREACH');
+    await expect(page.getByRole('heading', { name: 'Reasons FOR' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible();
+    await expect(immediateExpansion).toContainText('Verified Structural');
+    await expect(immediateExpansion).toContainText('Confirmed support');
+    await immediateExpansion.getByRole('button', { name: 'Hide Details' }).click();
+    await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toHaveCount(0);
+    await exitRow.getByRole('button', { name: 'Details' }).click();
+
+    await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    const confirmation = page.getByRole('dialog');
+    await expect(confirmation).toContainText('Hide TSTEX.TO for today?');
+    await confirmation.getByRole('button', { name: 'Keep visible' }).click();
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('TSTEX.TO');
+
+    await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Hide for today' }).click();
+    await expect(page.getByTestId('trading-decisions-table')).not.toContainText('TSTEX.TO');
+    await expect(page.getByTestId('exit-card')).toContainText('0');
+  });
+
+  test('notification symbol link opens the exact inline detail', async ({ page }) => {
+    await page.goto('/trading-decisions?symbol=TSTEX.TO');
+    await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveClass(/active/);
+    await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
+    await expect(page.getByTestId('trading-decisions-table').locator('tr.decision-row')).toHaveCount(1);
+  });
+
+  test('rebuilds technical evidence without changing the selected filter', async ({ page }) => {
+    await page.getByRole('button', { name: 'Manual Plans', exact: true }).click();
+    await page.getByTestId('rebuild-technical').click();
+    await expect(page.getByText(/Technical evidence:/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Manual Plans', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('refreshes quote fields without changing the action categories', async ({ page }) => {
+    await page.getByRole('button', { name: 'Exits', exact: true }).click();
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('21.50');
+    await page.getByTestId('refresh-quotes').click();
+    await expect(page.getByText(/Quotes refreshed without recomputing FINAL ACTION/)).toBeVisible();
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('21.75');
+    await expect(page.getByTestId('buy-card')).toContainText('1');
+    await expect(page.getByTestId('exit-card')).toContainText('1');
+    await expect(page.getByRole('button', { name: 'Exits', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('fits the current viewport and keeps action controls aligned', async ({ page }, info) => {
+    await expectNoHorizontalPageOverflow(page);
+    if (info.project.name === 'desktop-chrome') {
+      const actionTops = await page.locator('.page-actions button').evaluateAll((buttons) =>
+        buttons.map((button) => Math.round(button.getBoundingClientRect().top)),
+      );
+      expect(new Set(actionTops).size).toBe(1);
+
+      const rowActionTops = await page
+        .locator('tr.decision-row')
+        .first()
+        .locator('.row-actions button')
+        .evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      expect(new Set(rowActionTops).size).toBe(1);
+
+      const firstRow = page.locator('tr.decision-row').first();
+      const firstRowBox = await firstRow.boundingBox();
+      const actionListBox = await firstRow.locator('.row-action-list').boundingBox();
+      expect(firstRowBox).not.toBeNull();
+      expect(actionListBox).not.toBeNull();
+      expect(
+        Math.abs(
+          actionListBox!.y + actionListBox!.height / 2
+          - (firstRowBox!.y + firstRowBox!.height / 2),
+        ),
+      ).toBeLessThan(2);
+
+      const roleLabels = await page.locator('.role-chip').allTextContents();
+      expect(roleLabels.some((label) => label.includes('...') || label.includes('…'))).toBe(false);
+
+      const tableWrap = page.locator('.table-wrap');
+      await tableWrap.evaluate((element) => {
+        (element as HTMLElement).style.maxHeight = '150px';
+        element.scrollTop = 0;
+        element.scrollLeft = 0;
+      });
+      const header = page.getByTestId('trading-decisions-table').locator('thead th').first();
+      await tableWrap.evaluate((element) => {
+        element.scrollTop = 80;
+        element.scrollLeft = 90;
+      });
+      const [headerBox, bodyBox] = await Promise.all([
+        header.boundingBox(),
+        page.locator('tr.decision-row').first().locator('td').first().boundingBox(),
+      ]);
+      expect(headerBox).not.toBeNull();
+      expect(bodyBox).not.toBeNull();
+      expect(headerBox!.y).toBeGreaterThanOrEqual(56);
+      expect(Math.abs(headerBox!.x - bodyBox!.x)).toBeLessThan(2);
+    }
+  });
+
+  test('Manual filter displays the four persistent approved plans', async ({ page }) => {
+    await page.getByTestId('manual-card').click();
+    await expect(page.getByTestId('decision-count')).toContainText('4 Manual');
+    const table = page.getByTestId('trading-decisions-table');
+    await expect(table).toContainText('MDA.TO');
+    await expect(table).toContainText('BCE.TO');
+    await expect(table).toContainText('CP.TO');
+    await expect(table).toContainText('CNR.TO');
+    await expect(table).toContainText('TRIM 25%');
+    await expect(table).toContainText('BUY REPLACEMENT');
+  });
+
+  test('fresh navigation excludes WATCH and manual-only BUY rows from the BUY landing', async ({ page }) => {
+    await expect(page.getByRole('button', { name: 'BUYs', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const rows = page.getByTestId('trading-decisions-table').locator('tr.decision-row');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('TSTBY.TO');
+    await expect(page.getByTestId('trading-decisions-table')).not.toContainText('CAT.TO');
+    await expect(page.getByTestId('trading-decisions-table')).not.toContainText('CNR.TO');
+  });
+
+  test('empty BUY landing stays on BUY and does not substitute WATCH or manual rows', async ({ page }) => {
+    tradingDecisionState.board = {
+      ...tradingDecisionState.board,
+      summary: { ...tradingDecisionState.board.summary, buys: 0 },
+      rows: tradingDecisionState.board.rows.filter((row) => row.category !== 'Buy'),
+    };
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'BUYs', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('No confirmed application BUY decisions for this board date.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'All', exact: true })).toBeEnabled();
+  });
+
+  test('set-plan templates only prefill wording and intent', async ({ page }) => {
+    await page.getByRole('button', { name: 'Set My Plan' }).click();
+    const dialog = page.getByRole('dialog');
+    const templates = [
+      ['BUY Starter Position', 'BUY', 'BUY Starter Position'],
+      ['ADD on Pullback', 'ADD', 'ADD on Pullback'],
+      ['TRIM Partial / On Strength', 'TRIM', 'TRIM Partial / On Strength'],
+      ['SELL / EXIT', 'SELL', 'SELL / EXIT'],
+      ['PROTECT / Hold + Raise Stop', 'PROTECT', 'PROTECT / Hold + Raise Stop'],
+      ['WATCH for Confirmation', 'WATCH', 'WATCH for Confirmation'],
+      ['REDUCE / ROTATE', 'SELL', 'REDUCE / ROTATE'],
+    ] as const;
+    for (const [template, intent, action] of templates) {
+      await dialog.getByRole('combobox', { name: 'Plan template' }).click();
+      await page.getByRole('option', { name: template, exact: true }).click();
+      await expect(page.getByRole('listbox', { name: 'Plan template' })).toBeHidden();
+      await expect(dialog.getByLabel('Intent')).toContainText(intent);
+      await expect(dialog.getByLabel('Manual action')).toHaveValue(action);
+    }
+    await dialog.getByRole('combobox', { name: 'Plan template' }).click();
+    await page.getByRole('option', { name: 'CUSTOM', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Plan template' })).toBeHidden();
+    await dialog.getByLabel('Manual action').fill('MY EXACT CUSTOM WORDING');
+    await expect(dialog.getByLabel('Manual action')).toHaveValue('MY EXACT CUSTOM WORDING');
+    await expect(dialog.getByLabel('Target')).toHaveValue('');
+    await expect(dialog.getByLabel('Percentage')).toHaveValue('');
+  });
+
+  test('opens existing trade workflow without saving a position', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add position' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Add Stock to Portfolio');
+    await expect(dialog.getByRole('combobox', { name: 'Stock Symbol' })).toHaveValue('TSTBY.TO');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByTestId('manual-card')).toContainText('4');
+  });
+
+  test('exports all matching rows with current filters', async ({ page }) => {
+    await page.getByRole('button', { name: 'Manual Plans', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toContain('trading-decisions');
+
+    const xlsxDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export XLSX' }).click();
+    const xlsx = await xlsxDownload;
+    expect(xlsx.suggestedFilename()).toMatch(/\.xlsx$/);
+  });
+
+  test('adds, edits, archives and restores a manual plan', async ({ page }) => {
+    test.slow();
+    await page.getByTestId('add-manual-plan').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
+    await page.getByRole('option', { name: /AAPL/ }).first().click();
+    await dialog.getByLabel('Manual action').fill('WATCH THE RETEST');
+    await dialog.getByLabel('Intent').click();
+    await page.getByRole('option', { name: 'WATCH', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Save Plan' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('manual-card')).toContainText('5');
+
+    await page.getByTestId('manual-card').click();
+    const mda = page.locator('tr.decision-row').filter({ hasText: 'MDA.TO' });
+    await mda.getByRole('button', { name: 'Edit My Plan' }).click();
+    await dialog.getByLabel('Manual action').fill('TRIM 25% REVIEWED');
+    await dialog.getByRole('button', { name: 'Update Plan' }).click();
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('TRIM 25% REVIEWED');
+
+    const cnr = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
+    await cnr.getByRole('button', { name: 'Archive plan' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Archive CNR.TO manual plan?' });
+    await confirmation.getByRole('button', { name: 'Archive plan' }).click();
+    await expect(page.getByTestId('manual-card')).toContainText('4');
+
+    await page.getByRole('button', { name: 'Archived plans' }).click();
+    const archived = page.getByRole('dialog', { name: 'Archived manual plans' });
+    await archived.getByRole('button', { name: 'Restore' }).click();
+    await expect(page.getByTestId('manual-card')).toContainText('5');
+    await archived.getByRole('button', { name: 'Close' }).click();
+
+    await page.reload();
+    await expect(page.getByTestId('manual-card')).toContainText('5');
+  });
+
+  test('captures the approved board layout with synthetic evidence', async ({ page }, info) => {
+    await page.evaluate(() => localStorage.setItem('app-theme', 'light'));
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'BUYs', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.addStyleTag({
+      content:
+        '[data-pm009-watermark]{position:fixed;z-index:2147483647;right:6px;top:6px;padding:3px 6px;color:#7f1d1d;background:#fff7ed;border:1px solid #7f1d1d;border-radius:4px;font:700 9px sans-serif;pointer-events:none}',
+    });
+    await page.evaluate(() => {
+      const watermark = document.createElement('div');
+      watermark.dataset['pm009Watermark'] = 'true';
+      watermark.textContent = 'SYNTHETIC | NOT PRODUCTION';
+      document.body.append(watermark);
+    });
+    await page.screenshot({
+      path: `../../artifacts/pm009-enhancements-ui/${info.project.name}-buy-landing.png`,
+      fullPage: true,
+    });
+    if (info.project.name === 'desktop-chrome') {
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      await page
+        .locator('tr.decision-row')
+        .filter({ hasText: 'TSTEX.TO' })
+        .getByRole('button', { name: 'Details' })
+        .click();
+      await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
+      await page.screenshot({
+        path: '../../artifacts/pm009-enhancements-ui/desktop-details.png',
+        fullPage: true,
+      });
+      await page.getByTestId('manual-card').click();
+      await page.screenshot({
+        path: '../../artifacts/pm009-enhancements-ui/desktop-manual-plans.png',
+        fullPage: true,
+      });
+      await page.getByTestId('add-manual-plan').click();
+      await page.screenshot({
+        path: '../../artifacts/pm009-enhancements-ui/desktop-add-manual-plan.png',
+        fullPage: true,
+      });
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      await page.getByTestId('trading-decisions-table').locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' })
+        .getByRole('button', { name: 'Set My Plan' }).click();
+      await page.screenshot({
+        path: '../../artifacts/pm009-enhancements-ui/desktop-set-my-plan.png',
+        fullPage: true,
+      });
+    } else {
+      await page.getByTestId('manual-card').click();
+      await page.screenshot({
+        path: `../../artifacts/pm009-enhancements-ui/${info.project.name}-manual-plans.png`,
+        fullPage: true,
+      });
+    }
+  });
+});

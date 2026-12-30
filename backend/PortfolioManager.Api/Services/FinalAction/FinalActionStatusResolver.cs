@@ -171,10 +171,12 @@ public static class FinalActionStatusResolver
         // A complete pass ran for the latest session but did not revalidate this symbol: it was not evaluated.
         var passSession = i.LastCompletePassUtc is { } pass ? TradingCalendar.LastClosedSession(pass, i.Exchange) : (DateOnly?)null;
         var missed = age > 0 && passSession is { } ps && ps >= expected;
-        // A failed latest attempt never stamps a recommendation, so none is confirmed by it: Revalidation Required until a
-        // valid evaluation of that security arrives. (A symbol-level failure is not a failed attempt; see SignalsAuditService.)
-        if (i.LastAttemptFailed || missed)
-            return Unavailable(i, [missed ? RevalidationMissed : AwaitingRefreshFailed], priorBucket, longHorizonOrRisk, age);
+        if (missed)
+            return Unavailable(i, [RevalidationMissed], priorBucket, longHorizonOrRisk, age);
+        // A failed later global attempt does not invalidate a publication that was already validated for the
+        // current completed exchange session. It can still block renewal when that prior recommendation is stale.
+        if (i.LastAttemptFailed && age > 0)
+            return Unavailable(i, [AwaitingRefreshFailed], priorBucket, longHorizonOrRisk, age);
 
         // No arbitrary calendar expiry: a recommendation is current only if the latest completed session confirmed it.
         if (age > 0)

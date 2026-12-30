@@ -95,6 +95,13 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'trading-decisions',
+        loadChildren: () =>
+          import('./features/trading-decisions/trading-decisions.routes').then(
+            (module) => module.TRADING_DECISIONS_ROUTES,
+          ),
+      },
+      {
         path: 'audit',
         loadChildren: () => import('./features/audit/audit.routes').then((m) => m.AUDIT_ROUTES),
       },

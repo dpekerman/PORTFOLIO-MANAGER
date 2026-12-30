@@ -24,8 +24,15 @@ public interface ISwingPriceAlertService
     /// <summary>Admin test: sends a sample STOP, TARGET and EOD-reminder email (ticker TEST.TO, fixed sample prices). Touches no positions, quotes or alert rows.</summary>
     Task<SwingAlertTestResult> SendSampleAlertsAsync(CancellationToken ct = default);
 
+    /// <summary>Symbols with an active Swing STOP/TARGET level, used to share one quote batch with PM-009.</summary>
+    Task<IReadOnlyList<string>> GetMonitoredSymbolsAsync(string ownerId, CancellationToken ct = default);
+
     /// <summary>One intraday check: fresh listing quotes, threshold crossings, immediate alerts, delivery retries.</summary>
     Task<SwingAlertCheckResult> RunIntradayAsync(string ownerId, CancellationToken ct = default);
+
+    /// <summary>One intraday check using the quote batch already acquired by the shared scheduler coordinator.</summary>
+    Task<SwingAlertCheckResult> RunIntradayAsync(
+        string ownerId, IReadOnlyDictionary<string, StockQuote> quotes, CancellationToken ct = default);
 
     /// <summary>EOD step: recovery verification and at most one reminder per session for each unresolved breach. Call only after a complete EOD evaluation.</summary>
     Task<SwingEodReminderResult> RunEodRemindersAsync(string ownerId, CancellationToken ct = default);
@@ -93,10 +100,31 @@ public sealed class SwingPriceAlertService(
         return new SwingAlertTestResult(sent, failed, error);
     }
 
-    public async Task<SwingAlertCheckResult> RunIntradayAsync(string ownerId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> GetMonitoredSymbolsAsync(
+        string ownerId, CancellationToken ct = default)
+    {
+        var first = await reader.ReadAsync(
+            new RiskScope(ownerId, false),
+            new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase), ct);
+        return first.Positions
+            .Where(p => p.Position.SwingQuantity > 0 && LevelsOf(p).Count > 0)
+            .Select(p => p.Position.Symbol)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public Task<SwingAlertCheckResult> RunIntradayAsync(string ownerId, CancellationToken ct = default) =>
+        ExecuteIntradayAsync(ownerId, null, ct);
+
+    public Task<SwingAlertCheckResult> RunIntradayAsync(
+        string ownerId, IReadOnlyDictionary<string, StockQuote> quotes, CancellationToken ct = default) =>
+        ExecuteIntradayAsync(ownerId, quotes, ct);
+
+    private async Task<SwingAlertCheckResult> ExecuteIntradayAsync(
+        string ownerId, IReadOnlyDictionary<string, StockQuote>? suppliedQuotes, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var observed = await ObserveAsync(ownerId, requireLive: true, ct);
+        var observed = await ObserveAsync(ownerId, requireLive: true, suppliedQuotes, ct);
         var alerts = await db.SwingPriceAlerts.Where(a => a.OwnerUserId == ownerId).ToListAsync(ct);
 
         await ReconcileAsync(ownerId, observed, alerts, now, ct);
@@ -135,7 +163,7 @@ public sealed class SwingPriceAlertService(
     public async Task<SwingEodReminderResult> RunEodRemindersAsync(string ownerId, CancellationToken ct = default)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var observed = await ObserveAsync(ownerId, requireLive: false, ct);
+        var observed = await ObserveAsync(ownerId, requireLive: false, null, ct);
         var alerts = await db.SwingPriceAlerts.Where(a => a.OwnerUserId == ownerId).ToListAsync(ct);
 
         await ReconcileAsync(ownerId, observed, alerts, now, ct);
@@ -181,7 +209,9 @@ public sealed class SwingPriceAlertService(
 
     // ── Observation ─────────────────────────────────────────────────────────────────────────────
 
-    private async Task<IReadOnlyList<Observed>> ObserveAsync(string ownerId, bool requireLive, CancellationToken ct)
+    private async Task<IReadOnlyList<Observed>> ObserveAsync(
+        string ownerId, bool requireLive, IReadOnlyDictionary<string, StockQuote>? suppliedQuotes,
+        CancellationToken ct)
     {
         var scope = new RiskScope(ownerId, false);
         var first = await reader.ReadAsync(scope, new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase), ct);
@@ -190,14 +220,21 @@ public sealed class SwingPriceAlertService(
         if (symbols.Count == 0) return [];
 
         Dictionary<string, StockQuote> quotes;
-        try
+        if (suppliedQuotes is not null)
         {
-            quotes = await market.GetBatchQuotesAsync(symbols, ct);
+            quotes = new Dictionary<string, StockQuote>(suppliedQuotes, StringComparer.OrdinalIgnoreCase);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        else
         {
-            logger.LogWarning(ex, "[SwingAlerts] Fresh quote request failed; no threshold can be evaluated this check.");
-            quotes = new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                quotes = await market.GetBatchQuotesAsync(symbols, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "[SwingAlerts] Fresh quote request failed; no threshold can be evaluated this check.");
+                quotes = new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase);
+            }
         }
 
         var snapshot = await reader.ReadAsync(scope, quotes, ct);

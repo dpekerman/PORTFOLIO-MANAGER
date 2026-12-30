@@ -1,0 +1,152 @@
+<h2 mat-dialog-title>
+  {{ editing ? 'Edit My Plan' : 'Set My Plan' }}@if (formModel().symbol) { — {{ formModel().symbol }} }
+</h2>
+
+<mat-dialog-content>
+  <p class="dialog-note">
+    User-owned plan · Advisory only · Not a broker order. Saving never creates positions, transactions,
+    Watchlist rows, broker orders or FINAL ACTION recommendations.
+  </p>
+
+  @if (contextRow; as row) {
+    <div class="row-context">
+      <span><strong>App FINAL ACTION:</strong> {{ row.appAction }}</span>
+      <span><strong>Identity:</strong> {{ row.symbol }} · {{ row.companyName }}</span>
+      <span><strong>Role / currency:</strong> {{ row.role ?? 'Non-Swing' }} · {{ row.quote.currency ?? 'unknown' }}</span>
+      @if (row.analysisSymbol && row.analysisSymbol !== row.symbol) {
+        <span><strong>Underlying:</strong> {{ row.analysisSymbol }}</span>
+      }
+    </div>
+  }
+
+  @if (store.manualError(); as error) {
+    <div class="form-error" role="alert">{{ error }}</div>
+  }
+
+  <div class="form-grid">
+    <mat-form-field appearance="outline" class="wide">
+      <mat-label>Plan template</mat-label>
+      <mat-select [value]="template()" (valueChange)="applyTemplate($event)">
+        @for (item of templates; track item.label) {
+          <mat-option [value]="item.label">{{ item.label }}</mat-option>
+        }
+      </mat-select>
+      <mat-hint>Templates prefill intent and wording only; they never create prices, sizes or recommendations.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Ticker</mat-label>
+      @if (editing) {
+        <input matInput [value]="formModel().symbol" disabled />
+      } @else {
+        <input
+          matInput
+          [formField]="manualForm.symbol"
+          [matAutocomplete]="symbolAuto"
+          (input)="onSymbolInput($event)"
+          autocomplete="off"
+        />
+      }
+      <mat-autocomplete #symbolAuto="matAutocomplete" (optionSelected)="selectSymbol($event.option.value)">
+        @for (result of searchResults(); track result.symbol) {
+          <mat-option [value]="result">
+            <strong>{{ result.symbol }}</strong>
+            <span>{{ result.description }}</span>
+          </mat-option>
+        }
+      </mat-autocomplete>
+      @if (searching()) {
+        <mat-hint>Verifying symbols...</mat-hint>
+      }
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Company / security</mat-label>
+      <input matInput [value]="formModel().companyName" disabled />
+      <mat-hint>Select the exact provider result before saving.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Role</mat-label>
+      <mat-select [formField]="manualForm.role">
+        @for (role of roles; track role) {
+          <mat-option [value]="role">{{ role }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Intent</mat-label>
+      <mat-select [formField]="manualForm.intent">
+        @for (intent of intents; track intent) {
+          <mat-option [value]="intent">{{ intent }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="wide">
+      <mat-label>Manual action</mat-label>
+      <input matInput [formField]="manualForm.manualAction" />
+      <mat-hint>Example: TRIM 25%, WATCH RETEST, BUY REPLACEMENT</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Entry / personal level</mat-label>
+      <input matInput type="number" [formField]="manualForm.entryPrice" />
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Target</mat-label>
+      <input matInput type="number" [formField]="manualForm.targetPrice" />
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Stop (manual plan only)</mat-label>
+      <input matInput type="number" [formField]="manualForm.stopPrice" />
+      <mat-hint>This does not create or change a broker order.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Currency</mat-label>
+      <mat-select [formField]="manualForm.currency">
+        <mat-option value="CAD">CAD</mat-option>
+        <mat-option value="USD">USD</mat-option>
+      </mat-select>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Percentage</mat-label>
+      <input matInput type="number" [formField]="manualForm.percentage" />
+      <mat-hint>Optional</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Quantity / shares</mat-label>
+      <input matInput type="number" [formField]="manualForm.quantity" />
+      <mat-hint>Optional</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="wide">
+      <mat-label>Next condition</mat-label>
+      <textarea matInput rows="2" [formField]="manualForm.nextCondition"></textarea>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="wide">
+      <mat-label>Notes</mat-label>
+      <textarea matInput rows="3" [formField]="manualForm.notes"></textarea>
+    </mat-form-field>
+  </div>
+
+  <label class="illustrative">
+    <input type="checkbox" [formField]="manualForm.isIllustrative" />
+    Mark as illustrative / unvalidated
+  </label>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button type="button" (click)="cancel()">Cancel</button>
+  <button mat-flat-button type="button" [disabled]="!valid() || store.manualSaving()" (click)="save()">
+    <mat-icon>save</mat-icon>
+    {{ store.manualSaving() ? 'Saving...' : editing ? 'Update Plan' : 'Save Plan' }}
+  </button>
+</mat-dialog-actions>

@@ -1,5 +1,4 @@
-import { DestroyRef, computed, inject } from '@angular/core';
-import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { DestroyRef, computed, effect, inject } from '@angular/core';
 import {
   patchState,
   signalStore,
@@ -8,7 +7,7 @@ import {
   withMethods,
   withState,
 } from '@ngrx/signals';
-import { EMPTY, Subject, filter, interval, switchMap, takeUntil } from 'rxjs';
+import { Subject, takeUntil } from 'rxjs';
 import { PortfolioApiService } from '../services/portfolio-api.service';
 import { PortfolioRsiAnalysisService } from '../services/portfolio-rsi-analysis.service';
 import { ConfigStore } from './config.store';
@@ -18,6 +17,7 @@ import { OpenDecisionsStore } from './open-decisions.store';
 import { PortfolioStore } from './portfolio.store';
 import { WatchlistRsiStore } from './watchlist-rsi.store';
 import { WatchlistStore } from './watchlist.store';
+import { TradingDecisionsStore } from './trading-decisions.store';
 
 export interface RefreshStep {
   key: string;
@@ -67,6 +67,7 @@ function buildSteps(): RefreshStep[] {
     },
     { key: 'dashboard', label: 'Rebuilding dashboard', status: 'idle' },
     { key: 'actions', label: 'Reloading action scores & signals', status: 'idle' },
+    { key: 'trading-decisions', label: 'Refreshing Trading Decisions', status: 'idle' },
     { key: 'eod-signals', label: 'Polling for new EOD signals', status: 'idle' },
   ];
 }
@@ -132,6 +133,7 @@ export const AppRefreshStore = signalStore(
       openDecisions = inject(OpenDecisionsStore),
       eodSignalsState = inject(EodSignalsStore),
       watchlistRsi = inject(WatchlistRsiStore),
+      tradingDecisions = inject(TradingDecisionsStore),
     ) => {
       const cancel$ = new Subject<void>();
       let retryTimeoutId: number | null = null;
@@ -201,6 +203,9 @@ export const AppRefreshStore = signalStore(
               dashboardState.loadActionScores();
               dashboardState.loadPerformanceSummary();
 
+              setStepStatus('trading-decisions', 'loading');
+              tradingDecisions.load();
+
               setStepStatus('eod-signals', 'loading');
 
               // Poll for new EOD signals
@@ -224,12 +229,14 @@ export const AppRefreshStore = signalStore(
                   !dashboardState.actionScoresLoading() &&
                   !dashboardState.performanceSummaryLoading();
                 const eodDone = !eodSignalsState.loading();
+                const tradingDecisionsDone = !tradingDecisions.loading();
                 if (dashboardDone) setStepStatus('dashboard', 'done');
                 if (actionsDone) setStepStatus('actions', 'done');
                 if (eodDone) setStepStatus('eod-signals', 'done');
+                if (tradingDecisionsDone) setStepStatus('trading-decisions', 'done');
 
                 const timedOut = Date.now() - startedAt > REFRESH_WATCH_TIMEOUT_MS;
-                if (!(dashboardDone && actionsDone && eodDone) && !timedOut) return;
+                if (!(dashboardDone && actionsDone && eodDone && tradingDecisionsDone) && !timedOut) return;
 
                 clearInterval(watch);
                 setSteps((steps) =>
@@ -316,7 +323,7 @@ export const AppRefreshStore = signalStore(
          */
         autoTick(): void {
           patchState(store, { refreshReason: 'auto-timer' });
-          refreshAll();
+          refreshAll('auto-timer');
         },
 
         retry(): void {
@@ -369,25 +376,58 @@ export const AppRefreshStore = signalStore(
       // requiring the Portfolio page to ever be opened.
       inject(PortfolioRsiAnalysisService);
 
-      // Single auto-refresh timer driven by appRefreshSeconds
-      toObservable(config.config)
-        .pipe(
-          takeUntilDestroyed(destroyRef),
-          switchMap((cfg) =>
-            cfg.appRefreshSeconds > 0 ? interval(cfg.appRefreshSeconds * 1000) : EMPTY,
-          ),
-          filter(() => document.visibilityState === 'visible'),
-        )
-        .subscribe(() => store.autoTick());
+      let timeoutId: number | null = null;
+      let nextDueAt: number | null = null;
+      let refreshSeconds = config.config().appRefreshSeconds;
+      let missedVisibleTick = false;
+
+      const clearTimer = (): void => {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+        timeoutId = null;
+      };
+      const runWhenDue = (): void => {
+        clearTimer();
+        if (refreshSeconds <= 0) {
+          nextDueAt = null;
+          return;
+        }
+        const now = Date.now();
+        nextDueAt ??= now + refreshSeconds * 1000;
+        const delay = Math.max(0, nextDueAt - now);
+        timeoutId = window.setTimeout(() => {
+          nextDueAt = Date.now() + refreshSeconds * 1000;
+          if (document.visibilityState === 'visible') store.autoTick();
+          else missedVisibleTick = true;
+          runWhenDue();
+        }, delay);
+      };
+      const resumeWhenVisible = (): void => {
+        if (document.visibilityState !== 'visible') return;
+        if (missedVisibleTick || (nextDueAt !== null && Date.now() >= nextDueAt)) {
+          missedVisibleTick = false;
+          nextDueAt = Date.now() + refreshSeconds * 1000;
+          store.autoTick();
+          runWhenDue();
+        }
+      };
+      effect(() => {
+        refreshSeconds = config.config().appRefreshSeconds;
+        nextDueAt = refreshSeconds > 0 ? Date.now() + refreshSeconds * 1000 : null;
+        runWhenDue();
+      });
 
       // Listen to online/offline state changes
       const handleOnline = () => store.clearOffline();
       const handleOffline = () => store.markOffline();
+      const handleVisibility = () => resumeWhenVisible();
       window.addEventListener('online', handleOnline);
       window.addEventListener('offline', handleOffline);
+      document.addEventListener('visibilitychange', handleVisibility);
       destroyRef.onDestroy(() => {
+        clearTimer();
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);
+        document.removeEventListener('visibilitychange', handleVisibility);
       });
     },
   }),
