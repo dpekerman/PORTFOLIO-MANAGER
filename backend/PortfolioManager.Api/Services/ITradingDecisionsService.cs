@@ -10,5 +10,7 @@ public interface ITradingDecisionsService
     Task<TradingDecisionsResponse> RefreshQuotesAsync(string userId, CancellationToken ct);
     Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildTechnicalEvidenceAsync(
         string userId, CancellationToken ct);
+    Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureTechnicalEvidenceAsync(
+        string userId, string symbol, CancellationToken ct);
     Task HideAsync(string userId, string rowKey, CancellationToken ct);
 }

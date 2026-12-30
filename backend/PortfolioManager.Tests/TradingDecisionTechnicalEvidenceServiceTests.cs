@@ -193,6 +193,152 @@ public sealed class TradingDecisionTechnicalEvidenceServiceTests
         Assert.Single(db.TradingDecisionTechnicalSnapshots);
     }
 
+    [Fact]
+    public async Task Ensure_ReusesCurrentEvidenceWithoutAnotherProviderRequest()
+    {
+        await using var db = Db();
+        db.TradingDecisionPlans.Add(ActivePlan());
+        await db.SaveChangesAsync();
+        var scanner = new FakeScanner();
+        var service = new TradingDecisionTechnicalEvidenceService(db, scanner, new FakeResolver());
+
+        var first = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        var second = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+
+        Assert.Equal(1, first.RebuiltSymbols);
+        Assert.Equal(1, second.ReusedSymbols);
+        Assert.Equal(1, scanner.Calls);
+        Assert.Single(db.TradingDecisionTechnicalSnapshots);
+    }
+
+    [Fact]
+    public async Task Ensure_RefreshesStaleEvidenceForTheCurrentSession()
+    {
+        await using var db = Db();
+        db.TradingDecisionPlans.Add(ActivePlan());
+        await db.SaveChangesAsync();
+        var scanner = new FakeScanner();
+        var service = new TradingDecisionTechnicalEvidenceService(db, scanner, new FakeResolver());
+
+        await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        var stored = db.TradingDecisionTechnicalSnapshots.Single();
+        stored.EvidenceSession = stored.EvidenceSession.AddDays(-1);
+        await db.SaveChangesAsync();
+        scanner.ChangeEvidence();
+
+        var refreshed = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+
+        Assert.Equal(1, refreshed.RebuiltSymbols);
+        Assert.Equal(2, scanner.Calls);
+        Assert.Equal(2, db.TradingDecisionTechnicalSnapshots.Count());
+    }
+
+    [Fact]
+    public async Task GetLatest_MarksPriorSessionEvidenceStale()
+    {
+        await using var db = Db();
+        db.TradingDecisionPlans.Add(ActivePlan());
+        await db.SaveChangesAsync();
+        var service = new TradingDecisionTechnicalEvidenceService(db, new FakeScanner(), new FakeResolver());
+        await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        var stored = db.TradingDecisionTechnicalSnapshots.Single();
+        stored.EvidenceSession = stored.EvidenceSession.AddDays(-7);
+        await db.SaveChangesAsync();
+
+        var latest = await service.GetLatestAsync(UserId, ["PMX.TO"], CancellationToken.None);
+
+        Assert.Equal("Stale", latest["PMX.TO"].Status);
+    }
+
+    [Fact]
+    public async Task Ensure_ConcurrentSameSymbolRequest_WaitsAndReusesOneScan()
+    {
+        await using var db = Db();
+        db.TradingDecisionPlans.Add(ActivePlan());
+        await db.SaveChangesAsync();
+        var scanner = new FakeScanner();
+        scanner.BlockNext();
+        var service = new TradingDecisionTechnicalEvidenceService(db, scanner, new FakeResolver());
+
+        var first = service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        await scanner.WaitUntilStartedAsync();
+        var second = service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        scanner.Release();
+
+        var results = await Task.WhenAll(first, second);
+
+        Assert.Equal(1, scanner.Calls);
+        Assert.Single(db.TradingDecisionTechnicalSnapshots);
+        Assert.Equal(1, results[0].RebuiltSymbols + results[1].RebuiltSymbols);
+        Assert.Equal(1, results[0].ReusedSymbols + results[1].ReusedSymbols);
+    }
+
+    [Fact]
+    public async Task Ensure_ProviderFailureLeavesTheManualPlanSavedAndAllowsLaterRecovery()
+    {
+        await using var db = Db();
+        db.TradingDecisionPlans.Add(ActivePlan());
+        await db.SaveChangesAsync();
+        var scanner = new FakeScanner();
+        scanner.FailNext();
+        var service = new TradingDecisionTechnicalEvidenceService(db, scanner, new FakeResolver());
+
+        var failed = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        var unavailable = db.TradingDecisionTechnicalSnapshots.Single();
+        var deferred = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+        Assert.Equal(1, scanner.Calls);
+        Assert.Equal(1, deferred.UnavailableSymbols);
+        unavailable.ComputedAtUtc = DateTime.UtcNow.AddMinutes(-31);
+        await db.SaveChangesAsync();
+        var recovered = await service.EnsureAsync(UserId, "PMX.TO", CancellationToken.None);
+
+        Assert.Equal(1, failed.UnavailableSymbols);
+        Assert.True(db.TradingDecisionPlans.Single().IsActive);
+        Assert.Equal(1, recovered.RebuiltSymbols);
+        Assert.Equal(2, scanner.Calls);
+    }
+
+    [Fact]
+    public async Task Ensure_IndependentUsAndTsxListingsKeepSeparateIdentityAndCurrency()
+    {
+        await using var db = Db();
+        var us = ActivePlan();
+        us.Symbol = "AVGO";
+        us.AnalysisSymbol = "AVGO";
+        us.AnalysisMarket = "US";
+        us.AnalysisCurrency = "USD";
+        us.Currency = "USD";
+        var tsx = ActivePlan();
+        tsx.Symbol = "AVGO.TO";
+        tsx.AnalysisSymbol = "AVGO.TO";
+        tsx.AnalysisMarket = "CA";
+        tsx.AnalysisCurrency = "CAD";
+        tsx.Currency = "CAD";
+        db.TradingDecisionPlans.AddRange(us, tsx);
+        await db.SaveChangesAsync();
+        var scanner = new FakeScanner();
+        var service = new TradingDecisionTechnicalEvidenceService(db, scanner, new FakeResolver());
+
+        await service.EnsureAsync(UserId, "AVGO", CancellationToken.None);
+        await service.EnsureAsync(UserId, "AVGO.TO", CancellationToken.None);
+
+        var snapshots = await db.TradingDecisionTechnicalSnapshots.OrderBy(s => s.Symbol).ToListAsync();
+        Assert.Equal(["AVGO", "AVGO.TO"], snapshots.Select(s => s.Symbol));
+        Assert.Equal(["USD", "CAD"], snapshots.Select(s => s.AnalysisCurrency));
+    }
+
+    private static TradingDecisionPlan ActivePlan() => new()
+    {
+        UserId = UserId,
+        Symbol = "PMX.TO",
+        CompanyName = "PMX",
+        Role = TradingDecisionPlanRoles.Swing,
+        Intent = TradingDecisionPlanIntents.Buy,
+        ManualAction = "BUY on supported retest",
+        Currency = "CAD",
+        IsActive = true,
+    };
+
     private static AppDbContext Db() =>
         new(new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -204,9 +350,13 @@ public sealed class TradingDecisionTechnicalEvidenceServiceTests
             ResolveReadOnlyAsync(tradingTicker, userId, ct);
         public Task<ResolvedSecurityAnalysis> ResolveReadOnlyAsync(
             string tradingTicker, string? userId, CancellationToken ct = default) =>
-            Task.FromResult(new ResolvedSecurityAnalysis(
-                tradingTicker, tradingTicker, "CA", "CAD", false,
-                UnderlyingResolutionStatus.NotApplicable, null));
+            Task.FromResult(tradingTicker.EndsWith(".TO", StringComparison.OrdinalIgnoreCase)
+                ? new ResolvedSecurityAnalysis(
+                    tradingTicker, tradingTicker, "CA", "CAD", false,
+                    UnderlyingResolutionStatus.NotApplicable, null)
+                : new ResolvedSecurityAnalysis(
+                    tradingTicker, tradingTicker, "US", "USD", false,
+                    UnderlyingResolutionStatus.NotApplicable, null));
         public Task<bool> ValidateUnderlyingTickerAsync(string underlyingTicker, CancellationToken ct = default) =>
             Task.FromResult(true);
         public Task<ResolvedSecurityAnalysis> SaveUserMappingAsync(
@@ -267,8 +417,8 @@ public sealed class TradingDecisionTechnicalEvidenceServiceTests
             {
                 Symbol = symbol,
                 AnalysisTicker = symbol,
-                AnalysisMarket = "CA",
-                AnalysisCurrency = "CAD",
+                AnalysisMarket = symbol.EndsWith(".TO", StringComparison.OrdinalIgnoreCase) ? "CA" : "US",
+                AnalysisCurrency = symbol.EndsWith(".TO", StringComparison.OrdinalIgnoreCase) ? "CAD" : "USD",
                 CurrentPrice = _changed ? 20.25m : 20m,
                 OpenPrice = _changed ? 19.80m : 19.60m,
                 DayHigh = _changed ? 20.50m : 20.25m,

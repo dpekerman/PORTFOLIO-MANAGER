@@ -1,6 +1,9 @@
 import { expect, test } from './support/test';
 import { expectNoHorizontalPageOverflow } from './support/overflow';
-import { tradingDecisionState } from './fixtures/trading-decisions';
+import {
+  completeAutomaticTechnicalEvidenceMock,
+  tradingDecisionState,
+} from './fixtures/trading-decisions';
 
 test.describe('PM-009 Trading Decisions', () => {
   test.beforeEach(async ({ page }) => {
@@ -247,6 +250,86 @@ test.describe('PM-009 Trading Decisions', () => {
 
     await page.reload();
     await expect(page.getByTestId('manual-card')).toContainText('5');
+  });
+
+  test('automatically discovers technical levels after a manual plan saves', async ({ page }) => {
+    await page.getByTestId('add-manual-plan').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
+    await page.getByRole('option', { name: /AAPL/ }).first().click();
+    await dialog.getByLabel('Manual action').fill('SELL / EXIT');
+    await dialog.getByLabel('Intent').click();
+    await page.getByRole('option', { name: 'SELL', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Save Plan' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Technical evidence for AAPL is available.')).toBeVisible();
+    await page.getByTestId('manual-card').click();
+    const allFields = page.getByLabel('Show all fields on each card').first();
+    if (await allFields.isVisible() && await allFields.getAttribute('aria-checked') !== 'true') {
+      await allFields.click();
+    }
+    const row = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
+    await expect(row).toContainText('100.00');
+    await expect(row).toContainText('96.00');
+    await expect(row).toContainText('105.00');
+    await expect(row).toContainText('Monitor verified technical levels.');
+    await expect(row).toContainText('No app recommendation');
+  });
+
+  test('recovers technical evidence after the browser closes during the first analysis request', async ({ page }) => {
+    let firstRequest = true;
+    await page.route('**/api/trading-decisions/technical-evidence/**', async (route) => {
+      if (firstRequest) {
+        firstRequest = false;
+        await route.abort('failed');
+        return;
+      }
+      const symbol = decodeURIComponent(route.request().url().split('/').pop() ?? '');
+      completeAutomaticTechnicalEvidenceMock(symbol);
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          requestedSymbols: 1,
+          reusedSymbols: 0,
+          rebuiltSymbols: 1,
+          unavailableSymbols: 0,
+          warnings: [],
+        }),
+      });
+    });
+
+    await page.getByTestId('add-manual-plan').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
+    await page.getByRole('option', { name: /AAPL/ }).first().click();
+    await dialog.getByLabel('Manual action').fill('SELL / EXIT');
+    await dialog.getByLabel('Intent').click();
+    await page.getByRole('option', { name: 'SELL', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Save Plan' }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => firstRequest).toBe(false);
+
+    await page.reload();
+
+    await page.getByTestId('manual-card').click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
+    await expect(row).toContainText('96.00');
+  });
+
+  test('recovers stale manual-only evidence on the next board load', async ({ page }) => {
+    const mda = tradingDecisionState.board.rows.find((row) => row.symbol === 'MDA.TO');
+    expect(mda).toBeDefined();
+    mda!.technicalEvidenceState = 'Stale';
+    mda!.technicalLevels = [];
+    mda!.primaryTechnicalLevel = undefined;
+    mda!.resistanceTechnicalLevel = undefined;
+
+    await page.reload();
+
+    await page.getByTestId('manual-card').click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'MDA.TO' });
+    await expect(row).toContainText('96.00');
   });
 
   test('captures the approved board layout with synthetic evidence', async ({ page }, info) => {
