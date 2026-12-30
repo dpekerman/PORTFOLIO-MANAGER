@@ -192,6 +192,7 @@ public sealed class TradingDecisionsService(
             if (matches.Count != 1) { combinedSystem.Add(row); continue; }
             var plan = matches[0];
             consumedManual.Add(plan.Id);
+            opportunityBySymbol.TryGetValue(row.Symbol, out var matchedOpportunity);
             var combined = row with
             {
                 HasManualPlan = true,
@@ -199,6 +200,7 @@ public sealed class TradingDecisionsService(
                 ManualPlans = [plan],
                 Management = new TradingDecisionManagementDto(
                     "ManualPlan", plan.ManualAction, plan.Notes, null),
+                Details = AddManualPlanEvidence(row.Details, matchedOpportunity, plan),
                 ApplicationNextCondition = row.NextCondition,
                 ManualNextCondition = plan.NextCondition,
                 TechnicalLevels = AddPersonalLevels(row.TechnicalLevels ?? [], plan, row.Quote),
@@ -264,10 +266,14 @@ public sealed class TradingDecisionsService(
                     ?? states.FirstOrDefault(s =>
                         string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                         && IsPhase7TechnicalState(s));
+                var personalState = states.FirstOrDefault(s =>
+                    string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                    && s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                    && s.CurrentState != TradingDecisionMonitorStates.Wait);
                 var state = technicalState is not null
                             && technicalState.CurrentState != TradingDecisionMonitorStates.Wait
                     ? technicalState
-                    : primaryState;
+                    : personalState ?? primaryState;
                 var currentQuoteAvailable =
                     !TradingCalendar.IsRegularSessionOpen(now, currentRow.Symbol)
                     || quoteState is not null
@@ -282,12 +288,13 @@ public sealed class TradingDecisionsService(
                 return currentRow with
                 {
                     DecisionStatus = status,
-                    ShortNextCondition = ManualNextCondition(currentRow, status)
+                    ShortNextCondition = ManualNextCondition(currentRow, status, personalState)
                         ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                             status, currentRow.PrimaryTechnicalLevel, currentRow.Category,
                             currentRow.UsesUnderlying, currentRow.Quote.Currency, currentRow.AppAction),
                     IntradayConfirmation = BuildIntradayConfirmation(
                         technicalState, currentQuoteAvailable),
+                    PersonalCondition = BuildPersonalCondition(personalState),
                 };
             }).ToList();
         }
@@ -329,6 +336,13 @@ public sealed class TradingDecisionsService(
         var technicalLevels = AddPersonalLevels(existingLevels, plan, currentQuote);
         var primary = PrimaryLevel(technicalLevels, "Manual",
             plan.Intent is "BUY" or "ADD");
+        var balancedEvidence = BalancedEvidence(
+            null,
+            opportunity?.Freshness.IsStale == true ? null : opportunity,
+            null,
+            plan.Intent is TradingDecisionPlanIntents.Sell or TradingDecisionPlanIntents.Trim
+                or TradingDecisionPlanIntents.Protect,
+            plan.Role);
         return WithDecisionSummary(new TradingDecisionRowDto(
             rowKey,
             rowKey,
@@ -360,9 +374,9 @@ public sealed class TradingDecisionsService(
             plan.IsIllustrative ? "Illustrative / unvalidated" : "Manual",
             2,
             new TradingDecisionDetailsDto(
-                null, null, [], ["Manual plan — not an authoritative app recommendation"],
-                [], "User-created manual plan",
-                [], ["Manual plan is not an authoritative app recommendation"],
+                null, null, [], [],
+                [], "User-created manual plan — advisory, not an authoritative app recommendation",
+                balancedEvidence.For, balancedEvidence.Against,
                 [
                     .. (plan.IsIllustrative
                         ? ["Personal level is illustrative and unvalidated"]
@@ -744,7 +758,7 @@ public sealed class TradingDecisionsService(
     {
         var trigger = TradingDecisionLevelSelectionPolicy.SelectTrigger(
             row.Category, row.TechnicalLevels ?? [], row.TechnicalEvidenceState == "Stale");
-        var target = TradingDecisionLevelSelectionPolicy.SelectTarget(
+        var target = TradingDecisionLevelSelectionPolicy.SelectMyLevel(
             row.Category, row.TechnicalLevels ?? []);
         var resistance = TradingDecisionLevelSelectionPolicy.SelectResistance(row.TechnicalLevels ?? []);
         var status = TradingDecisionLevelSelectionPolicy.InitialStatus(
@@ -803,8 +817,29 @@ public sealed class TradingDecisionsService(
         return issues;
     }
 
-    private static string? ManualNextCondition(TradingDecisionRowDto row, string status)
+    private static string? ManualNextCondition(
+        TradingDecisionRowDto row,
+        string status,
+        TradingDecisionMonitorState? personalState = null)
     {
+        if (status == "PERSONAL LEVEL REACHED")
+        {
+            if (personalState?.LevelKind == "PersonalTarget")
+                return "Saved personal target reached; review plan";
+            if (personalState?.LevelKind == "PersonalInvalidation")
+                return "Personal stop condition reached; review plan";
+            var intent = row.ManualPlans?.FirstOrDefault()?.Intent;
+            return intent switch
+            {
+                TradingDecisionPlanIntents.Buy => "My buy price reached; review plan",
+                TradingDecisionPlanIntents.Add => "My add price reached; review plan",
+                TradingDecisionPlanIntents.Sell => "My sell price reached; review plan",
+                TradingDecisionPlanIntents.Trim => "My trim price reached; review plan",
+                TradingDecisionPlanIntents.Protect => "My protection condition reached; review plan",
+                TradingDecisionPlanIntents.Watch => "My watch price reached; review plan",
+                _ => "My price condition reached; review plan",
+            };
+        }
         if (row.Category != "Manual" || status != "MANUAL") return null;
         var plan = row.ManualPlans?.FirstOrDefault();
         if (plan is null) return null;
@@ -880,6 +915,33 @@ public sealed class TradingDecisionsService(
             TradingDecisionMonitorPolicy.RequiredConfirmationObservations,
             TradingDecisionMonitorPolicy.RequiredConfirmationElapsedMinutes,
             state.FirstTouchedAtUtc, latest, state.LastObservedPrice, reason);
+    }
+
+    private static TradingDecisionPersonalConditionDto? BuildPersonalCondition(
+        TradingDecisionMonitorState? state)
+    {
+        if (state?.CurrentState != TradingDecisionMonitorStates.ZoneTouched)
+            return null;
+        var reason = state.LevelKind switch
+        {
+            "PersonalTarget" => "Saved personal target condition was reached.",
+            "PersonalInvalidation" => "Personal stop or invalidation condition was reached.",
+            _ => state.ManualIntent switch
+            {
+                TradingDecisionPlanIntents.Buy => "My buy price condition was reached.",
+                TradingDecisionPlanIntents.Add => "My add price condition was reached.",
+                TradingDecisionPlanIntents.Sell => "My sell price condition was reached.",
+                TradingDecisionPlanIntents.Trim => "My trim price condition was reached.",
+                TradingDecisionPlanIntents.Protect => "My protection price condition was reached.",
+                TradingDecisionPlanIntents.Watch => "My watched personal price condition was reached.",
+                _ => "A personal price condition was reached.",
+            },
+        };
+        return new(
+            "PERSONAL LEVEL REACHED",
+            state.LastObservedPrice,
+            state.LastQuoteTimestampUtc,
+            reason);
     }
 
     internal static bool IsCurrentRowQuote(
@@ -1260,6 +1322,33 @@ public sealed class TradingDecisionsService(
                 .Distinct(StringComparer.Ordinal).ToArray());
     }
 
+    private static TradingDecisionDetailsDto AddManualPlanEvidence(
+        TradingDecisionDetailsDto details,
+        OpportunityRowDto? opportunity,
+        TradingDecisionPlanDto plan)
+    {
+        if (opportunity?.Freshness.IsStale == true) return details;
+        var evidence = BalancedEvidence(
+            null,
+            opportunity,
+            null,
+            plan.Intent is TradingDecisionPlanIntents.Sell
+                or TradingDecisionPlanIntents.Trim
+                or TradingDecisionPlanIntents.Protect,
+            plan.Role);
+        return details with
+        {
+            ReasonsFor = (details.ReasonsFor ?? [])
+                .Concat(evidence.For.Select(reason => $"My Plan context: {reason}"))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray(),
+            ReasonsAgainst = (details.ReasonsAgainst ?? [])
+                .Concat(evidence.Against.Select(reason => $"My Plan context: {reason}"))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray(),
+        };
+    }
+
     private static void AddSupplementaryEvidence(
         List<string> supporting,
         List<string> counter,
@@ -1347,7 +1436,7 @@ public sealed class TradingDecisionsService(
         {
             var distance = (resistance.Value - price.Value) / price.Value * 100m;
             counter.Add(prefix
-                + $"Resistance at {resistance:0.##} is {distance:0.0}% above price; proximity alone does not prove a breakout.");
+                + $"At the completed-session evidence price, resistance at {resistance:0.##} is {distance:0.0}% above price; current quote distance may differ.");
         }
 
         var divergence = opportunity.RsiDivergence;

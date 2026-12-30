@@ -69,7 +69,8 @@ small {
 
 .status-chip[data-status='CONFIRMED'],
 .status-chip[data-status='SUPPORT HELD'],
-.status-chip[data-status='BREAKOUT HELD'] {
+.status-chip[data-status='BREAKOUT HELD'],
+.status-chip[data-status='PERSONAL LEVEL REACHED'] {
   color: #16613f;
   background: #d8f3e5;
 }
@@ -81,14 +82,19 @@ small {
   background: #e1ebff;
 }
 
+.status-chip[data-status='CONFIRMATION PENDING'] {
+  color: #236044;
+  background: #e0f3e8;
+}
+
 .status-chip[data-status='FAILED'],
-.status-chip[data-status='CONDITION FAILED'],
-.status-chip[data-status='DATA ISSUE'] {
+.status-chip[data-status='CONDITION FAILED'] {
   color: #9d263b;
   background: #fee2e8;
 }
 
 .status-chip[data-status='APPROACHING'],
+.status-chip[data-status='DATA ISSUE'],
 .status-chip[data-status='REVALIDATE'] {
   color: #8a5200;
   background: #fff0ce;
@@ -121,6 +127,12 @@ small {
 .action-exit {
   color: #9d263b;
   background: #fee2e8;
+}
+
+.action-trim,
+.action-protect {
+  color: #8a5200;
+  background: #fff0ce;
 }
 
 .action-watch {
@@ -217,6 +229,32 @@ small {
 .level-distance {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.level-distance.distance-negative {
+  color: #b42343;
+}
+
+.level-distance.distance-positive {
+  color: #16704a;
+}
+
+:host-context(body:not(.light-theme)) .level-distance.distance-negative {
+  color: #ff8fa6;
+}
+
+:host-context(body:not(.light-theme)) .level-distance.distance-positive {
+  color: #64d6a0;
+}
+
+.secondary-level {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bg-border);
+
+  > strong {
+    color: var(--text-primary);
+  }
 }
 
 .source-label {

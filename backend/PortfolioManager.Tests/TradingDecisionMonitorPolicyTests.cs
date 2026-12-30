@@ -140,6 +140,32 @@ public sealed class TradingDecisionMonitorPolicyTests
         Assert.True(confirmedBuffer.ShouldPersistEvent);
     }
 
+    [Fact]
+    public void WcnHeldBreakout_FailsOnlyAfterBelowInvalidationBoundary()
+    {
+        var target = Target("Technical", "BreakoutReclaim", "VerifiedStructural") with
+        {
+            LowerPrice = 251.8908m,
+            UpperPrice = 251.8908m,
+            AnchorPrice = 251.8908m,
+            Atr = 4.9739m,
+        };
+        var held = State();
+        held.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        held.CurrentState = TradingDecisionMonitorStates.BreakoutHeld;
+        held.LastQuoteTimestampUtc = new DateTime(2026, 12, 30, 14, 44, 58, DateTimeKind.Utc);
+        var invalidationBoundary =
+            target.AnchorPrice - target.Atr!.Value * Options().ConfirmationAtrMultiple;
+
+        var expected = TradingDecisionMonitorPolicy.Evaluate(
+            target, held, 251.17m, Options(),
+            new DateTime(2026, 12, 30, 18, 35, 0, DateTimeKind.Utc));
+
+        Assert.True(251.17m < invalidationBoundary);
+        Assert.Equal(TradingDecisionMonitorStates.SetupFailed, expected.CurrentState);
+        Assert.Equal(TradingDecisionMonitorEventTypes.TechnicalInvalidation, expected.EventType);
+    }
+
     private static TradingDecisionMonitorTarget Target(
         string sourceType, string kind, string classification) =>
         new(

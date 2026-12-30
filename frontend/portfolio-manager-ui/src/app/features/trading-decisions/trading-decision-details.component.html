@@ -106,6 +106,21 @@
       </article>
     }
 
+    @if (row().personalCondition; as personalCondition) {
+      <article class="detail-card personal-condition">
+        <h3><mat-icon>person_pin_circle</mat-icon> Personal price condition</h3>
+        <p>{{ personalCondition.reason }}</p>
+        <dl>
+          <div><dt>Status</dt><dd>{{ personalCondition.state }}</dd></div>
+          <div><dt>Observed price</dt><dd>{{ money(personalCondition.observedPrice, row().quote.currency) }}</dd></div>
+        </dl>
+        @if (personalCondition.quoteTimestampUtc) {
+          <p class="timestamps">Quote as of {{ personalCondition.quoteTimestampUtc | date: 'medium' }}</p>
+        }
+        <p class="evidence-note">A personal price condition is not a technical confirmation or an authoritative BUY.</p>
+      </article>
+    }
+
     <article class="detail-card levels">
       <h3><mat-icon>analytics</mat-icon> Technical Watch Levels</h3>
       <p class="evidence-note">{{ technicalLabel(row()) }}</p>

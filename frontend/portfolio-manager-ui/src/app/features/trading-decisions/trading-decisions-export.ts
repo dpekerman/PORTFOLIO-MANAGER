@@ -35,10 +35,13 @@ const columns: readonly ExportColumn[] = [
   { header: 'Market State', kind: 'text', value: (r) => r.quote.marketState },
   { header: 'Quote Freshness', kind: 'text', value: (r) => r.quote.freshness },
   { header: 'Quote Provider Time', kind: 'text', value: (r) => r.quote.providerPriceAtUtc },
-  { header: 'Support', kind: 'money', value: (r) => r.levels.support },
+  { header: 'Technical Level', kind: 'money', value: (r) => r.primaryTechnicalLevel?.anchorPrice ?? null },
+  { header: 'Technical Level Type', kind: 'text', value: (r) => r.primaryTechnicalLevel?.label ?? r.primaryTechnicalLevel?.kind ?? null },
+  { header: 'Structural Support', kind: 'money', value: (r) => secondarySupport(r)?.anchorPrice ?? null },
   { header: 'Resistance', kind: 'money', value: (r) => r.levels.resistance },
-  { header: 'Entry', kind: 'money', value: (r) => firstPlan(r)?.entryPrice ?? r.levels.entry },
-  { header: 'Target', kind: 'money', value: (r) => firstPlan(r)?.targetPrice ?? r.levels.target },
+  { header: 'My Level', kind: 'money', value: (r) => r.targetTechnicalLevel?.anchorPrice ?? firstPlan(r)?.entryPrice ?? null },
+  { header: 'My Level Type', kind: 'text', value: (r) => r.targetTechnicalLevel?.kind ?? null },
+  { header: 'Saved Personal Target', kind: 'money', value: (r) => firstPlan(r)?.targetPrice ?? null },
   { header: 'Stop', kind: 'money', value: (r) => firstPlan(r)?.stopPrice ?? r.levels.stop },
   { header: 'Percentage', kind: 'pct', value: (r) => firstPlan(r)?.percentage ?? null },
   { header: 'Quantity', kind: 'text', value: (r) => firstPlan(r)?.quantity ?? null },
@@ -107,4 +110,12 @@ function toCsv(rows: readonly ExportCell[][]): string {
 
 function firstPlan(row: TradingDecisionRow) {
   return row.manualPlans?.[0];
+}
+
+function secondarySupport(row: TradingDecisionRow) {
+  return (row.technicalLevels ?? []).find((level) =>
+    level.kind === 'Support'
+    && level.levelKey !== row.primaryTechnicalLevel?.levelKey
+    && level.isDistanceComparable
+  ) ?? null;
 }

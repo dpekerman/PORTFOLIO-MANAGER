@@ -13,6 +13,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
   TradingDecisionPlan,
+  TradingDecisionPlanIntent,
   TradingDecisionTechnicalLevel,
   TradingDecisionRow,
   TradingDecisionSortKey,
@@ -91,9 +92,68 @@ export class TradingDecisionsGridComponent {
     return this.money(level.anchorPrice);
   }
 
-  protected triggerDistance(level: TradingDecisionTechnicalLevel | null | undefined): string {
-    if (!level?.isDistanceComparable || level.distancePct === null) return '—';
-    return `${this.demo.maskPercent(level.distancePct).toFixed(2)}%`;
+  protected triggerDistance(
+    row: TradingDecisionRow,
+    level: TradingDecisionTechnicalLevel | null | undefined,
+  ): string {
+    if (!this.canDisplayDistance(row, level)) return '—';
+    const rounded = Math.abs(this.demo.maskPercent(level.distancePct)) < 0.005
+      ? 0
+      : this.demo.maskPercent(level.distancePct);
+    return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}%`;
+  }
+
+  protected distanceTone(
+    row: TradingDecisionRow,
+    level: TradingDecisionTechnicalLevel | null | undefined,
+  ): 'positive' | 'negative' | 'neutral' {
+    if (!this.canDisplayDistance(row, level)) return 'neutral';
+    const value = this.demo.maskPercent(level.distancePct);
+    if (Math.abs(value) < 0.005) return 'neutral';
+    return value > 0 ? 'positive' : 'negative';
+  }
+
+  private canDisplayDistance(
+    row: TradingDecisionRow,
+    level: TradingDecisionTechnicalLevel | null | undefined,
+  ): level is TradingDecisionTechnicalLevel & { distancePct: number } {
+    return !!level?.isDistanceComparable
+      && level.distancePct !== null
+      && row.quote.freshness !== 'Stale'
+      && row.quote.freshness !== 'Unavailable';
+  }
+
+  protected secondarySupport(row: TradingDecisionRow): TradingDecisionTechnicalLevel | null {
+    const primary = row.primaryTechnicalLevel;
+    if (!primary || primary.kind === 'Support') return null;
+    return (row.technicalLevels ?? []).find((level) =>
+      level.kind === 'Support'
+      && level.isDistanceComparable
+      && level.classification !== 'ProvisionalHypothesis'
+      && level.levelKey !== primary.levelKey,
+    ) ?? null;
+  }
+
+  protected myLevelLabel(
+    row: TradingDecisionRow,
+    level: TradingDecisionTechnicalLevel,
+  ): string {
+    if (level.kind === 'RiskPlanTarget') return 'Risk Plan target';
+    if (level.kind === 'PersonalTarget') return 'Saved personal target';
+    if (level.kind !== 'PersonalEntry') return this.evidenceType(level.kind);
+    const intent = row.manualPlans?.[0]?.intent;
+    return ({
+      BUY: 'My buy price',
+      ADD: 'My add price',
+      SELL: 'My sell price',
+      TRIM: 'My trim price',
+      WATCH: 'My watch price',
+      PROTECT: 'My execution level',
+    } as Record<TradingDecisionPlanIntent, string>)[intent ?? 'WATCH'];
+  }
+
+  protected isTrimOrProtect(action: string): boolean {
+    return /TRIM|PROTECT/i.test(action);
   }
 
   protected evidenceType(kind: TradingDecisionTechnicalLevel['kind']): string {
@@ -108,7 +168,7 @@ export class TradingDecisionsGridComponent {
       PersonalTarget: 'My target',
       PersonalInvalidation: 'My stop',
       CapturedThesis: 'Captured level',
-      RiskPlanTarget: 'Risk Plan',
+      RiskPlanTarget: 'Risk Plan target',
     } satisfies Record<TradingDecisionTechnicalLevel['kind'], string>)[kind];
   }
 

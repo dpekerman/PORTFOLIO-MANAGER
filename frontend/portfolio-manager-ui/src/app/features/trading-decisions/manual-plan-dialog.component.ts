@@ -28,6 +28,7 @@ import {
 } from '../../core/models/portfolio.models';
 import { PortfolioApiService } from '../../core/services/portfolio-api.service';
 import { TradingDecisionsStore } from '../../core/store/trading-decisions.store';
+import { DemoModeStore } from '../../core/store/demo-mode.store';
 
 export interface ManualPlanDialogData {
   plan?: TradingDecisionPlan;
@@ -80,6 +81,7 @@ export class ManualPlanDialogComponent {
   private readonly dialogRef = inject(MatDialogRef<ManualPlanDialogComponent>);
   private readonly data = inject<ManualPlanDialogData | null>(MAT_DIALOG_DATA, { optional: true });
   private readonly snackBar = inject(MatSnackBar);
+  private readonly demo = inject(DemoModeStore);
   private readonly searchSubject = new Subject<string>();
 
   protected readonly searchResults = signal<SymbolSearchResult[]>([]);
@@ -201,6 +203,36 @@ export class ManualPlanDialogComponent {
 
   protected cancel(): void {
     this.dialogRef.close(false);
+  }
+
+  protected referencePrice(value: number | null | undefined): string {
+    if (value === null || value === undefined) return '—';
+    return this.demo.maskValue(value).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  protected technicalReference(
+    row: TradingDecisionRow,
+    kind: 'Support' | 'ResistanceTarget' | 'RetestZone' | 'BreakoutReclaim',
+  ) {
+    return (row.technicalLevels ?? []).find((level) =>
+      level.kind === kind
+      && level.isDistanceComparable
+      && level.classification !== 'ProvisionalHypothesis',
+    ) ?? null;
+  }
+
+  protected technicalTrigger(row: TradingDecisionRow) {
+    const primary = row.primaryTechnicalLevel;
+    if (!primary || primary.kind === 'Support') return null;
+    return primary;
+  }
+
+  protected technicalResistance(row: TradingDecisionRow) {
+    return row.resistanceTechnicalLevel
+      ?? this.technicalReference(row, 'ResistanceTarget');
   }
 
   protected applyTemplate(label: string): void {

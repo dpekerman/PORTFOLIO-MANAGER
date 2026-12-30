@@ -93,6 +93,12 @@ public sealed record TradingDecisionIntradayConfirmationDto(
     decimal? ObservedPrice,
     string Reason);
 
+public sealed record TradingDecisionPersonalConditionDto(
+    string State,
+    decimal? ObservedPrice,
+    DateTime? QuoteTimestampUtc,
+    string Reason);
+
 public sealed record TradingDecisionRowDto(
     string RowKey,
     string StableIdentity,
@@ -137,7 +143,8 @@ public sealed record TradingDecisionRowDto(
     TradingDecisionTechnicalLevelDto? ResistanceTechnicalLevel = null,
     string DecisionStatus = "WAIT",
     string? ShortNextCondition = null,
-    TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null);
+    TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null,
+    TradingDecisionPersonalConditionDto? PersonalCondition = null);
 
 public sealed record TradingDecisionsResponse(
     TradingDecisionSummaryDto Summary,

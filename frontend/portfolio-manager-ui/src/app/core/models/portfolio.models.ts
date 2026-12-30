@@ -2316,6 +2316,13 @@ export interface TradingDecisionIntradayConfirmation {
   reason: string;
 }
 
+export interface TradingDecisionPersonalCondition {
+  state: 'PERSONAL LEVEL REACHED';
+  observedPrice: number | null;
+  quoteTimestampUtc: string | null;
+  reason: string;
+}
+
 export interface TradingDecisionRow {
   rowKey: string;
   stableIdentity: string;
@@ -2365,6 +2372,7 @@ export interface TradingDecisionRow {
     | 'CONFIRMATION PENDING'
     | 'SUPPORT HELD'
     | 'BREAKOUT HELD'
+    | 'PERSONAL LEVEL REACHED'
     | 'CONDITION FAILED'
     | 'CONFIRMED'
     | 'REVALIDATE'
@@ -2372,6 +2380,7 @@ export interface TradingDecisionRow {
     | 'MANUAL';
   shortNextCondition?: string | null;
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
+  personalCondition?: TradingDecisionPersonalCondition | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';

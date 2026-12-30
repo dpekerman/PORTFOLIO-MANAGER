@@ -205,6 +205,201 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(table).toContainText('BUY REPLACEMENT');
   });
 
+  test('separates technical, resistance and personal levels with signed distance colors', async ({ page }) => {
+    await expect.poll(() =>
+      tradingDecisionState.board.rows.filter((row) =>
+        row.category === 'Manual'
+        && row.technicalEvidenceState !== 'Unavailable'
+        && row.technicalEvidenceState !== 'Stale',
+      ).length,
+    ).toBe(4);
+    const cnr = tradingDecisionState.board.rows.find((row) => row.symbol === 'CNR.TO');
+    expect(cnr).toBeDefined();
+    const plan = cnr!.manualPlans![0];
+    plan.entryPrice = 170;
+    cnr!.quote = { ...cnr!.quote, price: 178.91, currency: 'CAD' };
+    cnr!.primaryTechnicalLevel = {
+      levelKey: 'cnr-retest',
+      kind: 'RetestZone',
+      classification: 'VerifiedStructural',
+      label: 'Retest',
+      lowerPrice: 168.33,
+      upperPrice: 168.33,
+      anchorPrice: 168.33,
+      currency: 'CAD',
+      securitySymbol: 'CNR.TO',
+      priceBasis: 'ListingComparable',
+      distanceAbs: -10.58,
+      distancePct: -5.91,
+      distanceAtr: -2,
+      atr: 5.29,
+      isDistanceComparable: true,
+      distanceUnavailableReason: null,
+      source: 'Setup Quality',
+      policyVersion: 'pm029-v1',
+      evidenceSession: '2026-12-29',
+      evaluatedAtUtc: '2026-12-29T21:00:00Z',
+      quality: 1,
+      reasonCodes: [],
+      nextCondition: 'Test retest support.',
+    };
+    const support = {
+      ...cnr!.primaryTechnicalLevel!,
+      levelKey: 'cnr-support',
+      kind: 'Support' as const,
+      label: 'Structural support',
+      anchorPrice: 166.2,
+      lowerPrice: 166.2,
+      upperPrice: 166.2,
+      distancePct: -7.1,
+    };
+    cnr!.technicalLevels = [cnr!.primaryTechnicalLevel, support, {
+      ...cnr!.primaryTechnicalLevel,
+      levelKey: 'cnr-personal-entry',
+      kind: 'PersonalEntry',
+      classification: 'UserEnteredPersonal',
+      label: 'My buy price',
+      anchorPrice: 170,
+      lowerPrice: 170,
+      upperPrice: 170,
+      distancePct: -4.98,
+      source: 'ManualPlan',
+    }];
+    cnr!.technicalEvidenceState = 'Current';
+    cnr!.technicalEvidenceAtUtc = '2026-12-29T21:00:00Z';
+    cnr!.technicalEvidenceSession = '2026-12-29';
+    cnr!.targetTechnicalLevel = cnr!.technicalLevels![2];
+    cnr!.resistanceTechnicalLevel = {
+      ...cnr!.primaryTechnicalLevel,
+      levelKey: 'cnr-resistance',
+      kind: 'ResistanceTarget',
+      label: 'Resistance',
+      anchorPrice: 185.25,
+      lowerPrice: 185.25,
+      upperPrice: 185.25,
+      distancePct: 3.54,
+      source: 'Setup Quality',
+    };
+
+    await page.route('**/api/trading-decisions', async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(tradingDecisionState.board),
+      });
+    });
+    await page.reload();
+    await page.getByTestId('manual-card').click();
+    const allFields = page.getByLabel('Show all fields on each card');
+    if (await allFields.isVisible()
+      && await allFields.getAttribute('aria-checked') !== 'true') {
+      await allFields.click();
+    }
+    const row = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
+    await expect(row.getByRole('columnheader')).toHaveCount(0);
+    await expect(row).toContainText('Technical Level'.replace('Technical Level', 'Retest'));
+    await expect(row).toContainText('168.33');
+    await expect(row).toContainText('Support');
+    await expect(row).toContainText('185.25');
+    await expect(row).toContainText('170.00');
+    await expect(row).toContainText('My buy price');
+    await expect(row.locator('.distance-negative').first()).toContainText('-5.91%');
+    await expect(row.locator('.distance-positive').first()).toContainText('+3.54%');
+
+    for (const light of [true, false]) {
+      await page.evaluate((enabled) =>
+        document.body.classList.toggle('light-theme', enabled), light);
+      const ratios = await row.locator('.distance-negative, .distance-positive').evaluateAll((elements) => {
+        const luminance = (values: number[]) => {
+          const rgb = values.map((value) => {
+            const channel = value / 255;
+            return channel <= 0.03928
+              ? channel / 12.92
+              : Math.pow((channel + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        };
+        const parse = (value: string) =>
+          (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const background = (element: Element): number[] => {
+          let current: Element | null = element;
+          while (current) {
+            const parsed = parse(getComputedStyle(current).backgroundColor);
+            if (parsed.length === 3
+              && getComputedStyle(current).backgroundColor !== 'rgba(0, 0, 0, 0)') {
+              return parsed;
+            }
+            current = current.parentElement;
+          }
+          return [255, 255, 255];
+        };
+        return elements.map((element) => {
+          const foreground = luminance(parse(getComputedStyle(element).color));
+          const back = luminance(background(element));
+          const ratio = (Math.max(foreground, back) + 0.05)
+            / (Math.min(foreground, back) + 0.05);
+          return ratio;
+        });
+      });
+      expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    await row.getByRole('button', { name: 'Edit My Plan' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Structural support:');
+    await expect(dialog).toContainText('Technical resistance:');
+    await expect(dialog).toContainText('Shown in My Level');
+  });
+
+  test('shows a reached personal level without claiming technical confirmation', async ({ page }) => {
+    await expect.poll(() =>
+      tradingDecisionState.board.rows.filter((row) =>
+        row.category === 'Manual'
+        && row.technicalEvidenceState !== 'Unavailable'
+        && row.technicalEvidenceState !== 'Stale',
+      ).length,
+    ).toBe(4);
+    const cp = tradingDecisionState.board.rows.find((row) => row.symbol === 'CP.TO');
+    expect(cp).toBeDefined();
+    cp!.decisionStatus = 'PERSONAL LEVEL REACHED';
+    cp!.shortNextCondition = 'My sell price reached; review plan';
+    cp!.shortNextCondition = 'My sell price reached; review plan';
+    cp!.personalCondition = {
+      state: 'PERSONAL LEVEL REACHED',
+      observedPrice: 137.05,
+      quoteTimestampUtc: '2026-12-30T14:40:00Z',
+      reason: 'My sell price condition was reached.',
+    };
+    await page.route('**/api/trading-decisions', async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(tradingDecisionState.board),
+      });
+    });
+
+    await page.reload();
+    await page.getByTestId('manual-card').click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'CP.TO' });
+    await expect(row).toContainText('PERSONAL LEVEL REACHED');
+    await expect(row).toContainText('My sell price reached; review plan');
+    await row.getByRole('button', { name: 'Details' }).click();
+    const details = page.locator('tr.detail-row.has-expanded-content');
+    await expect(details).toContainText('Personal price condition');
+    await expect(details).toContainText('not a technical confirmation or an authoritative BUY');
+    await expect(details).not.toContainText('Manual plan is not an authoritative app recommendation');
+    await expect(details).toContainText('advisory, not an authoritative app recommendation');
+  });
+
+  test('shows Remove My Plan wording while preserving archive flow', async ({ page }) => {
+    await page.getByTestId('manual-card').click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
+    await row.getByRole('button', { name: 'Remove My Plan' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove My Plan for CNR.TO?' });
+    await expect(dialog).toContainText('The plan will be archived.');
+    await expect(dialog).toContainText('Application recommendations, portfolio holdings and Swing Risk Plans remain unchanged.');
+    await dialog.getByRole('button', { name: 'Keep active' }).click();
+    await expect(page.getByTestId('manual-card')).toContainText('4');
+  });
+
   test('fresh navigation excludes WATCH and manual-only BUY rows from the BUY landing', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'BUYs', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const rows = page.getByTestId('trading-decisions-table').locator('tr.decision-row');
@@ -297,9 +492,9 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(page.getByTestId('trading-decisions-table')).toContainText('TRIM 25% REVIEWED');
 
     const cnr = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
-    await cnr.getByRole('button', { name: 'Archive plan' }).click();
-    const confirmation = page.getByRole('dialog', { name: 'Archive CNR.TO manual plan?' });
-    await confirmation.getByRole('button', { name: 'Archive plan' }).click();
+    await cnr.getByRole('button', { name: 'Remove My Plan' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Remove My Plan for CNR.TO?' });
+    await confirmation.getByRole('button', { name: 'Remove My Plan' }).click();
     await expect(page.getByTestId('manual-card')).toContainText('4');
 
     await page.getByRole('button', { name: 'Archived plans' }).click();

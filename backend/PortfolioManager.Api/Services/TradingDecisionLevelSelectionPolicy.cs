@@ -12,17 +12,13 @@ public static class TradingDecisionLevelSelectionPolicy
         var comparable = levels.Where(level =>
                 level.IsDistanceComparable && level.AnchorPrice is > 0m
                 && level.Classification != "Unavailable"
-                && level.Classification != "ProvisionalHypothesis")
+                && level.Classification != "ProvisionalHypothesis"
+                && level.Classification != "UserEnteredPersonal"
+                && level.Classification != "RiskPlan")
             .ToArray();
 
-        if (category == "Manual")
-            return comparable.FirstOrDefault(level =>
-                       level.Kind is "PersonalTarget" or "PersonalEntry" or "PersonalInvalidation")
-                   ?? comparable.FirstOrDefault();
-
         if (category is "Exit" or "RiskReview")
-            return comparable.FirstOrDefault(level => level.Kind == "PersonalInvalidation")
-                   ?? comparable.FirstOrDefault(level => level.Kind == "Invalidation")
+            return comparable.FirstOrDefault(level => level.Kind == "Invalidation")
                    ?? comparable.FirstOrDefault(level => level.Kind == "Support");
 
         if (category is "Buy" or "Watch")
@@ -35,34 +31,32 @@ public static class TradingDecisionLevelSelectionPolicy
             }
             return comparable.FirstOrDefault(level => level.Kind == "RetestZone")
                    ?? comparable.FirstOrDefault(level => level.Kind == "Support")
-                   ?? comparable.FirstOrDefault(level => level.Kind == "BreakoutReclaim")
-                   ?? comparable.FirstOrDefault(level => level.Kind == "PersonalEntry");
+                   ?? comparable.FirstOrDefault(level => level.Kind == "BreakoutReclaim");
         }
 
         return comparable.FirstOrDefault();
     }
 
-    public static TradingDecisionTechnicalLevelDto? SelectTarget(
+    public static TradingDecisionTechnicalLevelDto? SelectMyLevel(
         string category, IReadOnlyList<TradingDecisionTechnicalLevelDto> levels)
     {
-        var riskTarget = levels.FirstOrDefault(level =>
-            level.Source == "Risk Plan" && level.Kind == "RiskPlanTarget");
-        if (riskTarget is not null) return riskTarget;
+        var personalEntry = levels.FirstOrDefault(level =>
+            level.AnchorPrice is > 0m
+            && level.Kind == "PersonalEntry"
+            && level.Classification == "UserEnteredPersonal");
+        if (personalEntry is not null) return personalEntry;
 
-        if (category == "Manual")
-        {
-            var personal = levels.FirstOrDefault(level =>
-                level.IsDistanceComparable
-                && level.Kind == "PersonalTarget"
-                && level.Classification == "UserEnteredPersonal");
-            if (personal is not null) return personal;
-        }
+        var personalTarget = levels.FirstOrDefault(level =>
+            level.AnchorPrice is > 0m
+            && level.Kind == "PersonalTarget"
+            && level.Classification == "UserEnteredPersonal");
+        if (personalTarget is not null) return personalTarget;
 
         return levels.FirstOrDefault(level =>
-            level.IsDistanceComparable
-            && level.Source == "Trade Setup"
-            && level.Classification == "VerifiedStructural"
-            && level.AnchorPrice is > 0m);
+            level.AnchorPrice is > 0m
+            && level.Source == "Risk Plan"
+            && level.Kind == "RiskPlanTarget"
+            && level.Classification == "RiskPlan");
     }
 
     public static TradingDecisionTechnicalLevelDto? SelectResistance(
@@ -115,6 +109,7 @@ public static class TradingDecisionLevelSelectionPolicy
             "CONFIRMATION PENDING" => "Await further valid observations",
             "SUPPORT HELD" => "Support held; review entry",
             "BREAKOUT HELD" => "Breakout held; review setup",
+            "PERSONAL LEVEL REACHED" => "My price condition reached; review plan",
             "CONDITION FAILED" => "Reassess setup",
             "CONFIRMED" => "Review confirmed action",
             "MANUAL" => "Review my plan",
@@ -162,9 +157,11 @@ public static class TradingDecisionLevelSelectionPolicy
             return state.CurrentState switch
             {
                 TradingDecisionMonitorStates.Approaching => "APPROACHING",
-                TradingDecisionMonitorStates.ZoneTouched or
-                    TradingDecisionMonitorStates.SupportTest or
+                TradingDecisionMonitorStates.SupportTest or
                     TradingDecisionMonitorStates.BreakoutTest => "TESTING",
+                TradingDecisionMonitorStates.ZoneTouched when
+                    state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan =>
+                        "PERSONAL LEVEL REACHED",
                 TradingDecisionMonitorStates.ConfirmationPending => "CONFIRMATION PENDING",
                 TradingDecisionMonitorStates.SupportHeld => "SUPPORT HELD",
                 TradingDecisionMonitorStates.BreakoutHeld => "BREAKOUT HELD",

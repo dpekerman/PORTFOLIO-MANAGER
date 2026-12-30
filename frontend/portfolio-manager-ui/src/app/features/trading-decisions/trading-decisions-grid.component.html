@@ -44,6 +44,7 @@
           [class.action-buy]="row.category === 'Buy'"
           [class.action-exit]="row.category === 'Exit'"
           [class.action-watch]="row.category === 'Watch'"
+          [class.action-trim]="isTrimOrProtect(row.appAction)"
           [matTooltip]="provenanceLabel(row.actionProvenance) + ': ' + (row.nextCondition ?? row.appAction)"
         >
           {{ row.appAction }}
@@ -66,12 +67,25 @@
     </ng-container>
 
     <ng-container matColumnDef="trigger">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="trigger">Trigger</th>
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="trigger">Technical Level</th>
       <td mat-cell *matCellDef="let row">
         @if (row.primaryTechnicalLevel; as level) {
           <strong>{{ levelValue(level) }}</strong>
-          <small class="level-distance">{{ triggerDistance(level) }}</small>
+          <small class="level-distance" [class.distance-negative]="distanceTone(row, level) === 'negative'"
+            [class.distance-positive]="distanceTone(row, level) === 'positive'">
+            {{ triggerDistance(row, level) }}
+          </small>
           <small class="source-label">{{ evidenceType(level.kind) }}</small>
+          @if (secondarySupport(row); as support) {
+            <div class="secondary-level">
+              <strong>{{ levelValue(support) }}</strong>
+              <small class="level-distance" [class.distance-negative]="distanceTone(row, support) === 'negative'"
+                [class.distance-positive]="distanceTone(row, support) === 'positive'">
+                {{ triggerDistance(row, support) }}
+              </small>
+              <small class="source-label">Support</small>
+            </div>
+          }
         } @else {
           <span class="muted">—</span>
         }
@@ -79,12 +93,15 @@
     </ng-container>
 
     <ng-container matColumnDef="target">
-      <th mat-header-cell *matHeaderCellDef mat-sort-header="target">Target</th>
+      <th mat-header-cell *matHeaderCellDef mat-sort-header="target">My Level</th>
       <td mat-cell *matCellDef="let row">
         <strong>{{ levelValue(row.targetTechnicalLevel) }}</strong>
         @if (row.targetTechnicalLevel; as target) {
-          <small class="level-distance">{{ triggerDistance(target) }}</small>
-          <small class="source-label">{{ evidenceType(target.kind) }} · {{ target.source }}</small>
+          <small class="level-distance" [class.distance-negative]="distanceTone(row, target) === 'negative'"
+            [class.distance-positive]="distanceTone(row, target) === 'positive'">
+            {{ triggerDistance(row, target) }}
+          </small>
+          <small class="source-label">{{ myLevelLabel(row, target) }}</small>
         }
       </td>
     </ng-container>
@@ -94,7 +111,10 @@
       <td mat-cell *matCellDef="let row">
         @if (row.resistanceTechnicalLevel; as resistance) {
           <strong>{{ levelValue(resistance) }}</strong>
-          <small class="level-distance">{{ triggerDistance(resistance) }}</small>
+          <small class="level-distance" [class.distance-negative]="distanceTone(row, resistance) === 'negative'"
+            [class.distance-positive]="distanceTone(row, resistance) === 'positive'">
+            {{ triggerDistance(row, resistance) }}
+          </small>
           <small class="source-label">{{ evidenceType(resistance.kind) }}</small>
         } @else {
           <span class="muted">—</span>
@@ -179,8 +199,8 @@
             <button
               mat-icon-button
               type="button"
-              matTooltip="Archive plan"
-              aria-label="Archive plan"
+              matTooltip="Remove My Plan"
+              aria-label="Remove My Plan"
               (click)="$event.stopPropagation(); manualPlanArchive.emit(plan)"
             >
               <mat-icon>archive</mat-icon>

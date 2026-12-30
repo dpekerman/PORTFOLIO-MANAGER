@@ -146,8 +146,11 @@ export class TradingDecisionsPageComponent {
   }
 
   protected editManualPlan(plan: TradingDecisionPlan): void {
+    const row = this.store.response()?.rows.find((item) =>
+      item.manualPlans?.some((candidate) => candidate.id === plan.id),
+    );
     this.dialog.open(ManualPlanDialogComponent, {
-      data: { plan },
+      data: { plan, row },
       width: '720px',
       maxWidth: 'calc(100vw - 24px)',
       autoFocus: false,
@@ -165,10 +168,10 @@ export class TradingDecisionsPageComponent {
     const confirmed = await this.dialog
       .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
         data: {
-          title: `Archive ${plan.symbol} manual plan?`,
+          title: `Remove My Plan for ${plan.symbol}?`,
           message:
-            'Archive this manual plan? It will no longer appear on active daily boards. Historical information is retained and the plan can be restored. No trade, position or broker order will be changed.',
-          confirmLabel: 'Archive plan',
+            'Remove your personal plan for this security? The plan will be archived. Application recommendations, portfolio holdings and Swing Risk Plans remain unchanged.',
+          confirmLabel: 'Remove My Plan',
           cancelLabel: 'Keep active',
           danger: true,
         },

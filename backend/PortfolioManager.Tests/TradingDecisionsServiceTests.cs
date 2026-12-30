@@ -522,12 +522,34 @@ public sealed class TradingDecisionsServiceTests
         var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
             .Rows.Single(item => item.Symbol == "AVGO");
 
-        Assert.Equal(390m, row.PrimaryTechnicalLevel?.AnchorPrice);
-        Assert.Equal(400m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal(378.66m, row.PrimaryTechnicalLevel?.AnchorPrice);
+        Assert.Equal(390m, row.TargetTechnicalLevel?.AnchorPrice);
         Assert.Equal(403m, row.ResistanceTechnicalLevel?.AnchorPrice);
         Assert.Contains(row.TechnicalLevels!, level =>
             level.Kind == "Support" && level.AnchorPrice == 378.66m);
         Assert.Equal("Current", row.TechnicalEvidenceState);
+        Assert.NotEmpty(row.Details.ReasonsFor!);
+        Assert.NotEmpty(row.Details.ReasonsAgainst!);
+        Assert.DoesNotContain(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("not an authoritative app recommendation", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ManualSell_UsesSellContextForSupplementaryEvidence()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(
+            92, "EXIT.TO", "Swing", "SELL", "SELL / EXIT"));
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "EXIT.TO");
+
+        Assert.Contains(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("My Plan context:", StringComparison.Ordinal)
+            && reason.Contains("Price is above", StringComparison.Ordinal));
+        Assert.DoesNotContain(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("not an authoritative app recommendation", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -589,7 +611,7 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
-    public async Task OwnedSwing_UsesRiskPlanTarget_WithoutReplacingItWithManualTarget()
+    public async Task OwnedSwing_UsesPersonalEntryFallbackBeforeRiskPlanTarget()
     {
         await using var db = Db();
         var harness = Create(db);
@@ -615,8 +637,8 @@ public sealed class TradingDecisionsServiceTests
         var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
             .Rows.Single(item => item.Symbol == "EXIT.TO");
 
-        Assert.Equal("Risk Plan", row.TargetTechnicalLevel?.Source);
-        Assert.Equal(16.25m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal("ManualPlan", row.TargetTechnicalLevel?.Source);
+        Assert.Equal(99m, row.TargetTechnicalLevel?.AnchorPrice);
         Assert.Equal("WAIT", row.DecisionStatus);
         Assert.Equal("EXIT remains active", row.ShortNextCondition);
         Assert.Equal(14.15m, row.Details.SavedRisk.Single().PlannedStop);
@@ -656,7 +678,7 @@ public sealed class TradingDecisionsServiceTests
             .Rows.Single(item => item.Symbol == "EXIT.TO");
 
         Assert.Null(row.TargetTechnicalLevel?.AnchorPrice);
-        Assert.Equal("Risk Plan", row.TargetTechnicalLevel?.Source);
+        Assert.Null(row.TargetTechnicalLevel);
         Assert.Contains(row.Details.ExecutionGaps!, gap =>
             gap.Contains("Multiple active Swing Risk Plan targets conflict", StringComparison.Ordinal));
     }
@@ -679,6 +701,260 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("EXIT remains active", condition);
         Assert.Equal("WAIT", TradingDecisionLevelSelectionPolicy.InitialStatus(
             "Exit", false, false, "Current", null));
+    }
+
+    [Fact]
+    public void TechnicalAndPersonalLevelSelectors_DoNotOverwriteEachOther()
+    {
+        var technical = new TradingDecisionTechnicalLevelDto(
+            "support", "Support", "VerifiedStructural", "Structural support",
+            168.33m, 168.33m, 168.33m, "CAD", "CNR.TO", "ListingComparable",
+            -10.58m, -5.91m, -2m, 5m, true, null, "Setup Quality",
+            "v1", new DateOnly(2026, 12, 29), DateTime.UtcNow, 1m, [], "Monitor support.");
+        var personalEntry = new TradingDecisionTechnicalLevelDto(
+            "manual:4:PersonalEntry", "PersonalEntry", "UserEnteredPersonal", "My buy price",
+            170m, 170m, 170m, "CAD", "CNR.TO", "Listing",
+            -8.91m, -4.98m, null, null, true, null, "ManualPlan",
+            null, null, null, null, [], "Monitor my buy price.");
+        var personalTarget = new TradingDecisionTechnicalLevelDto(
+            "manual:4:PersonalTarget", "PersonalTarget", "UserEnteredPersonal", "My profit target",
+            190m, 190m, 190m, "CAD", "CNR.TO", "Listing",
+            11.09m, 6.20m, null, null, true, null, "ManualPlan",
+            null, null, null, null, [], "Monitor target.");
+
+        Assert.Same(
+            technical,
+            TradingDecisionLevelSelectionPolicy.SelectTrigger(
+                "Manual", [personalEntry, personalTarget, technical], false));
+        Assert.Same(
+            personalEntry,
+            TradingDecisionLevelSelectionPolicy.SelectMyLevel(
+                "Manual", [personalTarget, technical, personalEntry]));
+        Assert.Equal(
+            "PERSONAL LEVEL REACHED",
+            TradingDecisionLevelSelectionPolicy.StatusFromState(
+                new TradingDecisionRowDto(
+                    "row", "row", "ManualPlan", "Manual", "CNR.TO", "CNR", "CNR.TO", false,
+                    "Swing", false, "Buy", "No app recommendation", null, "ManualPlan",
+                    null, null, null, false, null,
+                    new TradingDecisionQuoteDto(178.91m, 0m, "CAD", "REGULAR", null, null, "Fresh", "Test"),
+                    new TradingDecisionLevelsDto(null, null, null, null, null, null, null, "CAD", null, "Good", null, null, []),
+                    null, null, null, null, null, null, "Normal", 1,
+                    new TradingDecisionDetailsDto(null, null, [], [], [], null)),
+                new TradingDecisionMonitorState
+                {
+                    SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+                    CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+                },
+                false));
+    }
+
+    [Fact]
+    public void MyLevel_LegacyTargetOnlyRemainsPersonalTarget()
+    {
+        var targetOnly = new TradingDecisionTechnicalLevelDto(
+            "manual:legacy:PersonalTarget", "PersonalTarget", "UserEnteredPersonal",
+            "My target level", 542m, 542m, 542m, "USD", "CAT", "Listing",
+            0m, 0m, null, null, true, null, "ManualPlan",
+            null, null, null, null, [], "Legacy saved target.");
+
+        var selected = TradingDecisionLevelSelectionPolicy.SelectMyLevel("Manual", [targetOnly]);
+
+        Assert.Same(targetOnly, selected);
+        Assert.Equal("PersonalTarget", selected!.Kind);
+        Assert.Equal(542m, selected.AnchorPrice);
+    }
+
+    [Fact]
+    public async Task ReachedPersonalLevel_IsIndependentFromTechnicalStatusAndExposedInDetails()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(91, "CNR.TO", "Non-Swing", "BUY", "BUY Starter Position") with
+        {
+            EntryPrice = 170m,
+            TargetPrice = 190m,
+        };
+        harness.Plans.Items.Add(plan);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "personal-cnr",
+            UserId = UserId,
+            Symbol = plan.Symbol,
+            CompanyName = plan.CompanyName,
+            Exchange = "Tsx",
+            Currency = "CAD",
+            SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+            LevelKey = $"manual:{plan.Id}:PersonalEntry",
+            LevelKind = "PersonalEntry",
+            Classification = "UserEnteredPersonal",
+            Label = "My buy price",
+            LowerPrice = 170m,
+            UpperPrice = 170m,
+            AnchorPrice = 170m,
+            PriceBasis = "Listing",
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = new DateOnly(2026, 12, 29),
+            PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+            EpisodeKey = "personal-cnr-episode",
+            CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+            LastObservedPrice = 169.9m,
+            LastQuoteTimestampUtc = DateTime.UtcNow.AddMinutes(-2),
+            ManualPlanId = plan.Id,
+            ManualIntent = plan.Intent,
+            ManualAction = plan.ManualAction,
+            UpdatedAtUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
+        Assert.Equal("PERSONAL LEVEL REACHED", row.DecisionStatus);
+        Assert.Equal("My buy price reached; review plan", row.ShortNextCondition);
+        Assert.Equal("No app recommendation", row.AppAction);
+        Assert.NotNull(row.PersonalCondition);
+        Assert.Equal(170m, row.TargetTechnicalLevel?.AnchorPrice);
+    }
+
+    [Fact]
+    public async Task LegacyPersonalTargetReached_IsNotRelabeledAsExecutionEntry()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(94, "CNR.TO", "Non-Swing", "BUY", "BUY Starter Position") with
+        {
+            EntryPrice = null,
+            TargetPrice = 170m,
+        };
+        harness.Plans.Items.Add(plan);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "legacy-personal-target",
+            UserId = UserId,
+            Symbol = plan.Symbol,
+            CompanyName = plan.CompanyName,
+            Exchange = "Tsx",
+            Currency = "CAD",
+            SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+            LevelKey = $"manual:{plan.Id}:PersonalTarget",
+            LevelKind = "PersonalTarget",
+            Classification = "UserEnteredPersonal",
+            Label = "My target level",
+            LowerPrice = 170m,
+            UpperPrice = 170m,
+            AnchorPrice = 170m,
+            PriceBasis = "Listing",
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
+            EvidenceSession = new DateOnly(2026, 12, 29),
+            PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+            EpisodeKey = "legacy-personal-target-episode",
+            CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+            LastObservedPrice = 178.91m,
+            LastQuoteTimestampUtc = DateTime.UtcNow.AddMinutes(-2),
+            ManualPlanId = plan.Id,
+            ManualIntent = plan.Intent,
+            ManualAction = plan.ManualAction,
+            UpdatedAtUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
+        Assert.Equal("PERSONAL LEVEL REACHED", row.DecisionStatus);
+        Assert.Equal("Saved personal target reached; review plan", row.ShortNextCondition);
+        Assert.Contains("Saved personal target condition", row.PersonalCondition!.Reason);
+        Assert.DoesNotContain("buy price", row.PersonalCondition.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task TechnicalStatus_PreservesCoexistingPersonalConditionForDetailsAndPhase5()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(93, "AVGO", "Swing", "ADD", "ADD on Pullback") with
+        {
+            EntryPrice = 390m,
+            Currency = "USD",
+            LastQuotePrice = 397.86m,
+            LastQuoteCurrency = "USD",
+        };
+        harness.Plans.Items.Add(plan);
+        var initial = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+        var level = initial.PrimaryTechnicalLevel!;
+        var quoteAt = DateTime.UtcNow.AddMinutes(-2);
+        db.TradingDecisionMonitorStates.AddRange(
+            new TradingDecisionMonitorState
+            {
+                MonitorKey = "phase7-technical-avgo",
+                UserId = UserId,
+                Symbol = plan.Symbol,
+                CompanyName = plan.CompanyName,
+                Exchange = "Nyse",
+                Currency = "USD",
+                SourceType = TradingDecisionMonitorSourceTypes.Technical,
+                LevelKey = level.LevelKey,
+                LevelKind = level.Kind,
+                Classification = level.Classification,
+                Label = level.Label,
+                LowerPrice = level.AnchorPrice!.Value,
+                UpperPrice = level.AnchorPrice.Value,
+                AnchorPrice = level.AnchorPrice.Value,
+                PriceBasis = level.PriceBasis,
+                Atr = level.Atr,
+                TriggerDirection = TradingDecisionTriggerDirections.Down,
+                EvidenceSession = level.EvidenceSession!.Value,
+                PolicyVersion = $"{TradingDecisionMonitorPolicy.PolicyVersion}|{level.PolicyVersion}",
+                EpisodeKey = "technical-avgo-episode",
+                CurrentState = TradingDecisionMonitorStates.SupportHeld,
+                StateEnteredAtUtc = quoteAt,
+                FirstTouchedAtUtc = quoteAt.AddMinutes(-10),
+                FirstCrossedAtUtc = quoteAt.AddMinutes(-5),
+                LastObservedPrice = 397.86m,
+                LastQuoteTimestampUtc = quoteAt,
+                LastProcessedAtUtc = quoteAt,
+                UpdatedAtUtc = quoteAt,
+            },
+            new TradingDecisionMonitorState
+            {
+                MonitorKey = "personal-avgo",
+                UserId = UserId,
+                Symbol = plan.Symbol,
+                CompanyName = plan.CompanyName,
+                Exchange = "Nyse",
+                Currency = "USD",
+                SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+                LevelKey = $"manual:{plan.Id}:PersonalEntry",
+                LevelKind = "PersonalEntry",
+                Classification = "UserEnteredPersonal",
+                Label = "My add price",
+                LowerPrice = 390m,
+                UpperPrice = 390m,
+                AnchorPrice = 390m,
+                PriceBasis = "Listing",
+                TriggerDirection = TradingDecisionTriggerDirections.Down,
+                EvidenceSession = new DateOnly(2026, 12, 30),
+                PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+                EpisodeKey = "personal-avgo-episode",
+                CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+                LastObservedPrice = 389.9m,
+                LastQuoteTimestampUtc = quoteAt,
+                LastProcessedAtUtc = quoteAt,
+                ManualPlanId = plan.Id,
+                ManualIntent = plan.Intent,
+                ManualAction = plan.ManualAction,
+                UpdatedAtUtc = quoteAt,
+            });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
+        Assert.Equal("SUPPORT HELD", row.DecisionStatus);
+        Assert.Equal("PERSONAL LEVEL REACHED", row.PersonalCondition?.State);
+        Assert.NotNull(row.IntradayConfirmation);
     }
 
     [Fact]
