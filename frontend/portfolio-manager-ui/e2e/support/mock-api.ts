@@ -68,6 +68,7 @@ import {
 import { resetRsi, rsiResponse, rsiStatusResponse } from '../fixtures/rsi-divergence';
 import {
   archiveManualPlanMock,
+  completeAutomaticTechnicalEvidenceMock,
   completeTechnicalEvidenceFixture,
   createManualPlanMock,
   hideSystemDecisionMock,
@@ -260,6 +261,17 @@ on('POST', /^\/api\/trading-decisions\/rebuild-technical-evidence$/, () => ({
   unavailableSymbols: 0,
   warnings: [],
 }));
+on('POST', /^\/api\/trading-decisions\/technical-evidence\/([^/]+)$/, (request) => {
+  const symbol = decodeURIComponent(request.path.split('/').pop() ?? '');
+  completeAutomaticTechnicalEvidenceMock(symbol);
+  return {
+    requestedSymbols: 1,
+    reusedSymbols: 0,
+    rebuiltSymbols: 1,
+    unavailableSymbols: 0,
+    warnings: [],
+  };
+});
 on('POST', /^\/api\/trading-decisions\/hide$/, (request) => {
   hideSystemDecisionMock(
     ((request.body as { rowKey?: string } | null)?.rowKey ?? ''),

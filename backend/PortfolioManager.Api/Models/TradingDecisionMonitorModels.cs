@@ -259,7 +259,9 @@ public sealed record TradingDecisionTransitionResult(
     string? Severity,
     string Reason,
     bool ShouldPersistEvent,
-    bool Rearmed = false);
+    bool Rearmed = false,
+    bool IsQualifyingObservation = false,
+    bool ResetConfirmation = false);
 
 public static class TradingDecisionMonitorStates
 {
@@ -269,6 +271,8 @@ public static class TradingDecisionMonitorStates
     public const string SupportTest = "SUPPORT_TEST";
     public const string BreakoutTest = "BREAKOUT_TEST";
     public const string ConfirmationPending = "CONFIRMATION_PENDING";
+    public const string SupportHeld = "SUPPORT_HELD";
+    public const string BreakoutHeld = "BREAKOUT_HELD";
     public const string SetupFailed = "SETUP_FAILED";
     public const string Invalidated = "INVALIDATED";
 }
@@ -284,6 +288,7 @@ public static class TradingDecisionMonitorEventTypes
     public const string TechnicalReview = "TECHNICAL REVIEW";
     public const string ManualPlanReview = "MANUAL PLAN REVIEW";
     public const string TechnicalInvalidation = "TECHNICAL INVALIDATION";
+    public const string TechnicalConfirmation = "TECHNICAL CONFIRMATION";
     public const string ConfirmedEntry = "AUTHORITATIVE EOD ENTRY";
 }
 

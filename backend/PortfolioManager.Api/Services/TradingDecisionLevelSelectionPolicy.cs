@@ -92,11 +92,14 @@ public static class TradingDecisionLevelSelectionPolicy
         {
             "DATA ISSUE" => usesUnderlying && !string.Equals(quoteCurrency, trigger?.Currency, StringComparison.OrdinalIgnoreCase)
                 ? "Validate CAD basis"
-                : "Validate evidence",
+                : "Await fresh comparable quote",
+            "APPROACHING" => "Watch technical level",
             "REVALIDATE" => "Revalidate support",
             "TESTING" => "Confirm hold",
-            "PENDING" => "Await confirmation",
-            "FAILED" => "Review invalidation",
+            "CONFIRMATION PENDING" => "Await further valid observations",
+            "SUPPORT HELD" => "Support held; review entry",
+            "BREAKOUT HELD" => "Breakout held; review setup",
+            "CONDITION FAILED" => "Reassess setup",
             "CONFIRMED" => "Review confirmed action",
             "MANUAL" => "Review my plan",
             _ => category == "Buy"
@@ -129,20 +132,28 @@ public static class TradingDecisionLevelSelectionPolicy
     public static string StatusFromState(
         TradingDecisionRowDto row,
         TradingDecisionMonitorState? state,
-        bool hasConfirmedEodEvent)
+        bool hasConfirmedEodEvent,
+        bool currentQuoteAvailable = true)
     {
         if (hasConfirmedEodEvent) return "CONFIRMED";
         var manualDataIssue = row.Category == "Manual" && HasManualDataIssue(row);
         if (manualDataIssue) return "DATA ISSUE";
+        if (!currentQuoteAvailable
+            && state?.SourceType == TradingDecisionMonitorSourceTypes.Technical
+            && state.CurrentState is not TradingDecisionMonitorStates.Wait)
+            return "DATA ISSUE";
         if (state is not null)
             return state.CurrentState switch
             {
+                TradingDecisionMonitorStates.Approaching => "APPROACHING",
                 TradingDecisionMonitorStates.ZoneTouched or
                     TradingDecisionMonitorStates.SupportTest or
                     TradingDecisionMonitorStates.BreakoutTest => "TESTING",
-                TradingDecisionMonitorStates.ConfirmationPending => "PENDING",
+                TradingDecisionMonitorStates.ConfirmationPending => "CONFIRMATION PENDING",
+                TradingDecisionMonitorStates.SupportHeld => "SUPPORT HELD",
+                TradingDecisionMonitorStates.BreakoutHeld => "BREAKOUT HELD",
                 TradingDecisionMonitorStates.Invalidated or
-                    TradingDecisionMonitorStates.SetupFailed => "FAILED",
+                    TradingDecisionMonitorStates.SetupFailed => "CONDITION FAILED",
                 _ => row.Category == "Manual" ? "MANUAL" : "WAIT",
             };
 

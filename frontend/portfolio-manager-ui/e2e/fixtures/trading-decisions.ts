@@ -336,6 +336,11 @@ function manualRow(
     nextCondition: plan.nextCondition,
     urgency: illustrative ? 'Illustrative / unvalidated' : 'Manual',
     sortPriority: 2,
+    technicalLevels: [],
+    primaryTechnicalLevel: undefined,
+    resistanceTechnicalLevel: undefined,
+    targetTechnicalLevel: undefined,
+    technicalEvidenceState: 'Unavailable',
     details: {
       actionReason: null,
       candidateReason: null,
@@ -369,6 +374,49 @@ export function completeTechnicalEvidenceFixture(): void {
   for (const row of tradingDecisionState.board.rows) {
     if (row.technicalLevels?.length) row.primaryTechnicalLevel = row.technicalLevels[0];
   }
+}
+
+export function completeAutomaticTechnicalEvidenceMock(symbol: string): void {
+  const manual = tradingDecisionState.board.rows.find(
+    (row) => row.category === 'Manual'
+      && row.symbol.toUpperCase() === symbol.toUpperCase(),
+  );
+  if (!manual) return;
+  const support = {
+    ...tradingDecisionsResponse.rows[0].technicalLevels![0],
+    levelKey: `auto-support-${symbol}`,
+    anchorPrice: 96,
+    lowerPrice: 96,
+    upperPrice: 96,
+    securitySymbol: symbol,
+    evidenceSession: '2026-12-24',
+  };
+  const resistance = {
+    ...tradingDecisionsResponse.rows[0].resistanceTechnicalLevel!,
+    levelKey: `auto-resistance-${symbol}`,
+    anchorPrice: 105,
+    lowerPrice: 105,
+    upperPrice: 105,
+    securitySymbol: symbol,
+    evidenceSession: '2026-12-24',
+  };
+  manual.technicalLevels = [support, resistance];
+  manual.primaryTechnicalLevel = support;
+  manual.resistanceTechnicalLevel = resistance;
+  manual.technicalEvidenceState = 'Current';
+  manual.technicalEvidenceAtUtc = '2026-12-24T21:10:00Z';
+  manual.technicalEvidenceSession = '2026-12-24';
+  manual.technicalWatchNextCondition = 'Monitor verified technical levels.';
+  manual.shortNextCondition = 'Monitor verified technical levels.';
+  manual.levels = {
+    ...manual.levels,
+    support: 96,
+    resistance: 105,
+    evidenceStatus: 'Current',
+    supportSession: '2026-12-24',
+    resistanceSession: '2026-12-24',
+  };
+  manual.quote = { ...manual.quote, price: 100, currency: 'CAD' };
 }
 
 export function createManualPlanMock(request: CreateTradingDecisionPlanRequest): TradingDecisionPlan {

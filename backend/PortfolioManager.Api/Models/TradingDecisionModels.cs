@@ -83,6 +83,16 @@ public sealed record TradingDecisionDetailsDto(
     IReadOnlyList<string>? ReasonsAgainst = null,
     IReadOnlyList<string>? ExecutionGaps = null);
 
+public sealed record TradingDecisionIntradayConfirmationDto(
+    string State,
+    int QualifyingObservationCount,
+    int RequiredObservationCount,
+    int RequiredElapsedMinutes,
+    DateTime? FirstProviderObservationUtc,
+    DateTime? LatestProviderObservationUtc,
+    decimal? ObservedPrice,
+    string Reason);
+
 public sealed record TradingDecisionRowDto(
     string RowKey,
     string StableIdentity,
@@ -126,7 +136,8 @@ public sealed record TradingDecisionRowDto(
     TradingDecisionTechnicalLevelDto? TargetTechnicalLevel = null,
     TradingDecisionTechnicalLevelDto? ResistanceTechnicalLevel = null,
     string DecisionStatus = "WAIT",
-    string? ShortNextCondition = null);
+    string? ShortNextCondition = null,
+    TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null);
 
 public sealed record TradingDecisionsResponse(
     TradingDecisionSummaryDto Summary,

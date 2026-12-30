@@ -107,6 +107,16 @@ export class TradingDecisionDetailsComponent {
     return value === 'NeedsUserInput' ? 'Needs User Input' : value;
   }
 
+  protected confirmationElapsedMinutes(
+    value: NonNullable<TradingDecisionRow['intradayConfirmation']>,
+  ): number | null {
+    if (!value.firstProviderObservationUtc || !value.latestProviderObservationUtc) return null;
+    const elapsed =
+      new Date(value.latestProviderObservationUtc).getTime()
+      - new Date(value.firstProviderObservationUtc).getTime();
+    return Math.max(0, Math.round(elapsed / 60_000));
+  }
+
   protected provenanceLabel(value: string): string {
     return ({
       AppDecision: 'App Decision',

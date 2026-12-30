@@ -16,8 +16,11 @@ public sealed class TradingDecisionTechnicalEvidenceService(
     ISecurityAnalysisResolver identityResolver) : ITradingDecisionTechnicalEvidenceService
 {
     private const int HistorySessions = 5;
+    private static readonly TimeSpan AutomaticRetryAfter = TimeSpan.FromMinutes(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates =
+        new(StringComparer.Ordinal);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> SymbolGates =
         new(StringComparer.Ordinal);
 
     public async Task<IReadOnlyDictionary<string, TradingDecisionTechnicalEvidenceSnapshotDto>> GetLatestAsync(
@@ -35,8 +38,101 @@ public sealed class TradingDecisionTechnicalEvidenceService(
             .GroupBy(s => s.Symbol, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 group => group.Key,
-                group => ToDto(group.First()),
+                group => ToCurrentDto(group.First()),
                 StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<RebuildTradingDecisionTechnicalEvidenceResult> EnsureAsync(
+        string userId, string symbol, CancellationToken ct)
+    {
+        var normalized = Normalize(symbol);
+        if (normalized.Length == 0)
+            throw new TradingDecisionTechnicalEvidenceException("A valid trading symbol is required.");
+
+        var gate = SymbolGates.GetOrAdd($"{userId}|{normalized}", _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var plan = await db.TradingDecisionPlans.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.UserId == userId && p.IsActive && p.Symbol == normalized, ct);
+            if (plan is null)
+                throw new TradingDecisionTechnicalEvidenceException(
+                    $"{normalized}: no active manual plan.");
+
+            var identity = await identityResolver.ResolveReadOnlyAsync(normalized, userId, ct);
+            if (identity.ResolutionStatus == UnderlyingResolutionStatus.NeedsUserInput)
+                return new(1, 0, 0, 1,
+                    [$"{normalized}: underlying security identity needs user input."]);
+
+            var exchange = TradingCalendar.ExchangeFor(identity.AnalysisTicker, identity.AnalysisMarket);
+            var session = TradingCalendar.LastCompletedSession(DateTime.UtcNow, exchange);
+            var existing = await TryGetCurrentAsync(userId, normalized, identity, session, ct);
+            if (existing is { Status: "Succeeded" } && existing.Levels.Count > 0)
+                return new(1, 1, 0, 0, []);
+            if (existing is not null && DateTime.UtcNow - existing.ComputedAtUtc < AutomaticRetryAfter)
+                return new(1, 0, 0, 1, [existing.ErrorSummary
+                    ?? $"{normalized}: technical evidence is temporarily unavailable; retry is bounded."]);
+
+            var scanned = await scanner.AnalyzeSymbolsReadOnlyAsync(
+                [normalized], 30m, 75m, "Enhanced", userId, ct, completedSessionsOnly: true);
+            var scan = scanned.FirstOrDefault(result =>
+                string.Equals(result.Symbol, normalized, StringComparison.OrdinalIgnoreCase));
+            if (scan is null)
+            {
+                await SaveUnavailableAsync(
+                    userId, identity, session,
+                    $"{normalized}: completed session technical analysis was unavailable.",
+                    ct);
+                return new(1, 0, 0, 1,
+                    [$"{normalized}: completed session technical analysis was unavailable."]);
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            var manualEntry = plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add;
+            var input = new ResolvedInput(normalized, identity, session);
+            var levels = TradingTechnicalEvidenceProjector.ProjectManual(
+                normalized, scan, session, nowUtc, manualEntry);
+            var evidenceHash = InputHash(identity, session, scan, levels);
+            if (await db.TradingDecisionTechnicalSnapshots.AsNoTracking().AnyAsync(
+                    snapshot => snapshot.UserId == userId
+                        && snapshot.Symbol == normalized
+                        && snapshot.EvidenceSession == session
+                        && snapshot.InputHash == evidenceHash, ct))
+                return new(1, 1, 0, 0, []);
+
+            var status = levels.Count == 0 ? "Unavailable" : "Succeeded";
+            var dto = SnapshotDto(
+                input,
+                evidenceHash,
+                status,
+                nowUtc,
+                levels,
+                levels.Count == 0 ? "No validated technical level was produced." : null);
+            db.TradingDecisionTechnicalSnapshots.Add(new TradingDecisionTechnicalSnapshot
+            {
+                UserId = userId,
+                Symbol = dto.Symbol,
+                AnalysisSymbol = dto.AnalysisSymbol,
+                AnalysisMarket = dto.AnalysisMarket,
+                AnalysisCurrency = dto.AnalysisCurrency,
+                EvidenceSession = dto.EvidenceSession,
+                ComputedAtUtc = dto.ComputedAtUtc,
+                Status = dto.Status,
+                EvidenceVersion = dto.EvidenceVersion,
+                InputHash = dto.InputHash,
+                SnapshotJson = JsonSerializer.Serialize(dto, Json),
+                ErrorSummary = dto.ErrorSummary,
+            });
+            await db.SaveChangesAsync(ct);
+            await TrimHistoryAsync(userId, [normalized], ct);
+            return levels.Count == 0
+                ? new(1, 0, 0, 1, [$"{normalized}: no validated technical level was produced."])
+                : new(1, 0, 1, 0, []);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task<RebuildTradingDecisionTechnicalEvidenceResult> RebuildAsync(
@@ -186,6 +282,71 @@ public sealed class TradingDecisionTechnicalEvidenceService(
             stored.Symbol, stored.AnalysisSymbol, stored.AnalysisMarket, stored.AnalysisCurrency,
             stored.EvidenceSession, stored.ComputedAtUtc, stored.Status, stored.EvidenceVersion,
             stored.InputHash, [], stored.ErrorSummary);
+    }
+
+    private TradingDecisionTechnicalEvidenceSnapshotDto ToCurrentDto(TradingDecisionTechnicalSnapshot stored)
+    {
+        var dto = ToDto(stored);
+        var exchange = TradingCalendar.ExchangeFor(dto.AnalysisSymbol ?? dto.Symbol, dto.AnalysisMarket);
+        var expected = TradingCalendar.LastCompletedSession(DateTime.UtcNow, exchange);
+        return stored.EvidenceSession < expected
+            ? dto with { EvidenceSession = stored.EvidenceSession, Status = "Stale" }
+            : dto;
+    }
+
+    private async Task<TradingDecisionTechnicalEvidenceSnapshotDto?> TryGetCurrentAsync(
+        string userId, string symbol, ResolvedSecurityAnalysis identity, DateOnly session, CancellationToken ct)
+    {
+        var stored = await db.TradingDecisionTechnicalSnapshots.AsNoTracking()
+            .Where(snapshot => snapshot.UserId == userId
+                && snapshot.Symbol == symbol
+                && snapshot.EvidenceSession == session
+                && snapshot.AnalysisSymbol == identity.AnalysisTicker
+                && snapshot.AnalysisMarket == identity.AnalysisMarket
+                && snapshot.AnalysisCurrency == identity.AnalysisCurrency
+                && snapshot.Status != "Failed")
+            .OrderByDescending(snapshot => snapshot.ComputedAtUtc)
+            .FirstOrDefaultAsync(ct);
+        return stored is null
+            ? null
+            : ToDto(stored) with
+            {
+                EvidenceSession = stored.EvidenceSession,
+                ComputedAtUtc = stored.ComputedAtUtc,
+            };
+    }
+
+    private async Task SaveUnavailableAsync(
+        string userId,
+        ResolvedSecurityAnalysis identity,
+        DateOnly session,
+        string error,
+        CancellationToken ct)
+    {
+        var symbol = identity.TradingTicker;
+        var nowUtc = DateTime.UtcNow;
+        var input = new ResolvedInput(symbol, identity, session);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{identity.TradingTicker}|{identity.AnalysisTicker}|{identity.AnalysisMarket}|{session:yyyy-MM-dd}|Unavailable")))
+            .ToLowerInvariant();
+        var dto = SnapshotDto(input, hash, "Unavailable", nowUtc, [], error);
+        db.TradingDecisionTechnicalSnapshots.Add(new TradingDecisionTechnicalSnapshot
+        {
+            UserId = userId,
+            Symbol = dto.Symbol,
+            AnalysisSymbol = dto.AnalysisSymbol,
+            AnalysisMarket = dto.AnalysisMarket,
+            AnalysisCurrency = dto.AnalysisCurrency,
+            EvidenceSession = dto.EvidenceSession,
+            ComputedAtUtc = dto.ComputedAtUtc,
+            Status = dto.Status,
+            EvidenceVersion = dto.EvidenceVersion,
+            InputHash = dto.InputHash,
+            SnapshotJson = JsonSerializer.Serialize(dto, Json),
+            ErrorSummary = dto.ErrorSummary,
+        });
+        await db.SaveChangesAsync(ct);
+        await TrimHistoryAsync(userId, [symbol], ct);
     }
 
     internal static string InputHash(

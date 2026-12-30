@@ -69,6 +69,43 @@
       }
     </article>
 
+    @if (row().intradayConfirmation; as confirmation) {
+      <article class="detail-card intraday">
+        <h3><mat-icon>monitor_heart</mat-icon> Intraday technical confirmation</h3>
+        <p>{{ confirmation.reason }}</p>
+        <dl>
+          <div><dt>Status</dt><dd>{{ row().decisionStatus }}</dd></div>
+          <div>
+            <dt>Qualifying observations</dt>
+            <dd>{{ confirmation.qualifyingObservationCount }} / {{ confirmation.requiredObservationCount }}</dd>
+          </div>
+          <div>
+            <dt>Required elapsed time</dt>
+            <dd>{{ confirmation.requiredElapsedMinutes }} min</dd>
+          </div>
+          <div>
+            <dt>Observed elapsed time</dt>
+            <dd>{{ confirmationElapsedMinutes(confirmation) ?? '—' }} min</dd>
+          </div>
+          <div>
+            <dt>Current observation</dt>
+            <dd>{{ money(confirmation.observedPrice, row().quote.currency) }}</dd>
+          </div>
+        </dl>
+        <div class="timestamps">
+          @if (confirmation.firstProviderObservationUtc) {
+            <span>First qualifying quote {{ confirmation.firstProviderObservationUtc | date: 'medium' }}</span>
+          }
+          @if (confirmation.latestProviderObservationUtc) {
+            <span>Latest qualifying quote {{ confirmation.latestProviderObservationUtc | date: 'medium' }}</span>
+          }
+        </div>
+        <p class="evidence-note">
+          Sampled observations support review; they do not prove continuous intraday price behavior.
+        </p>
+      </article>
+    }
+
     <article class="detail-card levels">
       <h3><mat-icon>analytics</mat-icon> Technical Watch Levels</h3>
       <p class="evidence-note">{{ technicalLabel(row()) }}</p>

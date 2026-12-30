@@ -80,6 +80,21 @@ public sealed class TradingDecisionsController(
         }
     }
 
+    [HttpPost("technical-evidence/{symbol}")]
+    public async Task<ActionResult<RebuildTradingDecisionTechnicalEvidenceResult>> EnsureTechnicalEvidence(
+        string symbol,
+        CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await service.EnsureTechnicalEvidenceAsync(CurrentUserId(), symbol, ct));
+        }
+        catch (TradingDecisionTechnicalEvidenceException ex)
+        {
+            return Conflict(new { title = ex.Message });
+        }
+    }
+
     [HttpPost("hide")]
     public async Task<IActionResult> Hide([FromBody] HideTradingDecisionRequest request, CancellationToken ct)
     {
