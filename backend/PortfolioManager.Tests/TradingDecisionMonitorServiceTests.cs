@@ -58,6 +58,75 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
+    public async Task Phase7TechnicalIdentity_DoesNotInheritLegacyTimestampProgress()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var legacy = new TradingDecisionMonitorState
+        {
+            MonitorKey = "legacy-monitor-v1",
+            UserId = "owner",
+            Symbol = "PMX.TO",
+            CompanyName = "PMX Company",
+            Exchange = "Tsx",
+            Currency = "CAD",
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKey = level.LevelKey,
+            LevelKind = level.Kind,
+            Classification = level.Classification,
+            Label = level.Label,
+            LowerPrice = 50m,
+            UpperPrice = 50m,
+            AnchorPrice = 50m,
+            PriceBasis = level.PriceBasis,
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = level.EvidenceSession!.Value,
+            PolicyVersion = level.PolicyVersion!,
+            EpisodeKey = "legacy-episode",
+            CurrentState = TradingDecisionMonitorStates.ConfirmationPending,
+            FirstTouchedAtUtc = new DateTime(2026, 12, 29, 14, 40, 0, DateTimeKind.Utc),
+            FirstCrossedAtUtc = new DateTime(2026, 12, 29, 14, 45, 0, DateTimeKind.Utc),
+            LastQuoteTimestampUtc = new DateTime(2026, 12, 29, 14, 45, 0, DateTimeKind.Utc),
+            LastObservedPrice = 50.10m,
+            UpdatedAtUtc = new DateTime(2026, 12, 29, 14, 45, 0, DateTimeKind.Utc),
+        };
+        db.TradingDecisionMonitorStates.Add(legacy);
+        await db.SaveChangesAsync();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox());
+
+        await service.RunIntradayAsync(
+            "owner", Quote(50m, new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc)),
+            default);
+
+        Assert.Equal(2, await db.TradingDecisionMonitorStates.CountAsync());
+        var replacement = db.TradingDecisionMonitorStates.Local.Single(
+            state => state.MonitorKey != legacy.MonitorKey);
+        Assert.StartsWith(
+            TradingDecisionMonitorPolicy.PolicyVersion, replacement.PolicyVersion);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, replacement.CurrentState);
+        Assert.NotNull(replacement.FirstTouchedAtUtc);
+        Assert.Null(replacement.FirstCrossedAtUtc);
+        Assert.Equal(TradingDecisionMonitorStates.ConfirmationPending, legacy.CurrentState);
+    }
+
+    [Fact]
+    public async Task PersonalPlanIdentity_RemainsOnLegacyKeyAcrossPhase7Upgrade()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false);
+        var level = PersonalTarget(plan);
+        var service = Service(db, new FakeDecisions(Board(plan, level)), new FakeOutbox());
+        var target = Assert.Single(await service.GetTargetsAsync("owner", default));
+
+        await service.RunIntradayAsync("owner", Quote(48m), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(LegacyMonitorKey(target), state.MonitorKey);
+        Assert.Equal(target.PolicyVersion, state.PolicyVersion);
+    }
+
+    [Fact]
     public async Task ManualIllustrativeTarget_PersistsOneReviewAndDoesNotDuplicate()
     {
         await using var db = Db();
@@ -164,6 +233,350 @@ public sealed class TradingDecisionMonitorServiceTests
         await service.RunIntradayAsync("owner", Quote(46m), default);
 
         Assert.Equal(2, await db.TradingDecisionMonitorStates.CountAsync());
+    }
+
+    [Fact]
+    public async Task SupportHold_RequiresThreeDistinctObservationsAndTenMinutes()
+    {
+        await using var db = Db();
+        var clock = new MutableClock(new DateTimeOffset(2026, 12, 29, 15, 0, 0, TimeSpan.Zero));
+        var level = TechnicalLevel("Support", 50m);
+        var outbox = new FakeOutbox();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), outbox, clock: clock);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+        var result = await service.RunIntradayAsync(
+            "owner", Quote(50.20m, first.AddMinutes(10)), default);
+        var duplicate = await service.RunIntradayAsync(
+            "owner", Quote(50.25m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportHeld, state.CurrentState);
+        Assert.Equal(first, state.FirstTouchedAtUtc);
+        Assert.Equal(first.AddMinutes(5), state.FirstCrossedAtUtc);
+        Assert.Equal(first.AddMinutes(10), state.StateEnteredAtUtc);
+        Assert.Equal("BUY / START", state.ApplicationFinalAction);
+        Assert.Equal(1, result.TransitionsCreated);
+        Assert.Equal(1, result.EventsCreated);
+        Assert.Equal(0, duplicate.EventsCreated);
+        Assert.Equal(
+            [TradingDecisionMonitorEventTypes.TechnicalReview,
+             TradingDecisionMonitorEventTypes.TechnicalConfirmation],
+            db.TradingDecisionMonitorEvents.OrderBy(e => e.Id).Select(e => e.EventType));
+        Assert.Equal(2, outbox.Events.Count);
+        Assert.DoesNotContain(outbox.Events,
+            e => e.EventType == TradingDecisionMonitorEventTypes.ConfirmedEntry);
+    }
+
+    [Fact]
+    public async Task ThreeObservationsBeforeTenMinutes_RemainPendingUntilElapsedTimeIsMet()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var service = Service(db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(4)), default);
+        await service.RunIntradayAsync("owner", Quote(50.20m, first.AddMinutes(8)), default);
+
+        var pending = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.ConfirmationPending, pending.CurrentState);
+        Assert.Equal(first.AddMinutes(4), pending.FirstCrossedAtUtc);
+        Assert.Equal(first.AddMinutes(8), pending.LastQuoteTimestampUtc);
+
+        await service.RunIntradayAsync("owner", Quote(50.21m, first.AddMinutes(10)), default);
+
+        Assert.Equal(
+            TradingDecisionMonitorStates.SupportHeld,
+            Assert.Single(db.TradingDecisionMonitorStates).CurrentState);
+    }
+
+    [Fact]
+    public async Task BreakoutHold_FailsInsteadOfConfirmingAfterTemporaryBreakout()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("BreakoutReclaim", 50m);
+        var outbox = new FakeOutbox();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Watch", "WATCH")), outbox);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(49.50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.11m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(49.95m, first.AddMinutes(10)), default);
+        await service.RunIntradayAsync("owner", Quote(49.80m, first.AddMinutes(15)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SetupFailed, state.CurrentState);
+        Assert.Null(state.FirstTouchedAtUtc);
+        Assert.DoesNotContain(db.TradingDecisionMonitorEvents,
+            e => e.EventType == TradingDecisionMonitorEventTypes.TechnicalConfirmation);
+        Assert.Contains(outbox.Events,
+            e => e.EventType == TradingDecisionMonitorEventTypes.TechnicalInvalidation);
+        Assert.Equal("WATCH", state.ApplicationFinalAction);
+    }
+
+    [Fact]
+    public async Task BreakoutHold_RequiresThreeValidBeyondBoundaryObservations()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("BreakoutReclaim", 50m);
+        var service = Service(db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(49.50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.11m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(50.15m, first.AddMinutes(10)), default);
+        await service.RunIntradayAsync("owner", Quote(50.20m, first.AddMinutes(15)), default);
+
+        Assert.Equal(
+            TradingDecisionMonitorStates.BreakoutHeld,
+            Assert.Single(db.TradingDecisionMonitorStates).CurrentState);
+    }
+
+    [Fact]
+    public async Task AlreadyAboveResistance_DoesNotInventABreakoutEpisode()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("BreakoutReclaim", 50m);
+        var outbox = new FakeOutbox();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Watch", "WATCH")), outbox);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50.20m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.30m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(50.40m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.Wait, state.CurrentState);
+        Assert.Empty(outbox.Events);
+        Assert.DoesNotContain(db.TradingDecisionMonitorEvents,
+            e => e.EventType == TradingDecisionMonitorEventTypes.TechnicalConfirmation);
+    }
+
+    [Fact]
+    public async Task HeldSupport_SubsequentlyBreachingInvalidation_BecomesFailed()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var service = Service(db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(50.20m, first.AddMinutes(10)), default);
+        await service.RunIntradayAsync("owner", Quote(49.89m, first.AddMinutes(15)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SetupFailed, state.CurrentState);
+        Assert.Equal("BUY / START", state.ApplicationFinalAction);
+    }
+
+    [Fact]
+    public async Task DuplicateOrBackwardsProviderTimestamp_DoesNotAdvanceConfirmationOrCreateEvents()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var outbox = new FakeOutbox();
+        var service = Service(db, new FakeDecisions(Board(null, level, "Manual", null)), outbox);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        var duplicate = await service.RunIntradayAsync("owner", Quote(50.5m, first), default);
+        var backwards = await service.RunIntradayAsync(
+            "owner", Quote(50.4m, first.AddMinutes(-1)), default);
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+
+        Assert.Equal(0, duplicate.EventsCreated);
+        Assert.Equal(0, backwards.EventsCreated);
+        Assert.Single(outbox.Events);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, state.CurrentState);
+        Assert.Null(state.FirstCrossedAtUtc);
+        Assert.Equal(first, state.LastQuoteTimestampUtc);
+        Assert.Null(state.ApplicationFinalAction);
+    }
+
+    [Fact]
+    public async Task MissingObservationGap_InterruptsProgressAndStartsANewSequence()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var service = Service(db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, state.CurrentState);
+        Assert.Equal(first.AddMinutes(10), state.FirstTouchedAtUtc);
+        Assert.Null(state.FirstCrossedAtUtc);
+    }
+
+    [Fact]
+    public async Task StaleObservation_DoesNotAdvanceConfirmationProgress()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var validator = new MutableValidator();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox(),
+            validator: validator);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        validator.IsUsable = false;
+        var rejected = await service.RunIntradayAsync(
+            "owner", Quote(50.10m, first.AddMinutes(5)), default);
+        var interrupted = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Null(interrupted.FirstTouchedAtUtc);
+        Assert.Null(interrupted.FirstCrossedAtUtc);
+        validator.IsUsable = true;
+        await service.RunIntradayAsync(
+            "owner", Quote(50.10m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(0, rejected.EventsCreated);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, state.CurrentState);
+        Assert.Equal(first.AddMinutes(10), state.FirstTouchedAtUtc);
+        Assert.Null(state.FirstCrossedAtUtc);
+        Assert.DoesNotContain(db.TradingDecisionMonitorEvents,
+            e => e.EventType == TradingDecisionMonitorEventTypes.TechnicalConfirmation);
+    }
+
+    [Fact]
+    public async Task MissingScheduledQuote_InterruptsPendingConfirmation()
+    {
+        await using var db = Db();
+        var clock = new MutableClock(new DateTimeOffset(2026, 12, 29, 15, 0, 0, TimeSpan.Zero));
+        var level = TechnicalLevel("Support", 50m);
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox(),
+            clock: clock);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+        clock.Set(new DateTimeOffset(2026, 12, 29, 15, 10, 0, TimeSpan.Zero));
+        await service.RunIntradayAsync(
+            "owner", new Dictionary<string, StockQuote>(StringComparer.OrdinalIgnoreCase), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, state.CurrentState);
+        Assert.Null(state.FirstTouchedAtUtc);
+        Assert.Null(state.FirstCrossedAtUtc);
+        Assert.DoesNotContain(db.TradingDecisionMonitorEvents,
+            e => e.EventType == TradingDecisionMonitorEventTypes.TechnicalConfirmation);
+    }
+
+    [Fact]
+    public async Task HeldSupport_RemainsHistoricalDuringUnavailableQuoteAndRecoversSafely()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var validator = new MutableValidator();
+        var service = Service(
+            db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), new FakeOutbox(),
+            validator: validator);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(50.20m, first.AddMinutes(10)), default);
+        validator.IsUsable = false;
+        await service.RunIntradayAsync("owner", Quote(50.21m, first.AddMinutes(15)), default);
+
+        var stale = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportHeld, stale.CurrentState);
+        Assert.Equal(first.AddMinutes(10), stale.LastQuoteTimestampUtc);
+
+        validator.IsUsable = true;
+        await service.RunIntradayAsync("owner", Quote(50.21m, first.AddMinutes(15)), default);
+
+        var recovered = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportHeld, recovered.CurrentState);
+        Assert.Equal(first.AddMinutes(15), recovered.LastQuoteTimestampUtc);
+        Assert.Equal(first, recovered.FirstTouchedAtUtc);
+        Assert.Equal(first.AddMinutes(5), recovered.FirstCrossedAtUtc);
+        Assert.Equal(first.AddMinutes(10), recovered.StateEnteredAtUtc);
+    }
+
+    [Fact]
+    public async Task NewTradingSessionAndEvidenceIdentity_StartFresh()
+    {
+        await using var db = Db();
+        var clock = new MutableClock(new DateTimeOffset(2026, 12, 29, 15, 0, 0, TimeSpan.Zero));
+        var firstLevel = TechnicalLevel("Support", 50m, new DateOnly(2026, 12, 24));
+        var decisions = new FakeDecisions(Board(null, firstLevel, "Buy", "BUY / START"));
+        var service = Service(db, decisions, new FakeOutbox(), clock: clock);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+
+        clock.Set(new DateTimeOffset(2026, 12, 30, 15, 0, 0, TimeSpan.Zero));
+        decisions.Response = Board(
+            null, TechnicalLevel("Support", 50m, new DateOnly(2026, 12, 29)),
+            "Buy", "BUY / START");
+        await service.RunIntradayAsync(
+            "owner", Quote(50m, new DateTime(2026, 12, 30, 15, 0, 0, DateTimeKind.Utc)),
+            default);
+
+        var states = await db.TradingDecisionMonitorStates
+            .OrderBy(s => s.EpisodeKey)
+            .ToListAsync();
+        Assert.Equal(2, states.Count);
+        Assert.Contains(states, s => s.CurrentState == TradingDecisionMonitorStates.ConfirmationPending);
+        var fresh = Assert.Single(states, s =>
+            s.EvidenceSession == new DateOnly(2026, 12, 29));
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, fresh.CurrentState);
+        Assert.NotNull(fresh.FirstTouchedAtUtc);
+        Assert.Null(fresh.FirstCrossedAtUtc);
+    }
+
+    [Fact]
+    public async Task ValidRearm_PermitsANewTechnicalEpisode()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var outbox = new FakeOutbox();
+        var service = Service(db, new FakeDecisions(Board(null, level, "Buy", "BUY / START")), outbox);
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(50m, first), default);
+        await service.RunIntradayAsync("owner", Quote(50.30m, first.AddMinutes(5)), default);
+        await service.RunIntradayAsync("owner", Quote(50m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportTest, state.CurrentState);
+        Assert.Equal(2, state.EpisodeSequence);
+        Assert.Equal(2, outbox.Events.Count);
+    }
+
+    [Fact]
+    public async Task Restart_PreservesConfirmationProgressWithoutDuplicatingEvents()
+    {
+        await using var db = Db();
+        var level = TechnicalLevel("Support", 50m);
+        var decisions = new FakeDecisions(Board(null, level, "Manual", null));
+        var outbox = new FakeOutbox();
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+        var firstService = Service(db, decisions, outbox);
+
+        await firstService.RunIntradayAsync("owner", Quote(50m, first), default);
+        await firstService.RunIntradayAsync("owner", Quote(50.10m, first.AddMinutes(5)), default);
+        var restartedService = Service(db, decisions, outbox);
+        await restartedService.RunIntradayAsync("owner", Quote(50.20m, first.AddMinutes(10)), default);
+
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(TradingDecisionMonitorStates.SupportHeld, state.CurrentState);
+        Assert.Equal(2, outbox.Events.Count);
+        Assert.Equal("No app recommendation", decisions.Response.Rows.Single().AppAction);
     }
 
     [Fact]
@@ -274,15 +687,17 @@ public sealed class TradingDecisionMonitorServiceTests
             new DateTime(2026, 12, 20), new DateTime(2026, 12, 24), null, null, "AQ==");
 
     private static TradingDecisionsResponse Board(
-        TradingDecisionPlanDto? plan, TradingDecisionTechnicalLevelDto? level)
+        TradingDecisionPlanDto? plan, TradingDecisionTechnicalLevelDto? level,
+        string category = "Manual", string? appAction = "No app recommendation")
     {
         var levels = level is null ? [] : new[] { level };
         var plans = plan is null ? null : new[] { plan };
         var row = new TradingDecisionRowDto(
             plan is null ? "signal:1" : $"manual:{plan.Id}", plan is null ? "signal:1" : $"manual:{plan.Id}",
-            plan is null ? "SignalTracker" : "ManualPlan", "Manual",
+            plan is null ? "SignalTracker" : "ManualPlan", category,
             plan?.Symbol ?? "PMX.TO", plan?.CompanyName ?? "PMX Company",
-            plan?.AnalysisSymbol ?? "PMX.TO", false, "Swing", false, "Sell", "No app recommendation", null, "ManualPlan",
+            plan?.AnalysisSymbol ?? "PMX.TO", false, "Swing", false, "Sell",
+            appAction ?? "No app recommendation", null, "ManualPlan",
             null, null, null, false, new TradingDecisionManagementDto("ManualPlan", "TRIM ON STRENGTH", "Notes", null),
             new TradingDecisionQuoteDto(47m, 0m, plan?.Currency ?? "CAD", "REGULAR", DateTime.UtcNow, DateTime.UtcNow, "Stored", "Test"),
             new TradingDecisionLevelsDto(null, null, null, null, 48m, 1m, null, plan?.Currency ?? "CAD", null, "Not set", null, null, []),
@@ -304,6 +719,9 @@ public sealed class TradingDecisionMonitorServiceTests
             plan.NextCondition ?? "User-entered level.");
 
     private static Dictionary<string, StockQuote> Quote(decimal price) =>
+        Quote(price, new DateTime(2026, 12, 29, 14, 59, 0, DateTimeKind.Utc));
+
+    private static Dictionary<string, StockQuote> Quote(decimal price, DateTime providerAt) =>
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["PMX.TO"] = new()
@@ -312,9 +730,41 @@ public sealed class TradingDecisionMonitorServiceTests
                 CurrentPrice = price,
                 Currency = "CAD",
                 MarketState = "REGULAR",
-                SourcePriceTimestamp = new DateTimeOffset(2026, 12, 29, 14, 59, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
+                SourcePriceTimestamp = new DateTimeOffset(providerAt).ToUnixTimeSeconds(),
             },
         };
+
+    private static TradingDecisionTechnicalLevelDto TechnicalLevel(
+        string kind, decimal price, DateOnly? evidenceSession = null) =>
+        new(
+            $"technical:{kind}", kind, "VerifiedStructural", kind,
+            price, price, price, "CAD", "PMX.TO", "ListingComparable",
+            0m, 0m, 0m, 1m, true, null, "PM-009 technical evidence",
+            "pm009-technical-levels-v1", evidenceSession ?? new DateOnly(2026, 12, 24),
+            DateTime.UtcNow, 1m, [], "Monitor verified technical levels.");
+
+    private static string LegacyMonitorKey(TradingDecisionMonitorTarget target)
+    {
+        var identity = string.Join(
+            '|',
+            target.UserId,
+            target.Symbol.ToUpperInvariant(),
+            target.SourceType,
+            target.LevelKey,
+            target.EvidenceSession,
+            target.PolicyVersion,
+            target.Currency,
+            target.LowerPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            target.UpperPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            target.AnchorPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            TradingDecisionMonitorPolicy.ResolveDirection(target) ?? "Unresolved");
+        return Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
+    }
 
     private static TradingDecisionMonitorState State() => new()
     {
@@ -367,6 +817,13 @@ public sealed class TradingDecisionMonitorServiceTests
         public override DateTimeOffset GetUtcNow() => utc;
     }
 
+    private sealed class MutableClock(DateTimeOffset utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utc;
+
+        public void Set(DateTimeOffset value) => utc = value;
+    }
+
     private sealed class FakeDecisions(TradingDecisionsResponse response) : ITradingDecisionsService
     {
         public TradingDecisionsResponse Response { get; set; } = response;
@@ -393,6 +850,22 @@ public sealed class TradingDecisionMonitorServiceTests
             Task.FromResult(new TradingDecisionQuoteValidation(
                 true, null, quote!.CurrentPrice, target.Currency,
                 DateTimeOffset.FromUnixTimeSeconds(quote.SourcePriceTimestamp!.Value).UtcDateTime, 60));
+    }
+
+    private sealed class MutableValidator : ITradingDecisionIntradayQuoteValidator
+    {
+        public bool IsUsable { get; set; } = true;
+
+        public Task<TradingDecisionQuoteValidation> ValidateAsync(
+            TradingDecisionMonitorTarget target, StockQuote? quote, DateTime nowUtc,
+            CancellationToken ct) =>
+            Task.FromResult(IsUsable
+                ? new TradingDecisionQuoteValidation(
+                    true, null, quote!.CurrentPrice, target.Currency,
+                    DateTimeOffset.FromUnixTimeSeconds(quote.SourcePriceTimestamp!.Value).UtcDateTime, 60)
+                : new TradingDecisionQuoteValidation(
+                    false, "Stale: synthetic unavailable observation.", quote!.CurrentPrice,
+                    target.Currency, default, 600));
     }
 
     private sealed class ClosedSessionValidator : ITradingDecisionIntradayQuoteValidator

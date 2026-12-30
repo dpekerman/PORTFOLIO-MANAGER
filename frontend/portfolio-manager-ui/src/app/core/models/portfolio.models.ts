@@ -2305,6 +2305,17 @@ export interface TradingDecisionDetails {
   executionGaps?: string[];
 }
 
+export interface TradingDecisionIntradayConfirmation {
+  state: string;
+  qualifyingObservationCount: number;
+  requiredObservationCount: number;
+  requiredElapsedMinutes: number;
+  firstProviderObservationUtc: string | null;
+  latestProviderObservationUtc: string | null;
+  observedPrice: number | null;
+  reason: string;
+}
+
 export interface TradingDecisionRow {
   rowKey: string;
   stableIdentity: string;
@@ -2347,8 +2358,20 @@ export interface TradingDecisionRow {
   technicalEvidenceState?: string;
   targetTechnicalLevel?: TradingDecisionTechnicalLevel | null;
   resistanceTechnicalLevel?: TradingDecisionTechnicalLevel | null;
-  decisionStatus?: 'WAIT' | 'TESTING' | 'PENDING' | 'CONFIRMED' | 'FAILED' | 'REVALIDATE' | 'DATA ISSUE' | 'MANUAL';
+  decisionStatus?:
+    | 'WAIT'
+    | 'APPROACHING'
+    | 'TESTING'
+    | 'CONFIRMATION PENDING'
+    | 'SUPPORT HELD'
+    | 'BREAKOUT HELD'
+    | 'CONDITION FAILED'
+    | 'CONFIRMED'
+    | 'REVALIDATE'
+    | 'DATA ISSUE'
+    | 'MANUAL';
   shortNextCondition?: string | null;
+  intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';

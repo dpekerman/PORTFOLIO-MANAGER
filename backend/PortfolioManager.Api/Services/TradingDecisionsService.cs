@@ -244,15 +244,41 @@ public sealed class TradingDecisionsService(
                     && ShouldUseMonitoredQuote(
                         row, s, now, monitorOptions?.MaxQuoteAgeMinutes ?? 10));
                 var currentRow = quoteState is null ? row : WithMonitoredQuote(row, quoteState);
-                var state = states.FirstOrDefault(s =>
+                var primaryState = states.FirstOrDefault(s =>
                     string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                     && (currentRow.PrimaryTechnicalLevel is null
-                        || string.Equals(s.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal)));
+                        || string.Equals(s.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))
+                    && IsCompatibleMonitorState(s));
+                var matchingTechnicalState = states.FirstOrDefault(s =>
+                    string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                    && IsPhase7TechnicalState(s)
+                    && currentRow.PrimaryTechnicalLevel is not null
+                    && string.Equals(s.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey,
+                        StringComparison.Ordinal)
+                    && s.CurrentState != TradingDecisionMonitorStates.Wait)
+                    ?? states.FirstOrDefault(s =>
+                        string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                        && IsPhase7TechnicalState(s)
+                        && s.CurrentState != TradingDecisionMonitorStates.Wait);
+                var technicalState = matchingTechnicalState
+                    ?? states.FirstOrDefault(s =>
+                        string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                        && IsPhase7TechnicalState(s));
+                var state = technicalState is not null
+                            && technicalState.CurrentState != TradingDecisionMonitorStates.Wait
+                    ? technicalState
+                    : primaryState;
+                var currentQuoteAvailable =
+                    !TradingCalendar.IsRegularSessionOpen(now, currentRow.Symbol)
+                    || quoteState is not null
+                    || IsCurrentRowQuote(
+                        currentRow, now, monitorOptions?.MaxQuoteAgeMinutes ?? 10);
                 var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
                     currentRow, state, confirmations.Any(e =>
                         string.Equals(e.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                         && (currentRow.PrimaryTechnicalLevel is null
-                            || string.Equals(e.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))));
+                            || string.Equals(e.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))),
+                    currentQuoteAvailable);
                 return currentRow with
                 {
                     DecisionStatus = status,
@@ -260,6 +286,8 @@ public sealed class TradingDecisionsService(
                         ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                             status, currentRow.PrimaryTechnicalLevel, currentRow.Category,
                             currentRow.UsesUnderlying, currentRow.Quote.Currency, currentRow.AppAction),
+                    IntradayConfirmation = BuildIntradayConfirmation(
+                        technicalState, currentQuoteAvailable),
                 };
             }).ToList();
         }
@@ -784,6 +812,94 @@ public sealed class TradingDecisionsService(
         return !hasOptionalLevel && plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add
             ? "Set review level"
             : "Review my plan";
+    }
+
+    private static bool IsIntradayTechnicalState(TradingDecisionMonitorState state) =>
+        state.SourceType == TradingDecisionMonitorSourceTypes.Technical
+        && state.LevelKind is "Support" or "RetestZone" or "BreakoutReclaim" or "ResistanceTarget";
+
+    private static bool IsPhase7TechnicalState(TradingDecisionMonitorState state) =>
+        IsIntradayTechnicalState(state)
+        && state.PolicyVersion.StartsWith(
+            $"{TradingDecisionMonitorPolicy.PolicyVersion}|", StringComparison.Ordinal);
+
+    private static bool IsCompatibleMonitorState(TradingDecisionMonitorState state) =>
+        state.SourceType != TradingDecisionMonitorSourceTypes.Technical
+        || !IsIntradayTechnicalState(state)
+        || IsPhase7TechnicalState(state);
+
+    internal static TradingDecisionIntradayConfirmationDto? BuildIntradayConfirmation(
+        TradingDecisionMonitorState? state, bool currentQuoteAvailable)
+    {
+        if (state is null || !IsPhase7TechnicalState(state)
+            || state.CurrentState == TradingDecisionMonitorStates.Wait)
+            return null;
+
+        var count = state.CurrentState switch
+        {
+            TradingDecisionMonitorStates.SupportHeld
+                or TradingDecisionMonitorStates.BreakoutHeld => 3,
+            TradingDecisionMonitorStates.ConfirmationPending => state.FirstCrossedAtUtc is null
+                ? 1
+                : state.LastQuoteTimestampUtc > state.FirstCrossedAtUtc ? 3 : 2,
+            TradingDecisionMonitorStates.SupportTest
+                or TradingDecisionMonitorStates.BreakoutTest => state.FirstTouchedAtUtc is null ? 0 : 1,
+            _ => 0,
+        };
+        var latest = state.CurrentState is TradingDecisionMonitorStates.SupportHeld
+            or TradingDecisionMonitorStates.BreakoutHeld
+            ? state.StateEnteredAtUtc
+            : state.CurrentState is TradingDecisionMonitorStates.SetupFailed
+                or TradingDecisionMonitorStates.Invalidated
+                ? state.LastQuoteTimestampUtc
+            : count > 0
+                ? state.LastQuoteTimestampUtc
+                : null;
+        var reason = !currentQuoteAvailable
+            ? "Historical technical progress remains persisted, but the supporting quote is not currently fresh and comparable."
+            : state.CurrentState switch
+        {
+            TradingDecisionMonitorStates.Approaching =>
+                "Price entered the existing approach window; no confirmation observation is claimed.",
+            TradingDecisionMonitorStates.SupportTest when count == 0 =>
+                "Support is being tested; the sustained-hold sequence has not started.",
+            TradingDecisionMonitorStates.BreakoutTest when count == 0 =>
+                "Breakout is being tested; the sustained-hold sequence has not started.",
+            TradingDecisionMonitorStates.ConfirmationPending =>
+                "Two qualifying provider observations are persisted; one more distinct valid observation is required.",
+            TradingDecisionMonitorStates.SupportHeld =>
+                "Support held across three distinct valid observations over at least ten minutes.",
+            TradingDecisionMonitorStates.BreakoutHeld =>
+                "Breakout held across three distinct valid observations over at least ten minutes.",
+            TradingDecisionMonitorStates.SetupFailed or TradingDecisionMonitorStates.Invalidated =>
+                "The existing technical invalidation boundary was breached; the condition is not currently holding.",
+            _ => "The first qualifying provider observation was persisted.",
+        };
+        return new(
+            currentQuoteAvailable ? state.CurrentState : "DATA_ISSUE", count,
+            TradingDecisionMonitorPolicy.RequiredConfirmationObservations,
+            TradingDecisionMonitorPolicy.RequiredConfirmationElapsedMinutes,
+            state.FirstTouchedAtUtc, latest, state.LastObservedPrice, reason);
+    }
+
+    internal static bool IsCurrentRowQuote(
+        TradingDecisionRowDto row, DateTime nowUtc, int maxAgeMinutes)
+    {
+        if (row.Quote.Price is not > 0m
+            || row.Quote.ProviderPriceAtUtc is not { } providerAt
+            || !string.Equals(row.Quote.MarketState, "REGULAR", StringComparison.OrdinalIgnoreCase)
+            || !TradingCalendar.IsRegularSessionOpen(nowUtc, row.Symbol)
+            || !TradingCalendar.IsRegularSessionOpen(providerAt, row.Symbol)
+            || TradingCalendar.TorontoDate(providerAt) != TradingCalendar.TorontoDate(nowUtc)
+            || providerAt > nowUtc.AddSeconds(2))
+            return false;
+
+        var expectedCurrency = row.PrimaryTechnicalLevel?.Currency
+            ?? row.Levels.Currency;
+        return (expectedCurrency is null
+                || string.Equals(
+                    expectedCurrency, row.Quote.Currency, StringComparison.OrdinalIgnoreCase))
+            && nowUtc - providerAt <= TimeSpan.FromMinutes(maxAgeMinutes);
     }
 
     private static string TechnicalState(

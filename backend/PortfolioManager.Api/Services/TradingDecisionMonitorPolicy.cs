@@ -4,7 +4,11 @@ namespace PortfolioManager.Api.Services;
 
 public static class TradingDecisionMonitorPolicy
 {
-    public const string PolicyVersion = "pm009-monitor-v1";
+    public const string PolicyVersion = "pm009-monitor-v2";
+    public const int RequiredConfirmationObservations = 3;
+    public const int RequiredConfirmationElapsedMinutes = 10;
+    public static readonly TimeSpan ExpectedObservationInterval = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan MaximumObservationGap = TimeSpan.FromMinutes(10);
 
     public static string? ResolveDirection(TradingDecisionMonitorTarget target)
     {
@@ -23,7 +27,8 @@ public static class TradingDecisionMonitorPolicy
         TradingDecisionMonitorTarget target,
         TradingDecisionMonitorState? state,
         decimal currentPrice,
-        TradingDecisionMonitorOptions options)
+        TradingDecisionMonitorOptions options,
+        DateTime? providerTimestampUtc = null)
     {
         var direction = ResolveDirection(target);
         if (direction is null)
@@ -40,20 +45,100 @@ public static class TradingDecisionMonitorPolicy
         var confirm = atr * options.ConfirmationAtrMultiple;
         var rearm = atr * options.RearmAtrMultiple;
 
+        var technicalConfirmation = IsTechnicalConfirmationEligible(target);
+        var providerAt = providerTimestampUtc;
+        if (technicalConfirmation
+            && state?.LastQuoteTimestampUtc is { } lastQuote
+            && providerAt is { } currentQuote
+            && currentQuote <= lastQuote)
+        {
+            return new(previous, previous, null, null,
+                "Repeated or non-advancing provider timestamp cannot advance confirmation.",
+                false);
+        }
+
+        if (technicalConfirmation
+            && IsTriggeredState(previous)
+            && previous is not TradingDecisionMonitorStates.SetupFailed
+                and not TradingDecisionMonitorStates.Invalidated
+            && IsInvalidationBreach(direction, currentPrice, trigger, confirm))
+        {
+            return new(previous, TradingDecisionMonitorStates.SetupFailed,
+                TradingDecisionMonitorEventTypes.TechnicalInvalidation,
+                TradingDecisionEventSeverities.Review,
+                "A valid observation breached the existing technical invalidation boundary.",
+                true, ResetConfirmation: true);
+        }
+
         if (IsTriggeredState(previous) && IsRearmed(direction, currentPrice, trigger, rearm))
             return new(previous, TradingDecisionMonitorStates.Wait, null, null,
-                "Rearmed after a valid move away from the level.", false, true);
+                "Rearmed after a valid move away from the level.", false, true,
+                ResetConfirmation: true);
 
-        if (previous == TradingDecisionMonitorStates.BreakoutTest
-            && IsBeyond(direction, currentPrice, trigger, confirm))
-            return new(previous, TradingDecisionMonitorStates.ConfirmationPending, null, null,
-                "Completed-session confirmation remains pending.", false);
+        if (technicalConfirmation && IsConfirmationActive(previous))
+        {
+            var gapInterrupted = state?.LastQuoteTimestampUtc is { } last
+                && providerAt is { } current
+                && current - last >= MaximumObservationGap;
+            var qualifying = IsHolding(
+                direction, currentPrice, trigger, confirm);
+            var count = gapInterrupted ? 0 : ConfirmationObservationCount(state, previous);
+
+            if (!qualifying)
+                return new(previous,
+                    TestingState(direction), null, null,
+                    "The observation did not qualify for the sustained sequence; confirmation progress restarted.",
+                    false, ResetConfirmation: true);
+
+            var first = gapInterrupted ? null : state?.FirstTouchedAtUtc;
+            var nextCount = Math.Min(RequiredConfirmationObservations, count + 1);
+            var elapsed = first is not null && providerAt is not null
+                ? providerAt.Value - first.Value
+                : TimeSpan.Zero;
+
+            if (nextCount >= RequiredConfirmationObservations
+                && elapsed >= TimeSpan.FromMinutes(RequiredConfirmationElapsedMinutes))
+            {
+                var held = direction == TradingDecisionTriggerDirections.Down
+                    ? TradingDecisionMonitorStates.SupportHeld
+                    : TradingDecisionMonitorStates.BreakoutHeld;
+                var description = direction == TradingDecisionTriggerDirections.Down
+                    ? "Support held across three distinct valid observations over at least ten minutes."
+                    : "Breakout remained beyond the existing confirmation boundary across three distinct valid observations over at least ten minutes.";
+                return new(previous, held, TradingDecisionMonitorEventTypes.TechnicalConfirmation,
+                    TradingDecisionEventSeverities.Review, description, true,
+                    IsQualifyingObservation: true, ResetConfirmation: gapInterrupted);
+            }
+
+            if (nextCount >= 2)
+                return new(previous, TradingDecisionMonitorStates.ConfirmationPending, null, null,
+                    "Two qualifying observations were recorded; further valid evidence is required.",
+                    false, IsQualifyingObservation: true, ResetConfirmation: gapInterrupted);
+
+            return new(previous, TestingState(direction), null, null,
+                gapInterrupted
+                    ? "An observation gap interrupted confirmation; a new qualifying sequence started."
+                    : "The first qualifying observation was recorded.",
+                false, IsQualifyingObservation: true, ResetConfirmation: gapInterrupted);
+        }
+
+        if (previous is TradingDecisionMonitorStates.SupportHeld
+            or TradingDecisionMonitorStates.BreakoutHeld)
+            return new(previous, previous, null, null,
+                "The technical condition remains held unless the existing invalidation boundary is breached.",
+                false);
 
         var touched = IsTouched(direction, currentPrice, trigger);
         var crossedWithBuffer = IsBeyond(direction, currentPrice, trigger, confirm);
-        var shouldTrigger = touched && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-            || target.LevelKind is not "BreakoutReclaim"
-            || crossedWithBuffer);
+        var requiresObservedBreakout = technicalConfirmation
+            && direction == TradingDecisionTriggerDirections.Up;
+        var shouldTrigger = touched
+            && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                || target.LevelKind is not "BreakoutReclaim"
+                || crossedWithBuffer)
+            && (!requiresObservedBreakout
+                || (state?.LastObservedPrice is { } observedBefore
+                    && observedBefore < trigger + confirm));
 
         if (shouldTrigger && !IsTriggeredState(previous))
         {
@@ -61,7 +146,11 @@ public static class TradingDecisionMonitorPolicy
             var reason = target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
                 ? ManualConditionReason(target, state?.LastObservedPrice, currentPrice, trigger, direction)
                 : GapReason(direction, state?.LastObservedPrice, currentPrice, trigger);
-            return new(previous, nextState, eventType, severity, reason, true);
+            return new(previous, nextState, eventType, severity, reason, true,
+                IsQualifyingObservation: technicalConfirmation
+                    && IsHolding(direction, currentPrice, trigger, confirm)
+                    && (direction == TradingDecisionTriggerDirections.Down
+                        || state?.LastObservedPrice is not null));
         }
 
         var approaching = IsApproaching(direction, currentPrice, trigger, approach);
@@ -112,8 +201,47 @@ public static class TradingDecisionMonitorPolicy
             or TradingDecisionMonitorStates.SupportTest
             or TradingDecisionMonitorStates.BreakoutTest
             or TradingDecisionMonitorStates.ConfirmationPending
+            or TradingDecisionMonitorStates.SupportHeld
+            or TradingDecisionMonitorStates.BreakoutHeld
             or TradingDecisionMonitorStates.SetupFailed
             or TradingDecisionMonitorStates.Invalidated;
+
+    private static bool IsConfirmationActive(string state) =>
+        state is TradingDecisionMonitorStates.SupportTest
+            or TradingDecisionMonitorStates.BreakoutTest
+            or TradingDecisionMonitorStates.ConfirmationPending;
+
+    public static bool IsTechnicalConfirmationEligible(TradingDecisionMonitorTarget target) =>
+        target.SourceType == TradingDecisionMonitorSourceTypes.Technical
+        && target.LevelKind is "Support" or "RetestZone" or "BreakoutReclaim" or "ResistanceTarget";
+
+    private static int ConfirmationObservationCount(
+        TradingDecisionMonitorState? state, string previousState)
+    {
+        if (state?.FirstTouchedAtUtc is null) return 0;
+        return previousState == TradingDecisionMonitorStates.ConfirmationPending
+            ? state.FirstCrossedAtUtc is null
+                ? 1
+                : state.LastQuoteTimestampUtc > state.FirstCrossedAtUtc ? 3 : 2
+            : 1;
+    }
+
+    private static string TestingState(string direction) =>
+        direction == TradingDecisionTriggerDirections.Down
+            ? TradingDecisionMonitorStates.SupportTest
+            : TradingDecisionMonitorStates.BreakoutTest;
+
+    private static bool IsHolding(
+        string direction, decimal current, decimal threshold, decimal confirmationBuffer) =>
+        direction == TradingDecisionTriggerDirections.Up
+            ? current >= threshold + confirmationBuffer
+            : current >= threshold;
+
+    private static bool IsInvalidationBreach(
+        string direction, decimal current, decimal threshold, decimal confirmationBuffer) =>
+        direction == TradingDecisionTriggerDirections.Up
+            ? current <= threshold - confirmationBuffer
+            : current <= threshold - confirmationBuffer;
 
     private static bool IsTouched(string direction, decimal current, decimal threshold) =>
         direction == TradingDecisionTriggerDirections.Up ? current >= threshold : current <= threshold;

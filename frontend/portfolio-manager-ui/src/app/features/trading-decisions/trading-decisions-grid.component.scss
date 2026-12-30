@@ -67,23 +67,28 @@ small {
   background: #edf0f4;
 }
 
-.status-chip[data-status='CONFIRMED'] {
+.status-chip[data-status='CONFIRMED'],
+.status-chip[data-status='SUPPORT HELD'],
+.status-chip[data-status='BREAKOUT HELD'] {
   color: #16613f;
   background: #d8f3e5;
 }
 
 .status-chip[data-status='TESTING'],
-.status-chip[data-status='PENDING'] {
+.status-chip[data-status='PENDING'],
+.status-chip[data-status='CONFIRMATION PENDING'] {
   color: #2859a7;
   background: #e1ebff;
 }
 
 .status-chip[data-status='FAILED'],
+.status-chip[data-status='CONDITION FAILED'],
 .status-chip[data-status='DATA ISSUE'] {
   color: #9d263b;
   background: #fee2e8;
 }
 
+.status-chip[data-status='APPROACHING'],
 .status-chip[data-status='REVALIDATE'] {
   color: #8a5200;
   background: #fff0ce;

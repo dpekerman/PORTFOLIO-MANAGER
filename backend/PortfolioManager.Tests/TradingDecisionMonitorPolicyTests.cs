@@ -123,9 +123,19 @@ public sealed class TradingDecisionMonitorPolicyTests
         };
 
         var merelyTouched = TradingDecisionMonitorPolicy.Evaluate(target, null, 50.05m, Options());
-        var confirmedBuffer = TradingDecisionMonitorPolicy.Evaluate(target, null, 50.11m, Options());
+        var initiallyAbove = TradingDecisionMonitorPolicy.Evaluate(target, null, 50.11m, Options());
+        var priorBelow = State();
+        priorBelow.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        priorBelow.CurrentState = TradingDecisionMonitorStates.Wait;
+        priorBelow.LastObservedPrice = 49.90m;
+        priorBelow.LastQuoteTimestampUtc = new DateTime(
+            2026, 12, 24, 17, 55, 0, DateTimeKind.Utc);
+        var confirmedBuffer = TradingDecisionMonitorPolicy.Evaluate(
+            target, priorBelow, 50.11m, Options(),
+            new DateTime(2026, 12, 24, 18, 0, 0, DateTimeKind.Utc));
 
         Assert.False(merelyTouched.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.Wait, initiallyAbove.CurrentState);
         Assert.Equal(TradingDecisionMonitorStates.BreakoutTest, confirmedBuffer.CurrentState);
         Assert.True(confirmedBuffer.ShouldPersistEvent);
     }

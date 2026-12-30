@@ -84,6 +84,36 @@ public sealed class TradingDecisionNotificationOutboxTests
     }
 
     [Fact]
+    public async Task TechnicalConfirmation_RemainsShadowReviewNotAuthoritativeBuy()
+    {
+        await using var db = Db();
+        var monitorEvent = Event(50m);
+        monitorEvent.SourceType = TradingDecisionMonitorSourceTypes.Technical;
+        monitorEvent.LevelKind = "Support";
+        monitorEvent.Classification = "VerifiedStructural";
+        monitorEvent.EventType = TradingDecisionMonitorEventTypes.TechnicalConfirmation;
+        monitorEvent.Severity = TradingDecisionEventSeverities.Review;
+        monitorEvent.PreviousState = TradingDecisionMonitorStates.ConfirmationPending;
+        monitorEvent.CurrentState = TradingDecisionMonitorStates.SupportHeld;
+        monitorEvent.ManualPlanId = null;
+        monitorEvent.ApplicationFinalAction = "BUY / START";
+        monitorEvent.ApplicationFinalActionId = "BUY/START";
+        db.TradingDecisionMonitorEvents.Add(monitorEvent);
+        var service = Outbox(db, new TradingDecisionMonitorOptions
+        {
+            DeliveryMode = TradingDecisionNotificationModes.Shadow,
+        });
+
+        var delivery = await service.QueueAsync(monitorEvent, default);
+
+        Assert.Equal(TradingDecisionDeliveryStates.Previewed, delivery!.Status);
+        Assert.Contains("TECHNICAL CONFIRMATION", delivery.PreviewHtml);
+        Assert.Contains("BUY / START", delivery.PreviewHtml);
+        Assert.DoesNotContain("AUTHORITATIVE EOD ENTRY", delivery.PreviewHtml);
+        Assert.Contains("not a confirmed BUY", delivery.PreviewHtml, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task EquivalentTechnicalLevels_ConsolidateIntoOneDelivery()
     {
         await using var db = Db();

@@ -135,9 +135,14 @@ public sealed class TradingDecisionMonitorService(
                     warnings.Add($"{target.Symbol} {target.Label}: ManualTriggerDirectionUnresolved");
                     continue;
                 }
+                var monitorKey = MonitorKey(target);
+                states.TryGetValue(monitorKey, out var state);
                 if (!quotes.TryGetValue(target.Symbol, out var quote))
                 {
                     warnings.Add($"{target.Symbol}: no quote in shared observation cycle.");
+                    if (TradingCalendar.IsRegularSessionOpen(now, target.Symbol)
+                        && InterruptConfirmationIfNeeded(state, now, direction))
+                        transitions++;
                     continue;
                 }
 
@@ -157,18 +162,21 @@ public sealed class TradingDecisionMonitorService(
                     {
                         warnings.Add($"{target.Symbol}: {quality.Reason}");
                     }
+                    if (!IsExpectedClosedSession(target, quality, now)
+                        && InterruptConfirmationIfNeeded(state, now, direction))
+                        transitions++;
                     continue;
                 }
                 usable.Add(target.Symbol);
-                var monitorKey = MonitorKey(target);
-                states.TryGetValue(monitorKey, out var state);
                 state ??= CreateState(target, direction, monitorKey, now);
                 if (state.CurrentState == TradingDecisionMonitorStates.Wait
                     && state.LastObservedPrice is null)
                     db.TradingDecisionMonitorStates.Add(state);
 
+                ResetForNewSessionIfNeeded(state, quality.ProviderTimestampUtc, now);
                 var transition = TradingDecisionMonitorPolicy.Evaluate(
-                    target with { TriggerDirection = direction }, state, quality.Price, options);
+                    target with { TriggerDirection = direction }, state, quality.Price, options,
+                    quality.ProviderTimestampUtc);
                 ApplyState(state, transition, target, quality, direction, now);
                 if (transition.PreviousState != transition.CurrentState || transition.Rearmed)
                     transitions++;
@@ -335,7 +343,7 @@ public sealed class TradingDecisionMonitorService(
             Atr = target.Atr,
             TriggerDirection = direction,
             EvidenceSession = target.EvidenceSession,
-            PolicyVersion = target.PolicyVersion,
+            PolicyVersion = CombinedPolicyVersion(target),
             EpisodeKey = Hash(string.Join('|', monitorKey, target.EvidenceSession, 1)),
             EpisodeSequence = 1,
             StateEnteredAtUtc = now,
@@ -358,17 +366,36 @@ public sealed class TradingDecisionMonitorService(
         string direction,
         DateTime now)
     {
+        var advancesProviderObservation = state.LastQuoteTimestampUtc is null
+            || quality.ProviderTimestampUtc > state.LastQuoteTimestampUtc.Value;
         if (transition.Rearmed)
         {
             state.EpisodeSequence++;
             state.EpisodeKey = Hash(string.Join('|', state.MonitorKey, target.EvidenceSession,
                 state.EpisodeSequence));
         }
+        if (transition.ResetConfirmation)
+        {
+            state.FirstTouchedAtUtc = null;
+            state.FirstCrossedAtUtc = null;
+        }
         state.PreviousState = transition.PreviousState;
         state.CurrentState = transition.CurrentState;
         if (transition.PreviousState != transition.CurrentState)
-            state.StateEnteredAtUtc = now;
-        if (transition.ShouldPersistEvent)
+            state.StateEnteredAtUtc = target.SourceType == TradingDecisionMonitorSourceTypes.Technical
+                ? quality.ProviderTimestampUtc
+                : now;
+        if (transition.IsQualifyingObservation)
+        {
+            // Monitor-v2 stores the first two qualifying provider timestamps in the existing touch/cross fields.
+            if (state.FirstTouchedAtUtc is null)
+                state.FirstTouchedAtUtc = quality.ProviderTimestampUtc;
+            else if (state.FirstCrossedAtUtc is null
+                     && quality.ProviderTimestampUtc > state.FirstTouchedAtUtc)
+                state.FirstCrossedAtUtc = quality.ProviderTimestampUtc;
+        }
+        else if (transition.ShouldPersistEvent
+                 && target.SourceType != TradingDecisionMonitorSourceTypes.Technical)
         {
             state.FirstTouchedAtUtc ??= now;
             if (transition.CurrentState is TradingDecisionMonitorStates.BreakoutTest
@@ -376,12 +403,61 @@ public sealed class TradingDecisionMonitorService(
                 state.FirstCrossedAtUtc ??= now;
         }
         state.TriggerDirection = direction;
-        state.LastObservedPrice = quality.Price;
-        state.LastQuoteTimestampUtc = quality.ProviderTimestampUtc;
+        if (advancesProviderObservation)
+        {
+            state.LastObservedPrice = quality.Price;
+            state.LastQuoteTimestampUtc = quality.ProviderTimestampUtc;
+        }
         state.LastProcessedAtUtc = now;
         state.ApplicationFinalAction = target.ApplicationFinalAction;
         state.ApplicationFinalActionId = target.ApplicationFinalActionId;
         state.UpdatedAtUtc = now;
+    }
+
+    private static void ResetForNewSessionIfNeeded(
+        TradingDecisionMonitorState state, DateTime providerAtUtc, DateTime now)
+    {
+        if (state.LastQuoteTimestampUtc is not { } previous
+            || TradingCalendar.TorontoDate(previous) == TradingCalendar.TorontoDate(providerAtUtc))
+            return;
+
+        state.EpisodeSequence++;
+        state.EpisodeKey = Hash(string.Join('|', state.MonitorKey, state.EvidenceSession,
+            state.EpisodeSequence, TradingCalendar.TorontoDate(providerAtUtc)));
+        state.PreviousState = state.CurrentState;
+        state.CurrentState = TradingDecisionMonitorStates.Wait;
+        state.StateEnteredAtUtc = now;
+        state.FirstTouchedAtUtc = null;
+        state.FirstCrossedAtUtc = null;
+        state.LastEventKey = null;
+        state.LastObservedPrice = null;
+        state.LastQuoteTimestampUtc = null;
+    }
+
+    private static bool InterruptConfirmationIfNeeded(
+        TradingDecisionMonitorState? state, DateTime now, string direction)
+    {
+        if (state is null
+            || state.SourceType != TradingDecisionMonitorSourceTypes.Technical
+            || !state.PolicyVersion.StartsWith(
+                $"{TradingDecisionMonitorPolicy.PolicyVersion}|", StringComparison.Ordinal)
+            || state.CurrentState is not TradingDecisionMonitorStates.SupportTest
+                and not TradingDecisionMonitorStates.BreakoutTest
+                and not TradingDecisionMonitorStates.ConfirmationPending)
+            return false;
+
+        var resetState = direction == TradingDecisionTriggerDirections.Down
+            ? TradingDecisionMonitorStates.SupportTest
+            : TradingDecisionMonitorStates.BreakoutTest;
+        var changed = state.CurrentState != resetState;
+        state.PreviousState = state.CurrentState;
+        state.CurrentState = resetState;
+        state.StateEnteredAtUtc = now;
+        state.FirstTouchedAtUtc = null;
+        state.FirstCrossedAtUtc = null;
+        state.LastProcessedAtUtc = now;
+        state.UpdatedAtUtc = now;
+        return changed;
     }
 
     private static TradingDecisionMonitorEvent CreateEvent(
@@ -417,7 +493,7 @@ public sealed class TradingDecisionMonitorService(
             Atr = target.Atr,
             TriggerDirection = direction,
             EvidenceSession = target.EvidenceSession,
-            PolicyVersion = target.PolicyVersion,
+            PolicyVersion = CombinedPolicyVersion(target),
             EpisodeKey = state.EpisodeKey,
             EpisodeSequence = state.EpisodeSequence,
             PreviousState = transition.PreviousState,
@@ -537,13 +613,37 @@ public sealed class TradingDecisionMonitorService(
         return !TradingCalendar.IsRegularSessionOpen(nowUtc, target.Symbol);
     }
 
-    private static string MonitorKey(TradingDecisionMonitorTarget target) =>
-        Hash(string.Join('|', target.UserId, target.Symbol.ToUpperInvariant(),
-            target.SourceType, target.LevelKey, target.EvidenceSession, target.PolicyVersion,
-            target.Currency, target.LowerPrice.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            target.UpperPrice.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            target.AnchorPrice.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            TradingDecisionMonitorPolicy.ResolveDirection(target) ?? "Unresolved"));
+    private static string MonitorKey(TradingDecisionMonitorTarget target)
+    {
+        var identity = new List<string>
+        {
+            target.UserId,
+            target.Symbol.ToUpperInvariant(),
+            target.SourceType,
+            target.LevelKey,
+            target.EvidenceSession.ToString(),
+            target.PolicyVersion,
+        };
+        if (TradingDecisionMonitorPolicy.IsTechnicalConfirmationEligible(target))
+            identity.Add(TradingDecisionMonitorPolicy.PolicyVersion);
+        identity.AddRange(
+        [
+            target.Currency,
+            target.LowerPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            target.UpperPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            target.AnchorPrice.ToString(
+                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
+            TradingDecisionMonitorPolicy.ResolveDirection(target) ?? "Unresolved",
+        ]);
+        return Hash(string.Join('|', identity));
+    }
+
+    private static string CombinedPolicyVersion(TradingDecisionMonitorTarget target) =>
+        TradingDecisionMonitorPolicy.IsTechnicalConfirmationEligible(target)
+            ? $"{TradingDecisionMonitorPolicy.PolicyVersion}|{target.PolicyVersion}"
+            : target.PolicyVersion;
 
     private static string Hash(string raw) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();

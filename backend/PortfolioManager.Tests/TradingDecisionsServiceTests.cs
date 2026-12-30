@@ -98,6 +98,241 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
+    public async Task SupportHeld_RendersTechnicalStatusWithoutChangingAuthoritativeBuy()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var initial = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var providerAt = DateTime.UtcNow.AddMinutes(-5);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "phase7-buy-state",
+            UserId = UserId,
+            Symbol = initial.Symbol,
+            CompanyName = initial.CompanyName,
+            Exchange = "Tsx",
+            Currency = "CAD",
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKey = initial.PrimaryTechnicalLevel!.LevelKey,
+            LevelKind = initial.PrimaryTechnicalLevel.Kind,
+            Classification = initial.PrimaryTechnicalLevel.Classification,
+            Label = initial.PrimaryTechnicalLevel.Label,
+            LowerPrice = initial.PrimaryTechnicalLevel.AnchorPrice!.Value,
+            UpperPrice = initial.PrimaryTechnicalLevel.AnchorPrice.Value,
+            AnchorPrice = initial.PrimaryTechnicalLevel.AnchorPrice.Value,
+            PriceBasis = initial.PrimaryTechnicalLevel.PriceBasis,
+            Atr = 1m,
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = initial.PrimaryTechnicalLevel.EvidenceSession!.Value,
+            PolicyVersion = $"{TradingDecisionMonitorPolicy.PolicyVersion}|pm009-technical-levels-v1",
+            EpisodeKey = "phase7-buy-episode",
+            CurrentState = TradingDecisionMonitorStates.SupportHeld,
+            StateEnteredAtUtc = providerAt,
+            FirstTouchedAtUtc = providerAt.AddMinutes(-10),
+            FirstCrossedAtUtc = providerAt.AddMinutes(-5),
+            LastObservedPrice = 21m,
+            LastQuoteTimestampUtc = providerAt,
+            LastProcessedAtUtc = providerAt,
+            ApplicationFinalAction = initial.AppAction,
+            ApplicationFinalActionId = initial.AppActionId,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+
+        Assert.Equal("BuyAction", row.AppAction);
+        Assert.Equal("SUPPORT HELD", row.DecisionStatus);
+        Assert.Contains("Support held", row.ShortNextCondition);
+        var confirmation = Assert.IsType<TradingDecisionIntradayConfirmationDto>(
+            row.IntradayConfirmation);
+        Assert.Equal(3, confirmation.QualifyingObservationCount);
+        Assert.Equal(providerAt.AddMinutes(-10), confirmation.FirstProviderObservationUtc);
+        Assert.Equal(providerAt, confirmation.LatestProviderObservationUtc);
+    }
+
+    [Fact]
+    public async Task ManualOnlyTechnicalHold_DoesNotGenerateAnApplicationAction()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(83, "AVGO", "Swing", "ADD", "Add on support") with
+        {
+            EntryPrice = 390m,
+            TargetPrice = 400m,
+            Currency = "USD",
+            LastQuotePrice = 397.86m,
+            LastQuoteCurrency = "USD",
+        };
+        harness.Plans.Items.Add(plan);
+        var initial = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "AVGO");
+        var technical = initial.TechnicalLevels!.First(level =>
+            level.Classification == "VerifiedStructural");
+        var providerAt = DateTime.UtcNow.AddMinutes(-5);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "phase7-manual-state",
+            UserId = UserId,
+            Symbol = initial.Symbol,
+            CompanyName = initial.CompanyName,
+            Exchange = "Nyse",
+            Currency = "USD",
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKey = technical.LevelKey,
+            LevelKind = technical.Kind,
+            Classification = technical.Classification,
+            Label = technical.Label,
+            LowerPrice = technical.AnchorPrice ?? 0m,
+            UpperPrice = technical.AnchorPrice ?? 0m,
+            AnchorPrice = technical.AnchorPrice ?? 0m,
+            PriceBasis = technical.PriceBasis,
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = technical.EvidenceSession ?? new DateOnly(2026, 12, 24),
+            PolicyVersion = $"{TradingDecisionMonitorPolicy.PolicyVersion}|pm009-technical-levels-v1",
+            EpisodeKey = "phase7-manual-episode",
+            CurrentState = TradingDecisionMonitorStates.SupportHeld,
+            StateEnteredAtUtc = providerAt,
+            FirstTouchedAtUtc = providerAt.AddMinutes(-10),
+            FirstCrossedAtUtc = providerAt.AddMinutes(-5),
+            LastObservedPrice = 175m,
+            LastQuoteTimestampUtc = providerAt,
+            LastProcessedAtUtc = providerAt,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "AVGO");
+
+        Assert.Equal("No app recommendation", row.AppAction);
+        Assert.Equal("SUPPORT HELD", row.DecisionStatus);
+        Assert.NotNull(row.IntradayConfirmation);
+    }
+
+    [Fact]
+    public void FreshQuoteRequired_OverridesActiveTechnicalStateAsDataIssue()
+    {
+        var row = new TradingDecisionRowDto(
+            "row", "row", "SignalTracker", "Buy", "PG", "PG", "PG", false, "Swing",
+            false, "Buy", "BUY / START", "id", "AppDecision", null, null, null, false,
+            null, new TradingDecisionQuoteDto(175m, 0m, "USD", "REGULAR", null, null, "Fresh", "Test"),
+            new TradingDecisionLevelsDto(null, null, null, null, null, null, null, "USD",
+                null, "Unknown", null, null, []),
+            null, null, null, null, null, null, "Normal", 1,
+            new TradingDecisionDetailsDto(null, null, [], [], [], null));
+        var state = new TradingDecisionMonitorState
+        {
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            CurrentState = TradingDecisionMonitorStates.SupportTest,
+        };
+
+        var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
+            row, state, false, currentQuoteAvailable: false);
+
+        Assert.Equal("DATA ISSUE", status);
+    }
+
+    [Fact]
+    public void HeldState_WithUnavailableSupportingQuote_IsHistoricalNotCurrent()
+    {
+        var providerAt = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+        var state = new TradingDecisionMonitorState
+        {
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKind = "Support",
+            PolicyVersion = $"{TradingDecisionMonitorPolicy.PolicyVersion}|pm009-technical-levels-v1",
+            CurrentState = TradingDecisionMonitorStates.SupportHeld,
+            StateEnteredAtUtc = providerAt,
+            FirstTouchedAtUtc = providerAt.AddMinutes(-10),
+            FirstCrossedAtUtc = providerAt.AddMinutes(-5),
+            LastObservedPrice = 175m,
+            LastQuoteTimestampUtc = providerAt,
+        };
+
+        var confirmation = Assert.IsType<TradingDecisionIntradayConfirmationDto>(
+            TradingDecisionsService.BuildIntradayConfirmation(
+                state, currentQuoteAvailable: false));
+
+        Assert.Equal("DATA_ISSUE", confirmation.State);
+        Assert.Equal(3, confirmation.QualifyingObservationCount);
+        Assert.Contains("Historical technical progress", confirmation.Reason);
+    }
+
+    [Fact]
+    public async Task LegacyTechnicalState_RemainsHistoricalAndDoesNotParticipateInPhase7Display()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "phase4-legacy-state",
+            UserId = UserId,
+            Symbol = row.Symbol,
+            CompanyName = row.CompanyName,
+            Exchange = "Tsx",
+            Currency = "CAD",
+            SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKey = row.PrimaryTechnicalLevel!.LevelKey,
+            LevelKind = row.PrimaryTechnicalLevel.Kind,
+            Classification = row.PrimaryTechnicalLevel.Classification,
+            Label = row.PrimaryTechnicalLevel.Label,
+            LowerPrice = row.PrimaryTechnicalLevel.AnchorPrice!.Value,
+            UpperPrice = row.PrimaryTechnicalLevel.AnchorPrice.Value,
+            AnchorPrice = row.PrimaryTechnicalLevel.AnchorPrice.Value,
+            PriceBasis = row.PrimaryTechnicalLevel.PriceBasis,
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = row.PrimaryTechnicalLevel.EvidenceSession!.Value,
+            PolicyVersion = row.PrimaryTechnicalLevel.PolicyVersion!,
+            EpisodeKey = "phase4-legacy-episode",
+            CurrentState = TradingDecisionMonitorStates.SupportHeld,
+            LastObservedPrice = 21m,
+            LastQuoteTimestampUtc = DateTime.UtcNow.AddMinutes(-2),
+        });
+        await db.SaveChangesAsync();
+
+        var refreshed = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+
+        Assert.Equal("WAIT", refreshed.DecisionStatus);
+        Assert.Null(refreshed.IntradayConfirmation);
+    }
+
+    [Fact]
+    public async Task CurrentRowQuote_UsesProviderTimeAndComparableCurrency()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var initial = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var now = new DateTime(2026, 12, 29, 17, 0, 0, DateTimeKind.Utc);
+        var fresh = initial with
+        {
+            Quote = initial.Quote with
+            {
+                Price = 21m,
+                Currency = "CAD",
+                MarketState = "REGULAR",
+                ProviderPriceAtUtc = now.AddMinutes(-2),
+            },
+        };
+        var stale = fresh with
+        {
+            Quote = fresh.Quote with { ProviderPriceAtUtc = now.AddMinutes(-11) },
+        };
+        var wrongCurrency = fresh with
+        {
+            Quote = fresh.Quote with { Currency = "USD" },
+        };
+
+        Assert.True(TradingDecisionsService.IsCurrentRowQuote(fresh, now, 10));
+        Assert.False(TradingDecisionsService.IsCurrentRowQuote(stale, now, 10));
+        Assert.False(TradingDecisionsService.IsCurrentRowQuote(wrongCurrency, now, 10));
+    }
+
+    [Fact]
     public async Task ManualPlans_WithoutOptionalPrices_RemainManual_NotDataIssue()
     {
         await using var db = Db();

@@ -81,6 +81,63 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(page.getByRole('button', { name: 'Exits', exact: true })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  test('shows sustained technical support without changing FINAL ACTION', async ({ page }) => {
+    const buy = tradingDecisionState.board.rows.find((row) => row.symbol === 'TSTBY.TO');
+    expect(buy).toBeDefined();
+    buy!.decisionStatus = 'SUPPORT HELD';
+    buy!.shortNextCondition = 'Support held; review entry';
+    buy!.intradayConfirmation = {
+      state: 'SUPPORT_HELD',
+      qualifyingObservationCount: 3,
+      requiredObservationCount: 3,
+      requiredElapsedMinutes: 10,
+      firstProviderObservationUtc: '2026-12-24T15:00:00Z',
+      latestProviderObservationUtc: '2026-12-24T15:10:00Z',
+      observedPrice: 21.75,
+      reason: 'Support held across three distinct valid observations over at least ten minutes.',
+    };
+
+    await page.reload();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
+    await expect(row).toContainText('STARTER ENTRY');
+    await expect(row).toContainText('SUPPORT HELD');
+    await expect(row).toContainText('Support held; review entry');
+    await row.getByRole('button', { name: 'Details' }).click();
+    const details = page.locator('tr.detail-row.has-expanded-content');
+    await expect(details.getByRole('heading', { name: 'Intraday technical confirmation' })).toBeVisible();
+    await expect(details).toContainText('3 / 3');
+    await expect(details).toContainText('10 min');
+    await expect(details).toContainText('Sampled observations support review');
+  });
+
+  test('labels a held condition as a data issue when its supporting quote is stale', async ({ page }) => {
+    const buy = tradingDecisionState.board.rows.find((row) => row.symbol === 'TSTBY.TO');
+    expect(buy).toBeDefined();
+    buy!.decisionStatus = 'DATA ISSUE';
+    buy!.shortNextCondition = 'Await fresh comparable quote';
+    buy!.intradayConfirmation = {
+      state: 'DATA_ISSUE',
+      qualifyingObservationCount: 3,
+      requiredObservationCount: 3,
+      requiredElapsedMinutes: 10,
+      firstProviderObservationUtc: '2026-12-24T15:00:00Z',
+      latestProviderObservationUtc: '2026-12-24T15:10:00Z',
+      observedPrice: 21.75,
+      reason:
+        'Historical technical progress remains persisted, but the supporting quote is not currently fresh and comparable.',
+    };
+
+    await page.reload();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
+    await expect(row).toContainText('STARTER ENTRY');
+    await expect(row).toContainText('DATA ISSUE');
+    await expect(row).not.toContainText('SUPPORT HELD');
+    await row.getByRole('button', { name: 'Details' }).click();
+    const details = page.locator('tr.detail-row.has-expanded-content');
+    await expect(details).toContainText('Historical technical progress remains persisted');
+    await expect(details).toContainText('3 / 3');
+  });
+
   test('fits the current viewport and keeps action controls aligned', async ({ page }, info) => {
     await expectNoHorizontalPageOverflow(page);
     if (info.project.name === 'desktop-chrome') {
