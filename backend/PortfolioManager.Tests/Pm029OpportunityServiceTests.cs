@@ -125,6 +125,7 @@ public sealed class Pm029OpportunityServiceTests
         Assert.Equal(new OpportunityUniverseCountsDto(4, 3, 2, 7), snap.Counts);
         Assert.Equal("Succeeded", snap.Status);
         Assert.False(snap.IsStale);
+        Assert.Equal(2, snap.StaleRowCount);
 
         // A symbol without a scan is listed (discoverable) but never scored or given a decision.
         var zzz = snap.Rows.Single(r => r.Symbol == "ZZZ.TO");
@@ -132,6 +133,17 @@ public sealed class Pm029OpportunityServiceTests
         Assert.Null(zzz.Swing.Score);
         Assert.Null(zzz.Strategic.Score);
         Assert.Equal("Zzz Corp", zzz.CompanyName);
+    }
+
+    [Fact]
+    public void SnapshotStaleness_UsesGlobalSession_SeparatelyFromRowFreshness()
+    {
+        var now = new DateTime(2026, 12, 30, 15, 0, 0, DateTimeKind.Utc);
+
+        Assert.False(OpportunityService.IsSnapshotStale(
+            new DateOnly(2026, 12, 29), now));
+        Assert.True(OpportunityService.IsSnapshotStale(
+            new DateOnly(2026, 12, 28), now));
     }
 
     [Fact]

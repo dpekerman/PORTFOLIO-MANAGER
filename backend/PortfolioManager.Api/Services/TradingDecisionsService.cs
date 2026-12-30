@@ -925,6 +925,7 @@ public sealed class TradingDecisionsService(
         var normalized = opportunity.Symbol.Trim().ToUpperInvariant();
         var stable = $"watch:{normalized}:{candidate.Role}:{candidate.FinalActionId}";
         var risk = BuildSavedRisk(opportunity.Symbol, riskRows);
+        var evidence = BalancedEvidence(null, opportunity, candidate, false, candidate.Role);
         var technicalLevels = ToTechnicalLevels(
             opportunity.Symbol, opportunity, detail, null, null, false, candidate.IsActionable, false);
         technicalLevels = AddRiskTargetLevel(
@@ -972,13 +973,12 @@ public sealed class TradingDecisionsService(
                 null,
                 candidate.Reason,
                 [],
-                DistinctReasons(opportunity, candidate),
+                opportunity.Freshness.IsStale ? [] : DistinctReasons(opportunity, candidate),
                 risk,
                 "Trading Opportunities immutable snapshot",
-                DistinctReasons(opportunity, candidate)
-                    .Where(reason => !IsExecutionGap(reason) && !IsAgainstReason(reason)).ToArray(),
-                DistinctReasons(opportunity, candidate).Where(reason => IsAgainstReason(reason)).ToArray(),
-                ExecutionGaps(opportunity)
+                evidence.For,
+                evidence.Against,
+                ExecutionGaps(opportunity, candidate.ReasonCodes, "Watch", candidate.Role)
                     .Concat(RiskTargetGaps(opportunity.Symbol, riskRows)).Distinct().ToArray()),
             false,
             null,
@@ -1059,10 +1059,14 @@ public sealed class TradingDecisionsService(
         OpportunityRowDto? opportunity,
         IReadOnlyList<SwingTradeRowDto> riskRows)
     {
-        var reasons = DistinctReasons(opportunity, null);
-        var gaps = ExecutionGaps(opportunity, decision.ReasonCodes ?? []);
-        var supporting = SupportingEvidence(decision, reasons);
+        var reasons = opportunity?.Freshness.IsStale == true
+            ? []
+            : DistinctReasons(opportunity, null);
         var exitDecision = decision.Bucket is nameof(DecisionBucket.TrimExit) or nameof(DecisionBucket.RiskReview);
+        var gaps = ExecutionGaps(
+            opportunity, decision.ReasonCodes ?? [], decision.Bucket, decision.Role);
+        var evidence = BalancedEvidence(
+            decision, opportunity, null, exitDecision, decision.Role);
         return new(
             decision.Rationale,
             null,
@@ -1070,9 +1074,8 @@ public sealed class TradingDecisionsService(
             reasons,
             BuildSavedRisk(decision.Symbol, riskRows),
             opportunity is null ? decision.Evidence : "Signal Tracker + Trading Opportunities",
-            supporting.Where(reason => !IsExecutionGap(reason)
-                && !IsAgainstReason(reason, exitDecision)).ToArray(),
-            supporting.Where(reason => IsAgainstReason(reason, exitDecision)).ToArray(),
+            evidence.For,
+            evidence.Against,
             gaps.Concat(RiskTargetGaps(decision.Symbol, riskRows)).Distinct().ToArray());
     }
 
@@ -1093,15 +1096,62 @@ public sealed class TradingDecisionsService(
     }
 
     private static IReadOnlyList<string> ExecutionGaps(
-        OpportunityRowDto? opportunity, IReadOnlyList<string> additional = null!)
+        OpportunityRowDto? opportunity,
+        IReadOnlyList<string> additional = null!,
+        string? bucket = null,
+        string? role = null)
     {
         var reasons = (additional ?? [])
-            .Concat(opportunity is null ? [] : DistinctReasons(opportunity, null))
+            .Concat(opportunity is null || opportunity.Freshness.IsStale
+                ? []
+                : DistinctReasons(opportunity, null))
             .Where(IsExecutionGap)
+            .Where(reason => !IgnoreExecutionGapForContext(reason, bucket, role))
             .ToList();
         if (opportunity?.UsesUnderlying == true)
             reasons.Add("Listing and underlying analysis currencies differ; validate a comparable listing basis.");
-        return reasons.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (opportunity?.Freshness.IsStale == true)
+            reasons.Add(
+                $"Supplementary technical evidence is stale for {opportunity.Freshness.ExpectedSession:yyyy-MM-dd}; refresh the listing-specific analysis before relying on indicator context.");
+        return reasons
+            .Select(PresentExecutionGap)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static bool IgnoreExecutionGapForContext(string reason, string? bucket, string? role)
+    {
+        var exit = bucket is nameof(DecisionBucket.TrimExit) or nameof(DecisionBucket.RiskReview);
+        var strategic = string.Equals(role, "Strategic", StringComparison.OrdinalIgnoreCase);
+        var scannerEntryRisk = reason.Equals("NoValidStop", StringComparison.OrdinalIgnoreCase)
+            || reason.Equals("DynamicStopMissing", StringComparison.OrdinalIgnoreCase)
+            || reason.Equals("StructuralStopUnavailable", StringComparison.OrdinalIgnoreCase)
+            || reason.Equals("StopAtOrAboveEntry", StringComparison.OrdinalIgnoreCase)
+            || reason.Equals("StopOutsideVolatilityBand", StringComparison.OrdinalIgnoreCase)
+            || reason.Equals("NoStructuralTarget", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("ATR % (no valid setup)", StringComparison.OrdinalIgnoreCase);
+        return scannerEntryRisk && (exit || strategic);
+    }
+
+    private static string PresentExecutionGap(string reason)
+    {
+        if (reason.Equals("NoValidStop", StringComparison.OrdinalIgnoreCase))
+            return "No verified new-entry stop is available from the scanner.";
+        if (reason.Equals("DynamicStopMissing", StringComparison.OrdinalIgnoreCase))
+            return "The scanner-generated dynamic stop is unavailable; review structural, personal or Risk Plan protection before entry.";
+        if (reason.Equals("StructuralStopUnavailable", StringComparison.OrdinalIgnoreCase))
+            return "A structural stop level could not be validated.";
+        if (reason.Equals("StopAtOrAboveEntry", StringComparison.OrdinalIgnoreCase))
+            return "The proposed stop is not below the proposed entry.";
+        if (reason.Equals("StopOutsideVolatilityBand", StringComparison.OrdinalIgnoreCase))
+            return "The proposed stop is outside the accepted volatility band.";
+        if (reason.Equals("NoStructuralTarget", StringComparison.OrdinalIgnoreCase))
+            return "No valid structural target is available for the proposed entry.";
+        if (reason.Contains("ATR % (no valid setup)", StringComparison.OrdinalIgnoreCase))
+            return "ATR-based entry risk is unavailable because no valid new-entry setup was produced.";
+        if (reason.Contains("StopEvidenceUnverified", StringComparison.OrdinalIgnoreCase))
+            return "Stop evidence exists but is not fully verified.";
+        return reason;
     }
 
     private static bool IsExecutionGap(string reason) =>
@@ -1125,6 +1175,13 @@ public sealed class TradingDecisionsService(
 
     private static bool IsAgainstReason(string reason, bool exitDecision = false)
     {
+        if (exitDecision
+            && (reason.Contains("P >", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Bullish", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Above", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Positive", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
         if (exitDecision
             && (reason.Contains("Overbought", StringComparison.OrdinalIgnoreCase)
                 || reason.Contains("Active Sell Trigger", StringComparison.OrdinalIgnoreCase)
@@ -1162,8 +1219,150 @@ public sealed class TradingDecisionsService(
             .Distinct()
             .ToArray();
         return targets.Length > 1
-            ? ["MultipleRiskPlanTargets: active Swing target values conflict; Target is unavailable."]
+            ? ["Multiple active Swing Risk Plan targets conflict; no single target can be displayed."]
             : [];
+    }
+
+    private sealed record DecisionEvidenceSections(
+        IReadOnlyList<string> For, IReadOnlyList<string> Against);
+
+    private static DecisionEvidenceSections BalancedEvidence(
+        OpenDecisionDto? decision,
+        OpportunityRowDto? opportunity,
+        OpportunityCandidateDto? candidate,
+        bool exitDecision,
+        string? role)
+    {
+        var evidence = decision is null
+            ? opportunity?.Freshness.IsStale == true
+                ? []
+                : DistinctReasons(opportunity, candidate)
+            : SupportingEvidence(
+                decision,
+                opportunity?.Freshness.IsStale == true ? [] : DistinctReasons(opportunity, null));
+        var supporting = new List<string>();
+        var counter = new List<string>();
+        foreach (var reason in evidence)
+        {
+            if (IsExecutionGap(reason) || IsProvenanceReason(reason))
+                continue;
+            (IsAgainstReason(reason, exitDecision) ? counter : supporting).Add(reason);
+        }
+
+        if (opportunity?.Freshness.IsStale != true)
+            AddSupplementaryEvidence(
+                supporting, counter, opportunity, exitDecision,
+                string.Equals(role, "Strategic", StringComparison.OrdinalIgnoreCase));
+        return new(
+            supporting.Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.Ordinal).ToArray(),
+            counter.Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.Ordinal).ToArray());
+    }
+
+    private static void AddSupplementaryEvidence(
+        List<string> supporting,
+        List<string> counter,
+        OpportunityRowDto? opportunity,
+        bool exitDecision,
+        bool strategic)
+    {
+        if (opportunity is null) return;
+        var indicators = opportunity.Indicators;
+        var prefix = $"Supplementary Opportunity evidence"
+            + (opportunity.Freshness.DataAsOfDate is { } asOf
+                ? $" ({asOf:yyyy-MM-dd})"
+                : string.Empty)
+            + ": ";
+
+        void Add(bool favorable, string text) =>
+            (favorable == !exitDecision ? supporting : counter).Add(prefix + text);
+
+        var price = indicators.Price;
+        if (price is > 0m)
+        {
+            var above = new List<string>();
+            var below = new List<string>();
+            if (indicators.Ema20 is > 0m)
+                (price > indicators.Ema20 ? above : below).Add("EMA20");
+            if (indicators.Sma50 is > 0m)
+                (price > indicators.Sma50 ? above : below).Add("SMA50");
+            if (indicators.Sma200 is > 0m)
+                (price > indicators.Sma200 ? above : below).Add("SMA200");
+            if (above.Count >= 2)
+                Add(true, $"Price is above {string.Join(", ", above)}.");
+            else if (below.Count >= 2)
+                Add(false, $"Price is below {string.Join(", ", below)}.");
+        }
+
+        if (indicators.Rsi14 is { } rsi)
+        {
+            var signal = indicators.RsiSignal;
+            if (rsi >= 55m || (signal is >= 55m))
+                Add(true,
+                    $"RSI {rsi:0.##}{(signal is null ? string.Empty : $" and RSI signal {signal:0.##}")} remain constructive.");
+            else if (rsi <= 45m || (signal is <= 45m))
+                Add(false,
+                    $"RSI {rsi:0.##}{(signal is null ? string.Empty : $" and RSI signal {signal:0.##}")} remain weak.");
+        }
+
+        if (indicators.MacdHistogram is { } macd && macd != 0m)
+            Add(macd > 0m,
+                $"MACD histogram is {(macd > 0m ? "positive" : "negative")} at {macd:0.###}.");
+
+        var rs20 = indicators.Rs20Pp;
+        var rs60 = indicators.Rs60Pp;
+        if (rs20 is not null && rs60 is not null
+            && (rs20 > 0m || rs60 > 0m || rs20 < 0m || rs60 < 0m))
+        {
+            var favorable = rs20 > 0m && rs60 > 0m;
+            var unfavorable = rs20 < 0m && rs60 < 0m;
+            if (favorable || unfavorable)
+                Add(favorable,
+                    $"Relative strength is {(favorable ? "positive" : "negative")} over 20D/60D ({rs20:0.0}/{rs60:0.0} pp).");
+        }
+
+        if (indicators.VolumeRatio is { } volume && volume < 1m)
+        {
+            var volumeText =
+                $"Volume is below its average at {volume:0.##}x; this limits conviction but does not establish bearishness by itself.";
+            counter.Add(prefix + volumeText);
+        }
+
+        if (opportunity.Setup.RewardRisk is { } rewardRisk && rewardRisk < 1m)
+        {
+            counter.Add(prefix + (exitDecision
+                ? $"New-entry reward/risk is {rewardRisk:0.00}:1; this is relevant to a new entry, not an exit by itself."
+                : $"New-entry reward/risk is weak at {rewardRisk:0.00}:1."));
+        }
+
+        var support = opportunity.SetupQuality?.Support
+            ?? opportunity.StrategicSetupQuality?.Support;
+        var resistance = opportunity.SetupQuality?.Resistance
+            ?? opportunity.StrategicSetupQuality?.Resistance;
+        if (price is > 0m && support is > 0m && price > support)
+            Add(true,
+                $"Structural support at {support:0.##} remains below the current price; no support break is evidenced.");
+        if (price is > 0m && resistance is > 0m && price < resistance)
+        {
+            var distance = (resistance.Value - price.Value) / price.Value * 100m;
+            counter.Add(prefix
+                + $"Resistance at {resistance:0.##} is {distance:0.0}% above price; proximity alone does not prove a breakout.");
+        }
+
+        var divergence = opportunity.RsiDivergence;
+        if (divergence is not null
+            && divergence.EvidenceHealth != "Stale"
+            && !string.IsNullOrWhiteSpace(divergence.Direction))
+        {
+            var bullish = divergence.Direction.Contains("Bull", StringComparison.OrdinalIgnoreCase)
+                || divergence.Direction.Contains("Buy", StringComparison.OrdinalIgnoreCase);
+            Add(bullish,
+                $"RSI divergence evidence is {divergence.Direction} ({divergence.Status}); it is advisory only.");
+        }
+
+        if (strategic && !exitDecision)
+            supporting.Add(prefix + "Strategic review uses structural evidence, not a Swing-specific staged-entry stop.");
     }
 
     private static IReadOnlyList<string> SupportingEvidence(

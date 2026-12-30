@@ -118,6 +118,18 @@ describe('OpportunitiesStore', () => {
     expect(api.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('does not refresh the whole universe for a current snapshot with stale individual rows', () => {
+    const partlyStale = opportunitySnapshot(
+      [opportunityRow('AAA.TO', { freshness: { ...opportunityRow('AAA.TO').freshness, isStale: true } })],
+      { isStale: false, staleRowCount: 1 },
+    );
+    api.getLatest.mockReturnValue(of(partlyStale));
+
+    loaded();
+
+    expect(api.refresh).not.toHaveBeenCalled();
+  });
+
   it('auto-refreshes when no snapshot exists yet, but not while another refresh is in flight', () => {
     api.getLatest.mockReturnValue(
       of(opportunitySnapshot([], { snapshotId: null, refreshInFlight: true })),

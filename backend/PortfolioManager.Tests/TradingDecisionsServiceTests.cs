@@ -37,7 +37,8 @@ public sealed class TradingDecisionsServiceTests
         Assert.False(cabaLike.UsesUnderlying);
         Assert.Contains(cabaLike.TechnicalLevels!, level =>
             level.Classification == "VerifiedStructural" || level.Classification == "Unavailable");
-        Assert.Contains("NoValidStop", cabaLike.Details.ExecutionGaps!);
+        Assert.Contains(cabaLike.Details.ExecutionGaps!, gap =>
+            gap.Contains("No verified new-entry stop", StringComparison.Ordinal));
         Assert.DoesNotContain("NoValidStop", cabaLike.Details.ReasonsFor!);
     }
 
@@ -593,6 +594,7 @@ public sealed class TradingDecisionsServiceTests
         await using var db = Db();
         var harness = Create(db);
         harness.Open.ExitAction = "EXIT / TAKE PROFIT";
+        harness.Opportunities.RewardRisk = 0.24m;
         harness.Open.ExitContextJson = """
             {
               "finalActionReason":"Technical exit signal evaluated on 2026-12-24.",
@@ -606,6 +608,7 @@ public sealed class TradingDecisionsServiceTests
         harness.Swing.Rows.Add(RiskRow("EXIT.TO", 14.15m, 16.25m));
         harness.Plans.Items.Add(ManualPlan(78, "EXIT.TO", "Swing", "WATCH", "WATCH for Confirmation") with
         {
+            StopPrice = 14.35m,
             TargetPrice = 99m,
         });
 
@@ -618,7 +621,23 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("EXIT remains active", row.ShortNextCondition);
         Assert.Equal(14.15m, row.Details.SavedRisk.Single().PlannedStop);
         Assert.Equal(99m, row.ManualPlans!.Single().TargetPrice);
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Kind == "Support" && level.AnchorPrice == 18m);
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Kind == "PersonalInvalidation" && level.AnchorPrice == 14.35m);
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Kind == "RiskPlanTarget" && level.AnchorPrice == 16.25m);
         Assert.Contains(row.Details.ReasonsFor!, reason => reason.Contains("Active Sell Trigger"));
+        Assert.Contains(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("Price is above", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("New-entry reward/risk", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(row.Details.ExecutionGaps!, gap =>
+            gap.Contains("NoValidStop", StringComparison.OrdinalIgnoreCase)
+            || gap.Contains("DynamicStopMissing", StringComparison.OrdinalIgnoreCase)
+            || gap.Contains("ATR %", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(new DateOnly(2026, 12, 24), row.ActionEvidenceSession);
+        Assert.NotNull(row.ActionEvaluatedAtUtc);
         Assert.DoesNotContain(row.Details.ReasonsFor!, reason => reason.Contains("evaluated on"));
     }
 
@@ -639,7 +658,7 @@ public sealed class TradingDecisionsServiceTests
         Assert.Null(row.TargetTechnicalLevel?.AnchorPrice);
         Assert.Equal("Risk Plan", row.TargetTechnicalLevel?.Source);
         Assert.Contains(row.Details.ExecutionGaps!, gap =>
-            gap.Contains("MultipleRiskPlanTargets", StringComparison.Ordinal));
+            gap.Contains("Multiple active Swing Risk Plan targets conflict", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -660,6 +679,54 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("EXIT remains active", condition);
         Assert.Equal("WAIT", TradingDecisionLevelSelectionPolicy.InitialStatus(
             "Exit", false, false, "Current", null));
+    }
+
+    [Fact]
+    public void ExitWithPhase7Monitoring_KeepsAuthoritativeExitInNextCondition()
+    {
+        var approaching = TradingDecisionLevelSelectionPolicy.ShortNextCondition(
+            "APPROACHING", null, "Exit", false, "CAD", "EXIT / TAKE PROFIT");
+        var held = TradingDecisionLevelSelectionPolicy.ShortNextCondition(
+            "BREAKOUT HELD", null, "Exit", false, "CAD", "EXIT / TAKE PROFIT");
+
+        Assert.Contains("EXIT remains active", approaching);
+        Assert.Contains("watch technical level", approaching);
+        Assert.Contains("EXIT remains active", held);
+        Assert.Contains("breakout held", held);
+    }
+
+    [Fact]
+    public async Task StrategicEntry_DoesNotShowSwingOnlyStopGaps()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Open.BuyRole = "Strategic";
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+
+        Assert.Empty(row.Details.ExecutionGaps!);
+        Assert.Contains(row.Details.ReasonsAgainst!, reason =>
+            reason.Contains("RSI", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task StaleOpportunityEvidence_IsNotPresentedAsCurrentSupportingOrCounterEvidence()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.RowsStale = true;
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "EXIT.TO");
+
+        Assert.DoesNotContain(row.Details.ReasonsFor!, reason =>
+            reason.StartsWith("Supplementary Opportunity evidence", StringComparison.Ordinal));
+        Assert.DoesNotContain(row.Details.ReasonsAgainst!, reason =>
+            reason.StartsWith("Supplementary Opportunity evidence", StringComparison.Ordinal));
+        Assert.Contains(row.Details.ExecutionGaps!, gap =>
+            gap.Contains("Supplementary technical evidence is stale", StringComparison.Ordinal));
+        Assert.Equal("Stale", row.TechnicalEvidenceState);
     }
 
     private static AppDbContext Db()
@@ -728,6 +795,8 @@ public sealed class TradingDecisionsServiceTests
         public string? BuyContextJson { get; set; }
         public string? ExitContextJson { get; set; }
         public string ExitAction { get; set; } = "ExitAction";
+        public string BuyRole { get; set; } = "Swing";
+        public string ExitRole { get; set; } = "Swing";
 
         public Task<OpenDecisionsResponse> GetAsync(string userId, string? filter, CancellationToken ct = default) =>
             Task.FromResult(new OpenDecisionsResponse(
@@ -735,10 +804,12 @@ public sealed class TradingDecisionsServiceTests
                 [
                     Decision(1, "EXIT.TO", ExitAction, nameof(DecisionBucket.RiskReview)) with
                     {
+                        Role = ExitRole,
                         TechnicalContextJson = ExitContextJson,
                     },
                     Decision(2, "BUY.TO", "BuyAction", nameof(DecisionBucket.EntryAdd)) with
                     {
+                        Role = BuyRole,
                         TechnicalContextJson = BuyContextJson,
                     },
                 ],
@@ -754,6 +825,8 @@ public sealed class TradingDecisionsServiceTests
         public string Currency { get; set; } = "CAD";
         public decimal? Target { get; set; } = 24m;
         public decimal? CredibleTarget { get; set; } = 22m;
+        public decimal? RewardRisk { get; set; } = 2m;
+        public bool RowsStale { get; set; }
 
         public Task<OpportunitySnapshotDto> GetLatestAsync(string userId, CancellationToken ct = default) =>
             Task.FromResult(Snapshot());
@@ -774,7 +847,7 @@ public sealed class TradingDecisionsServiceTests
             new(
                 SnapshotId, "test", "synthetic", DateTime.UtcNow, DateTime.UtcNow,
                 TradingCalendar.TorontoDate(DateTime.UtcNow), "Succeeded", null, null,
-                new OpportunityUniverseCountsDto(1, 1, 1, 3), false, false, false,
+                new OpportunityUniverseCountsDto(1, 1, 1, 3), false, 0, false, false,
                 [OpportunityRow("EXIT.TO", "Avoid"), OpportunityRow("BUY.TO", "ENTRY CANDIDATE"),
                     OpportunityRow("CAT.TO", "BUY WATCH"), OpportunityRow("AVGO", "WATCH")]);
 
@@ -792,7 +865,7 @@ public sealed class TradingDecisionsServiceTests
                 "Swing", "Technology", "Software", "Fixture", score, score,
                 new OpportunitySectorHeatDto(1m, 2m, 3m, 2m, "Matched", "Positive", 1, "TEST"),
                 new OpportunitySetupDto(
-                    "ValidCandidate", 20m, 18m, symbol == "AVGO" ? null : Target, "Resistance", 2m, 10m, 20m, 10m,
+                    "ValidCandidate", 20m, 18m, symbol == "AVGO" ? null : Target, "Resistance", RewardRisk, 10m, 20m, 10m,
                     symbol == "AVGO" ? "USD" : Currency, []),
                 new OpportunityRiskDto("Low", 10m, 2m, false, "Risk to stop"),
                 new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5),
@@ -803,7 +876,7 @@ public sealed class TradingDecisionsServiceTests
                     "Bull Turn", "Bullish", "Neutral", "None", 1m, 2m),
                 new OpportunityFreshnessDto(
                     TradingCalendar.TorontoDate(DateTime.UtcNow), TradingCalendar.TorontoDate(DateTime.UtcNow),
-                    DateTime.UtcNow.AddHours(-1), false, null, null),
+                    DateTime.UtcNow.AddHours(-1), RowsStale, null, null),
                 "Ok",
                 SetupQuality: new SetupQualityResult(
                     "Poor", SetupQualityCalculator.PolicyVersion, true,

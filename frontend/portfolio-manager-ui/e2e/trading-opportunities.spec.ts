@@ -1,7 +1,11 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { expectNoHorizontalPageOverflow, settle } from './support/overflow';
-import { opportunityDetailResponse, opportunitySnapshotResponse } from './fixtures/opportunities';
+import {
+  opportunityDetailResponse,
+  opportunitySnapshotResponse,
+  opportunityState,
+} from './fixtures/opportunities';
 import { setupQualityFixture } from '../src/app/features/trading-opportunities/testing/opportunity-fixtures';
 import { join } from 'node:path';
 
@@ -66,6 +70,15 @@ test.describe('PM-029 Trading Opportunities', () => {
       page.getByRole('heading', { level: 1, name: /Trading Opportunities/ }),
     ).toBeVisible();
     await expect(dataRows(page).first()).toBeVisible();
+  });
+
+  test('distinguishes a stale subset from a stale snapshot', async ({ page }) => {
+    opportunityState.isStale = false;
+    opportunityState.staleRowCount = 1;
+    await page.reload();
+
+    await expect(page.locator('.status-chip.warn').filter({ hasText: '1 row stale' })).toBeVisible();
+    await expect(page.locator('.status-chip.warn').filter({ hasText: 'Snapshot stale' })).toHaveCount(0);
   });
 
   test('default view shows 70+ swing scores with coloured cells and signed sector heat', async ({

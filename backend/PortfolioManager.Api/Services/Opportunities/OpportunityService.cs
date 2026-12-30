@@ -85,7 +85,7 @@ public sealed class OpportunityService(
         var lastAttempt = state is null ? null : new OpportunityLastAttemptDto(state.LastAttemptAtUtc, state.LastAttemptStatus, state.ErrorSummary);
         if (snap is null)
             return new OpportunitySnapshotDto(null, OpportunityScoringConfig.Version, OpportunityScoringConfig.Disclaimer, null, null, null,
-                null, null, lastAttempt, new OpportunityUniverseCountsDto(0, 0, 0, 0), true, false, inFlight, []);
+                null, null, lastAttempt, new OpportunityUniverseCountsDto(0, 0, 0, 0), true, 0, false, inFlight, []);
 
         var payload = Deserialize(snap.SnapshotJson);
         var portfolioSnapshot = await db.PortfolioSnapshots.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct);
@@ -95,10 +95,11 @@ public sealed class OpportunityService(
         var rows = payload.Records
             .Select(r => ProjectCurrentFreshness(ProjectListingName(r.Row, listingNames), nowUtc))
             .ToList();
+        var staleRowCount = rows.Count(row => row.Freshness.IsStale);
         return new OpportunitySnapshotDto(
             snap.Id, snap.ScoringVersion, OpportunityScoringConfig.DisclaimerFor(snap.ScoringVersion), snap.ComputedAtUtc, snap.FinalActionComputedAtUtc, session,
             snap.Status, snap.ErrorSummary, lastAttempt, payload.Counts,
-            IsSnapshotStale(session, rows, nowUtc),
+            IsSnapshotStale(session, nowUtc), staleRowCount,
             portfolioSnapshot?.UpdatedAt is { } now && payload.PortfolioUpdatedAtUtc is { } then ? now > then : portfolioSnapshot is not null && payload.PortfolioUpdatedAtUtc is null,
             inFlight,
             await WithDivergenceAsync(userId, rows, ct));
@@ -756,16 +757,12 @@ public sealed class OpportunityService(
         };
     }
 
-    private static bool IsSnapshotStale(
-        DateOnly legacySession,
-        IReadOnlyList<OpportunityRowDto> rows,
-        DateTime utcNow)
+    internal static bool IsSnapshotStale(
+        DateOnly legacySession, DateTime utcNow)
     {
         var required = OpportunityRefreshSchedulerService.RequiredSessions(utcNow);
         var newestRequired = required.Nyse >= required.Tsx ? required.Nyse : required.Tsx;
-        return legacySession < newestRequired
-            || rows.Any(row => row.Freshness.DataAsOfDate is { } data
-                              && data < row.Freshness.ExpectedSession);
+        return legacySession < newestRequired;
     }
 
     private static List<ValueScreenerResult> DeserializeValues(string? json)

@@ -246,6 +246,7 @@ export interface OpportunitySnapshot {
   lastAttempt: OpportunityLastAttempt | null;
   counts: OpportunityUniverseCounts;
   isStale: boolean;
+  staleRowCount: number;
   portfolioChangedSinceEvaluation: boolean;
   refreshInFlight: boolean;
   rows: OpportunityRow[];

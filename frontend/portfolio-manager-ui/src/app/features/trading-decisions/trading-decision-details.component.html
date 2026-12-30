@@ -52,7 +52,7 @@
           }
         </ul>
       } @else {
-        <p class="muted">No negative evidence reason was supplied.</p>
+        <p class="muted">No validated counter-evidence is currently available for this action.</p>
       }
     </article>
 
@@ -166,11 +166,17 @@
         <p><strong>My plan next condition:</strong> {{ row().manualNextCondition }}</p>
       }
       <div class="timestamps">
+        @if (row().actionEvidenceSession) {
+          <span>Original recommendation session {{ row().actionEvidenceSession }}</span>
+        }
         @if (row().actionEvaluatedAtUtc) {
-          <span>Action as of {{ row().actionEvaluatedAtUtc | date: 'medium' }}</span>
+          <span>Latest authoritative validation {{ row().actionEvaluatedAtUtc | date: 'medium' }}</span>
+        }
+        @if (row().technicalEvidenceSession) {
+          <span>Technical evidence session {{ row().technicalEvidenceSession }}</span>
         }
         @if (row().technicalEvidenceAtUtc) {
-          <span>Technical evidence as of {{ row().technicalEvidenceAtUtc | date: 'medium' }}</span>
+          <span>Technical evidence evaluated {{ row().technicalEvidenceAtUtc | date: 'medium' }}</span>
         }
         @if (row().quote.providerPriceAtUtc) {
           <span>Quote as of {{ row().quote.providerPriceAtUtc | date: 'medium' }} ({{ row().quote.marketState }})</span>

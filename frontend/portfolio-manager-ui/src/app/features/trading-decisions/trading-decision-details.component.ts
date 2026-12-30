@@ -83,7 +83,7 @@ export class TradingDecisionDetailsComponent {
       PersonalTarget: 'My target',
       PersonalInvalidation: 'My stop',
       CapturedThesis: 'Captured level',
-      RiskPlanTarget: 'Risk Plan',
+      RiskPlanTarget: 'Saved Risk Plan target',
     } satisfies Record<NonNullable<TradingDecisionRow['technicalLevels']>[number]['kind'], string>)[kind];
   }
 
@@ -96,7 +96,7 @@ export class TradingDecisionDetailsComponent {
       UserEnteredPersonal: 'Personal',
       Unavailable: 'Unavailable',
       CapturedThesis: 'Captured Thesis',
-      RiskPlan: 'Risk Plan',
+      RiskPlan: 'Saved risk',
     } satisfies Record<
       NonNullable<TradingDecisionRow['technicalLevels']>[number]['classification'],
       string

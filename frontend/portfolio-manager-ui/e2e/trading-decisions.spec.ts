@@ -37,6 +37,9 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(immediateExpansion).toHaveClass(/detail-row/);
     await expect(immediateExpansion).toContainText('TSTEX.TO — REVIEW STOP BREACH');
     await expect(page.getByRole('heading', { name: 'Reasons FOR' })).toBeVisible();
+    await expect(immediateExpansion).toContainText('Original recommendation session 2026-12-24');
+    await expect(immediateExpansion).toContainText('Latest authoritative validation');
+    await expect(immediateExpansion).toContainText('Technical evidence session 2026-12-24');
     await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible();
     await expect(immediateExpansion).toContainText('Verified Structural');
     await expect(immediateExpansion).toContainText('Confirmed support');

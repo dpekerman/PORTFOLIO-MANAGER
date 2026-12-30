@@ -216,6 +216,7 @@ export function opportunitySnapshot(
     lastAttempt: { atUtc: '2026-11-13T22:15:00Z', status: 'Succeeded', errorSummary: null },
     counts: { watchlist: rows.length, portfolio: 0, tsx60: 0, total: rows.length },
     isStale: false,
+    staleRowCount: 0,
     portfolioChangedSinceEvaluation: false,
     refreshInFlight: false,
     rows,

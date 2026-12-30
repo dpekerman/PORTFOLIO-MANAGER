@@ -229,6 +229,8 @@ public sealed record OpportunitySnapshotDto(
     OpportunityUniverseCountsDto Counts,
     /// <summary>The snapshot's session is older than the last completed session.</summary>
     bool IsStale,
+    /// <summary>Number of individual rows whose listing-specific evidence is stale.</summary>
+    int StaleRowCount,
     /// <summary>The portfolio changed after the evaluation the snapshot was built from (C1): refresh to see current decisions.</summary>
     bool PortfolioChangedSinceEvaluation,
     bool RefreshInFlight,

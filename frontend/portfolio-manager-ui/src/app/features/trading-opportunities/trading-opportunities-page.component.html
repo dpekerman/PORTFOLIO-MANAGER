@@ -85,9 +85,17 @@
       @if (snap.isStale) {
         <span
           class="status-chip warn"
-          matTooltip="A newer completed trading session is available. Refresh to re-evaluate."
+          matTooltip="The snapshot-wide completed-session baseline is older than the latest required market session."
         >
-          <mat-icon aria-hidden="true">history</mat-icon> Stale
+          <mat-icon aria-hidden="true">history</mat-icon> Snapshot stale
+        </span>
+      } @else if (snap.staleRowCount > 0) {
+        <span
+          class="status-chip warn"
+          matTooltip="Only the affected listing-specific rows are stale. Other rows remain current for their own exchange."
+        >
+          <mat-icon aria-hidden="true">history</mat-icon>
+          {{ snap.staleRowCount }} {{ snap.staleRowCount === 1 ? 'row' : 'rows' }} stale
         </span>
       }
       @if (snap.status === 'Partial') {

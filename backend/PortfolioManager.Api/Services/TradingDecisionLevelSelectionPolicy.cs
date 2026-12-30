@@ -88,6 +88,22 @@ public static class TradingDecisionLevelSelectionPolicy
         string? quoteCurrency,
         string? appAction = null)
     {
+        if (category == "Exit" && status is "APPROACHING" or "TESTING"
+                or "CONFIRMATION PENDING" or "SUPPORT HELD" or "BREAKOUT HELD"
+                or "CONDITION FAILED")
+        {
+            var monitoring = status switch
+            {
+                "APPROACHING" => "watch technical level",
+                "TESTING" => "technical level is testing",
+                "CONFIRMATION PENDING" => "await hold confirmation",
+                "SUPPORT HELD" => "support held",
+                "BREAKOUT HELD" => "breakout held",
+                "CONDITION FAILED" => "technical condition failed",
+                _ => "review technical condition",
+            };
+            return $"EXIT remains active; {monitoring}";
+        }
         var condition = status switch
         {
             "DATA ISSUE" => usesUnderlying && !string.Equals(quoteCurrency, trigger?.Currency, StringComparison.OrdinalIgnoreCase)

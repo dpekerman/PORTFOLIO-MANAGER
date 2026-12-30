@@ -325,14 +325,24 @@ export interface OpportunityMockState {
   snapshotId: number;
   rows: OpportunityRow[];
   refreshes: number;
+  isStale: boolean;
+  staleRowCount: number;
 }
 
-export const opportunityState: OpportunityMockState = { snapshotId: 41, rows: opportunityRows(), refreshes: 0 };
+export const opportunityState: OpportunityMockState = {
+  snapshotId: 41,
+  rows: opportunityRows(),
+  refreshes: 0,
+  isStale: false,
+  staleRowCount: 0,
+};
 
 export function resetOpportunities(): void {
   opportunityState.snapshotId = 41;
   opportunityState.rows = opportunityRows();
   opportunityState.refreshes = 0;
+  opportunityState.isStale = false;
+  opportunityState.staleRowCount = 0;
 }
 
 export function opportunitySnapshotResponse(): OpportunitySnapshot {
@@ -353,7 +363,8 @@ export function opportunitySnapshotResponse(): OpportunitySnapshot {
       tsx60: rows.filter((r) => r.sources.includes('TSX60')).length,
       total: rows.length,
     },
-    isStale: false,
+    isStale: opportunityState.isStale,
+    staleRowCount: opportunityState.staleRowCount,
     portfolioChangedSinceEvaluation: false,
     refreshInFlight: false,
     rows,
