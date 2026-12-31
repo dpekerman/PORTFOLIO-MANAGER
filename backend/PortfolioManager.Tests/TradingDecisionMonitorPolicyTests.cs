@@ -6,19 +6,16 @@ namespace PortfolioManager.Tests;
 public sealed class TradingDecisionMonitorPolicyTests
 {
     [Theory]
-    [InlineData("BUY", "PersonalEntry", "Down")]
-    [InlineData("ADD", "PersonalEntry", "Down")]
-    [InlineData("BUY", "PersonalTarget", "Up")]
-    [InlineData("ADD", "PersonalTarget", "Up")]
-    [InlineData("TRIM", "PersonalEntry", "Up")]
-    [InlineData("SELL", "PersonalTarget", "Up")]
-    [InlineData("PROTECT", "PersonalInvalidation", "Down")]
-    public void ManualDirection_UsesOnlyApprovedIntentAndLevelRules(
-        string intent, string kind, string expected)
+    [InlineData("BUY", "PersonalEntry")]
+    [InlineData("ADD", "PersonalTarget")]
+    [InlineData("SELL", "PersonalTarget")]
+    [InlineData("PROTECT", "PersonalInvalidation")]
+    public void LegacyManualDirection_IsNotInferredFromIntentOrLevel(
+        string intent, string kind)
     {
         var target = Target("ManualPlan", kind, "UserEnteredPersonal") with { ManualIntent = intent };
 
-        Assert.Equal(expected, TradingDecisionMonitorPolicy.ResolveDirection(target));
+        Assert.Null(TradingDecisionMonitorPolicy.ResolveDirection(target));
     }
 
     [Theory]
@@ -37,16 +34,18 @@ public sealed class TradingDecisionMonitorPolicyTests
     }
 
     [Fact]
-    public void ManualTarget_FirstValidGapThrough_ProducesReviewWithoutClaimingTouch()
+    public void ExplicitManualTarget_ObservedCrossingProducesReview()
     {
         var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
         {
             ManualIntent = "BUY",
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
         };
         var state = State();
         state.LastObservedPrice = 49m;
 
-        var result = TradingDecisionMonitorPolicy.Evaluate(target, state, 50.8m, Options());
+        var result = TradingDecisionMonitorPolicy.Evaluate(target, state, 50.8m, Options(),
+            state.LastQuoteTimestampUtc!.Value.AddMinutes(5));
 
         Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, result.CurrentState);
         Assert.Equal(TradingDecisionMonitorEventTypes.ManualPlanReview, result.EventType);
@@ -61,6 +60,7 @@ public sealed class TradingDecisionMonitorPolicyTests
         var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
         {
             ManualIntent = "TRIM",
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
         };
         var touched = State();
         touched.CurrentState = TradingDecisionMonitorStates.ZoneTouched;
@@ -75,18 +75,158 @@ public sealed class TradingDecisionMonitorPolicyTests
     }
 
     [Fact]
-    public void ManualInitialTargetObservation_DoesNotClaimTargetWasAchievedByCrossing()
+    public void ManualInitialTargetObservation_DoesNotGenerateCrossing()
     {
         var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
         {
             ManualIntent = "BUY",
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
         };
 
-        var result = TradingDecisionMonitorPolicy.Evaluate(target, null, 50.1m, Options());
+        var result = TradingDecisionMonitorPolicy.Evaluate(target, null, 49.9m, Options(),
+            new DateTime(2026, 12, 24, 18, 0, 0, DateTimeKind.Utc));
 
+        Assert.False(result.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied, result.CurrentState);
+        Assert.Contains("already satisfies", result.Reason);
+        Assert.Contains("no crossing", result.Reason);
+    }
+
+    [Theory]
+    [InlineData("Down", 51, 49)]
+    [InlineData("Up", 49, 51)]
+    public void ExplicitDirection_RequiresDistinctRecentProviderObservations(
+        string direction, decimal before, decimal after)
+    {
+        var target = Target("ManualPlan", "PersonalEntry", "UserEnteredPersonal") with
+        {
+            TriggerDirection = direction,
+        };
+        var state = State();
+        state.LastObservedPrice = before;
+        var previousAt = state.LastQuoteTimestampUtc!.Value;
+
+        Assert.False(TradingDecisionMonitorPolicy.Evaluate(
+            target, state, after, Options(), previousAt).ShouldPersistEvent);
+        Assert.False(TradingDecisionMonitorPolicy.Evaluate(
+            target, state, after, Options(), previousAt.AddMinutes(11)).ShouldPersistEvent);
+        Assert.False(TradingDecisionMonitorPolicy.Evaluate(
+            target, state, after, Options(), null).ShouldPersistEvent);
+        Assert.True(TradingDecisionMonitorPolicy.Evaluate(
+            target, state, after, Options(), previousAt.AddMinutes(5)).ShouldPersistEvent);
+    }
+
+    [Theory]
+    [InlineData("PersonalEntry", "Up")]
+    [InlineData("PersonalTarget", "Down")]
+    [InlineData("PersonalInvalidation", "Down")]
+    public void ExplicitPersonalLevels_UsePersistedDirection(
+        string kind, string direction)
+    {
+        var target = Target("ManualPlan", kind, "UserEnteredPersonal") with
+        {
+            TriggerDirection = direction,
+        };
+
+        Assert.Equal(direction, TradingDecisionMonitorPolicy.ResolveDirection(target));
+    }
+
+    [Fact]
+    public void ManualApproachCrossingAndInitialSatisfied_AreDistinct()
+    {
+        var target = Target("ManualPlan", "PersonalEntry", "UserEnteredPersonal") with
+        {
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
+        };
+        var baseline = State();
+        baseline.LastObservedPrice = 49m;
+        var at = baseline.LastQuoteTimestampUtc!.Value;
+
+        var approaching = TradingDecisionMonitorPolicy.Evaluate(
+            target, baseline, 49.5m, Options(), at.AddMinutes(5));
+        var initialSatisfied = TradingDecisionMonitorPolicy.Evaluate(
+            target, null, 50m, Options(), at.AddMinutes(5));
+        baseline.LastObservedPrice = 49.5m;
+        var crossed = TradingDecisionMonitorPolicy.Evaluate(
+            target, baseline, 50m, Options(), at.AddMinutes(10));
+
+        Assert.Equal(TradingDecisionMonitorStates.Approaching, approaching.CurrentState);
+        Assert.False(approaching.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied, initialSatisfied.CurrentState);
+        Assert.False(initialSatisfied.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, crossed.CurrentState);
+        Assert.True(crossed.ShouldPersistEvent);
+    }
+
+    [Fact]
+    public void PersonalApproach_ReturnsToWaitWhenPriceMovesAway()
+    {
+        var target = Target("ManualPlan", "PersonalEntry", "UserEnteredPersonal") with
+        {
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
+        };
+        var approaching = State();
+        approaching.CurrentState = TradingDecisionMonitorStates.Approaching;
+        approaching.LastObservedPrice = 49.5m;
+
+        var result = TradingDecisionMonitorPolicy.Evaluate(
+            target, approaching, 49m, Options(),
+            approaching.LastQuoteTimestampUtc!.Value.AddMinutes(5));
+
+        Assert.Equal(TradingDecisionMonitorStates.Wait, result.CurrentState);
+        Assert.False(result.ShouldPersistEvent);
+    }
+
+    [Fact]
+    public void InitialSatisfiedStop_IsVisibleWithoutAClaimedCrossing()
+    {
+        var stop = Target("ManualPlan", "PersonalInvalidation", "UserEnteredPersonal") with
+        {
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+        };
+
+        var result = TradingDecisionMonitorPolicy.Evaluate(
+            stop, null, 49m, Options(),
+            new DateTime(2026, 12, 24, 18, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied, result.CurrentState);
+        Assert.False(result.ShouldPersistEvent);
+        Assert.Contains("initial observation", result.Reason);
+        Assert.Contains("no crossing", result.Reason);
+    }
+
+    [Theory]
+    [InlineData("ALAB", 190, "Down")]
+    [InlineData("ASTS", 23, "Down")]
+    [InlineData("CAT", 542, "Down")]
+    [InlineData("CNR.TO", 170, "Down")]
+    [InlineData("CP.TO", 137, "Up")]
+    public void ConfirmedUatDirection_CrossesFromTheOppositeSide(
+        string symbol, decimal price, string direction)
+    {
+        var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
+        {
+            Symbol = symbol,
+            LowerPrice = price,
+            UpperPrice = price,
+            AnchorPrice = price,
+            TriggerDirection = direction,
+        };
+        var state = State();
+        var step = Math.Max(price * 0.001m, 0.01m);
+        state.LastObservedPrice = direction == TradingDecisionTriggerDirections.Down
+            ? price + step
+            : price - step;
+        var observedAt = state.LastQuoteTimestampUtc!.Value.AddMinutes(5);
+        var current = direction == TradingDecisionTriggerDirections.Down
+            ? price - 0.001m
+            : price + 0.001m;
+
+        var result = TradingDecisionMonitorPolicy.Evaluate(
+            target, state, current, Options(), observedAt);
+
+        Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, result.CurrentState);
         Assert.True(result.ShouldPersistEvent);
-        Assert.Contains("already at or above", result.Reason);
-        Assert.Contains("no prior crossing", result.Reason);
     }
 
     [Fact]

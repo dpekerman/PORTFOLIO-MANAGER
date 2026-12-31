@@ -109,15 +109,48 @@
     </mat-form-field>
 
     <mat-form-field appearance="outline">
+      <mat-label>Entry monitoring condition</mat-label>
+      <mat-select [formField]="manualForm.entryDirection">
+        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
+        @for (direction of directions; track direction.value) {
+          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
+        }
+      </mat-select>
+      <mat-hint>Monitoring starts only after you confirm a direction.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
       <mat-label>Target</mat-label>
       <input matInput type="number" [formField]="manualForm.targetPrice" />
       <mat-hint>Separate profit or saved target condition; retained as entered.</mat-hint>
     </mat-form-field>
 
     <mat-form-field appearance="outline">
+      <mat-label>Target monitoring condition</mat-label>
+      <mat-select [formField]="manualForm.targetDirection">
+        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
+        @for (direction of directions; track direction.value) {
+          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
+        }
+      </mat-select>
+      <mat-hint>Choose whether this level is met at or above or at or below.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
       <mat-label>Stop (manual plan only)</mat-label>
       <input matInput type="number" [formField]="manualForm.stopPrice" />
       <mat-hint>This does not create or change a broker order.</mat-hint>
+    </mat-form-field>
+
+    <mat-form-field appearance="outline">
+      <mat-label>Stop monitoring condition</mat-label>
+      <mat-select [formField]="manualForm.stopDirection">
+        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
+        @for (direction of directions; track direction.value) {
+          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
+        }
+      </mat-select>
+      <mat-hint>An already-satisfied initial stop is displayed without claiming a crossing.</mat-hint>
     </mat-form-field>
 
     <mat-form-field appearance="outline">

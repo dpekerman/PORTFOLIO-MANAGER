@@ -126,7 +126,7 @@
       <th mat-header-cell *matHeaderCellDef>Status</th>
       <td mat-cell *matCellDef="let row">
         <span class="status-chip" [attr.data-status]="row.decisionStatus ?? 'WAIT'">
-          {{ row.decisionStatus ?? 'WAIT' }}
+          {{ row.decisionStatus === 'PERSONAL LEVEL REACHED' || row.decisionStatus === 'PERSONAL CONDITION SATISFIED' ? (row.personalCondition?.displayLabel ?? row.decisionStatus) : (row.decisionStatus ?? 'WAIT') }}
         </span>
         <small class="status-kind">Monitoring state</small>
       </td>

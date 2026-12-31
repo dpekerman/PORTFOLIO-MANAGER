@@ -267,6 +267,7 @@ public static class TradingDecisionMonitorStates
 {
     public const string Wait = "WAIT";
     public const string Approaching = "APPROACHING";
+    public const string ConditionSatisfied = "CONDITION_SATISFIED";
     public const string ZoneTouched = "ZONE_TOUCHED";
     public const string SupportTest = "SUPPORT_TEST";
     public const string BreakoutTest = "BREAKOUT_TEST";

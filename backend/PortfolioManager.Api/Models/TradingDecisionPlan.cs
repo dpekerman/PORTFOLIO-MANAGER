@@ -15,8 +15,11 @@ public sealed class TradingDecisionPlan
     public string Intent { get; set; } = TradingDecisionPlanIntents.Watch;
     public string ManualAction { get; set; } = string.Empty;
     public decimal? EntryPrice { get; set; }
+    public string? EntryDirection { get; set; }
     public decimal? TargetPrice { get; set; }
+    public string? TargetDirection { get; set; }
     public decimal? StopPrice { get; set; }
+    public string? StopDirection { get; set; }
     public string Currency { get; set; } = "CAD";
     public decimal? Percentage { get; set; }
     public decimal? Quantity { get; set; }

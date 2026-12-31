@@ -70,7 +70,8 @@ small {
 .status-chip[data-status='CONFIRMED'],
 .status-chip[data-status='SUPPORT HELD'],
 .status-chip[data-status='BREAKOUT HELD'],
-.status-chip[data-status='PERSONAL LEVEL REACHED'] {
+.status-chip[data-status='PERSONAL LEVEL REACHED'],
+.status-chip[data-status='PERSONAL CONDITION SATISFIED'] {
   color: #16613f;
   background: #d8f3e5;
 }

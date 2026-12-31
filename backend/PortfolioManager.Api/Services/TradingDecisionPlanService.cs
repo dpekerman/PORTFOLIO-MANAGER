@@ -40,6 +40,8 @@ public sealed class TradingDecisionPlanService(
         ValidateTextAndSizing(
             request.Role, request.Intent, request.ManualAction, request.EntryPrice, request.TargetPrice,
             request.StopPrice, request.Percentage, request.Quantity, request.NextCondition, request.Notes);
+        ValidateDirections(request.EntryPrice, request.EntryDirection, request.TargetPrice,
+            request.TargetDirection, request.StopPrice, request.StopDirection);
         var identity = await ResolveIdentityAsync(request.Symbol, userId, ct);
         var currency = ValidateCurrency(request.Currency ?? identity.Currency);
         if (!string.Equals(currency, identity.Currency, StringComparison.OrdinalIgnoreCase))
@@ -63,8 +65,11 @@ public sealed class TradingDecisionPlanService(
             Intent = request.Intent.Trim().ToUpperInvariant(),
             ManualAction = request.ManualAction.Trim(),
             EntryPrice = request.EntryPrice,
+            EntryDirection = NormalizeDirection(request.EntryDirection),
             TargetPrice = request.TargetPrice,
+            TargetDirection = NormalizeDirection(request.TargetDirection),
             StopPrice = request.StopPrice,
+            StopDirection = NormalizeDirection(request.StopDirection),
             Currency = currency,
             Percentage = request.Percentage,
             Quantity = request.Quantity,
@@ -99,6 +104,8 @@ public sealed class TradingDecisionPlanService(
         ValidateTextAndSizing(
             request.Role, request.Intent, request.ManualAction, request.EntryPrice, request.TargetPrice,
             request.StopPrice, request.Percentage, request.Quantity, request.NextCondition, request.Notes);
+        ValidateDirections(request.EntryPrice, request.EntryDirection, request.TargetPrice,
+            request.TargetDirection, request.StopPrice, request.StopDirection);
         var plan = await OwnedActiveAsync(userId, id, ct);
         CheckVersion(plan, request.RowVersion);
 
@@ -111,8 +118,11 @@ public sealed class TradingDecisionPlanService(
         plan.Intent = request.Intent.Trim().ToUpperInvariant();
         plan.ManualAction = request.ManualAction.Trim();
         plan.EntryPrice = request.EntryPrice;
+        plan.EntryDirection = NormalizeDirection(request.EntryDirection);
         plan.TargetPrice = request.TargetPrice;
+        plan.TargetDirection = NormalizeDirection(request.TargetDirection);
         plan.StopPrice = request.StopPrice;
+        plan.StopDirection = NormalizeDirection(request.StopDirection);
         plan.Currency = currency;
         plan.Percentage = request.Percentage;
         plan.Quantity = request.Quantity;
@@ -376,6 +386,7 @@ public sealed class TradingDecisionPlanService(
         plan.Role == spec.Role && plan.Intent == spec.Intent && plan.ManualAction == spec.ManualAction
         && plan.TargetPrice == spec.Target && plan.Percentage == spec.Percentage
         && plan.EntryPrice is null && plan.StopPrice is null && plan.Quantity is null
+        && plan.EntryDirection is null && plan.TargetDirection is null && plan.StopDirection is null
         && plan.IsIllustrative == spec.Illustrative;
 
     private async Task<TradingDecisionPlan> OwnedActiveAsync(string userId, long id, CancellationToken ct) =>
@@ -426,6 +437,43 @@ public sealed class TradingDecisionPlanService(
         return currency;
     }
 
+    private static void ValidateDirections(
+        decimal? entryPrice, string? entryDirection,
+        decimal? targetPrice, string? targetDirection,
+        decimal? stopPrice, string? stopDirection)
+    {
+        ValidateDirection("Entry", entryPrice, entryDirection);
+        ValidateDirection("Target", targetPrice, targetDirection);
+        ValidateDirection("Stop", stopPrice, stopDirection);
+    }
+
+    private static void ValidateDirection(string level, decimal? price, string? direction)
+    {
+        if (string.IsNullOrWhiteSpace(direction))
+            return;
+        if (NormalizeDirection(direction) is not TradingDecisionTriggerDirections.Up
+            and not TradingDecisionTriggerDirections.Down)
+            throw new TradingDecisionPlanValidationException(
+                $"{level} monitoring direction must be At or above or At or below.");
+        if (price is null)
+            throw new TradingDecisionPlanValidationException(
+                $"{level} monitoring direction requires a {level.ToLowerInvariant()} price.");
+    }
+
+    private static string? NormalizeDirection(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        return value.Trim() switch
+        {
+            var direction when string.Equals(direction, TradingDecisionTriggerDirections.Up,
+                StringComparison.OrdinalIgnoreCase) => TradingDecisionTriggerDirections.Up,
+            var direction when string.Equals(direction, TradingDecisionTriggerDirections.Down,
+                StringComparison.OrdinalIgnoreCase) => TradingDecisionTriggerDirections.Down,
+            _ => value.Trim(),
+        };
+    }
+
     private static void CheckVersion(TradingDecisionPlan plan, string supplied)
     {
         if (string.IsNullOrWhiteSpace(supplied) || !Convert.TryFromBase64String(supplied, stackalloc byte[64], out _))
@@ -456,7 +504,10 @@ public sealed class TradingDecisionPlanService(
             plan.ArchiveReason, Convert.ToBase64String(plan.RowVersion),
             DistancePct(plan.LastQuotePrice, plan.EntryPrice),
             DistancePct(plan.LastQuotePrice, plan.TargetPrice),
-            DistancePct(plan.LastQuotePrice, plan.StopPrice));
+            DistancePct(plan.LastQuotePrice, plan.StopPrice),
+            plan.EntryDirection,
+            plan.TargetDirection,
+            plan.StopDirection);
 
     private static decimal? DistancePct(decimal? current, decimal? level) =>
         current is > 0 && level is { } value

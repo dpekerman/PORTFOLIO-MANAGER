@@ -1,5 +1,12 @@
 # PM-009 — Final Trading Decisions Usability Remediation
 
+> **December 31 local remediation:** The historical direction assumptions and personal
+> reached-state acceptance below are superseded. Saved plans do not record an explicit
+> monitoring direction. Personal levels are therefore shown as direction unverified and
+> produce no personal crossing events until direction capture is implemented and reviewed.
+> Existing plans and historical events are not modified; technical monitoring remains
+> independent. This local change is not a deployment or production-readiness approval.
+
 **Date:** December 30, 2026
 **Branch:** `feature/pm-009-personal-level-ux`
 **Mode:** Dashboard usability remediation; no recommendation, scheduler, threshold, migration or Live-delivery change.

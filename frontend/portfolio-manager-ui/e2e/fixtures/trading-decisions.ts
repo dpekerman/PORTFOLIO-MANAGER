@@ -255,8 +255,11 @@ function manualPlan(
     intent,
     manualAction: action,
     entryPrice: null,
+    entryDirection: null,
     targetPrice: target,
+    targetDirection: null,
     stopPrice: null,
+    stopDirection: null,
     currency: 'CAD',
     percentage,
     quantity: null,
@@ -433,7 +436,10 @@ export function createManualPlanMock(request: CreateTradingDecisionPlanRequest):
   );
   Object.assign(plan, {
     entryPrice: request.entryPrice,
+    entryDirection: request.entryDirection,
     stopPrice: request.stopPrice,
+    stopDirection: request.stopDirection,
+    targetDirection: request.targetDirection,
     quantity: request.quantity,
     currency: request.currency ?? 'CAD',
     nextCondition: request.nextCondition,

@@ -97,6 +97,79 @@ public sealed class TradingDecisionPlanServiceTests
         Assert.DoesNotContain(await service.GetActiveAsync(Owner, CancellationToken.None), p => p.Symbol == "MDA.TO");
     }
 
+    [Fact]
+    public async Task Directions_PersistIndependentlyAcrossServiceRestartAndEdit()
+    {
+        await using var db = Db();
+        var service = Service(db);
+        var created = await service.CreateAsync(Owner,
+            Request("DIRECT.TO", "Swing", "BUY", "RETEST") with
+            {
+                EntryPrice = 19m,
+                EntryDirection = TradingDecisionTriggerDirections.Down,
+                TargetPrice = 25m,
+                TargetDirection = TradingDecisionTriggerDirections.Up,
+                StopPrice = 17m,
+                StopDirection = TradingDecisionTriggerDirections.Down,
+            }, CancellationToken.None);
+
+        var reloaded = Assert.Single(await Service(db).GetActiveAsync(Owner, CancellationToken.None));
+        Assert.Equal(TradingDecisionTriggerDirections.Down, reloaded.EntryDirection);
+        Assert.Equal(TradingDecisionTriggerDirections.Up, reloaded.TargetDirection);
+        Assert.Equal(TradingDecisionTriggerDirections.Down, reloaded.StopDirection);
+
+        var updated = await Service(db).UpdateAsync(Owner, created.Id,
+            new UpdateTradingDecisionPlanRequest(
+                created.Role, created.Intent, created.ManualAction,
+                18.5m, 26m, 16.5m, created.Currency, created.Percentage, created.Quantity,
+                created.NextCondition, created.Notes, created.IsIllustrative, created.RowVersion,
+                TradingDecisionTriggerDirections.Up,
+                TradingDecisionTriggerDirections.Down,
+                TradingDecisionTriggerDirections.Up),
+            CancellationToken.None);
+
+        Assert.Equal(TradingDecisionTriggerDirections.Up, updated.EntryDirection);
+        Assert.Equal(TradingDecisionTriggerDirections.Down, updated.TargetDirection);
+        Assert.Equal(TradingDecisionTriggerDirections.Up, updated.StopDirection);
+        var restarted = Assert.Single(await Service(db).GetActiveAsync(Owner, CancellationToken.None));
+        Assert.Equal(updated.EntryDirection, restarted.EntryDirection);
+        Assert.Equal(updated.TargetDirection, restarted.TargetDirection);
+        Assert.Equal(updated.StopDirection, restarted.StopDirection);
+    }
+
+    [Fact]
+    public async Task PriceWithoutDirection_IsSavedButMonitoringRemainsUnconfirmed()
+    {
+        await using var db = Db();
+        var created = await Service(db).CreateAsync(Owner,
+            Request("LEGACY.TO", "Swing", "BUY", "REVIEW") with
+            {
+                EntryPrice = 19m,
+            }, CancellationToken.None);
+
+        Assert.Equal(19m, created.EntryPrice);
+        Assert.Null(created.EntryDirection);
+    }
+
+    [Fact]
+    public async Task DirectionRequiresAValidMatchingPrice()
+    {
+        await using var db = Db();
+        var service = Service(db);
+
+        await Assert.ThrowsAsync<TradingDecisionPlanValidationException>(() =>
+            service.CreateAsync(Owner, Request("MISSING.TO", "Swing", "BUY", "REVIEW") with
+            {
+                EntryDirection = TradingDecisionTriggerDirections.Down,
+            }, CancellationToken.None));
+        await Assert.ThrowsAsync<TradingDecisionPlanValidationException>(() =>
+            service.CreateAsync(Owner, Request("INVALID.TO", "Swing", "BUY", "REVIEW") with
+            {
+                EntryPrice = 19m,
+                EntryDirection = "Side",
+            }, CancellationToken.None));
+    }
+
     private static AppDbContext Db()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

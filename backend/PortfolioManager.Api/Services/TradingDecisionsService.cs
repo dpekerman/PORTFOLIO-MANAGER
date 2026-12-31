@@ -248,6 +248,7 @@ public sealed class TradingDecisionsService(
                 var currentRow = quoteState is null ? row : WithMonitoredQuote(row, quoteState);
                 var primaryState = states.FirstOrDefault(s =>
                     string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                    && s.SourceType == TradingDecisionMonitorSourceTypes.Technical
                     && (currentRow.PrimaryTechnicalLevel is null
                         || string.Equals(s.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))
                     && IsCompatibleMonitorState(s));
@@ -269,6 +270,13 @@ public sealed class TradingDecisionsService(
                 var personalState = states.FirstOrDefault(s =>
                     string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                     && s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                    && s.PolicyVersion == TradingDecisionMonitorPolicy.PersonalPolicyVersion
+                    && (currentRow.TechnicalLevels ?? []).Any(level =>
+                        level.Classification == "UserEnteredPersonal"
+                        && level.LevelKey == s.LevelKey
+                        && level.AnchorPrice == s.AnchorPrice
+                        && string.Equals(level.TriggerDirection, s.TriggerDirection,
+                            StringComparison.Ordinal))
                     && s.CurrentState != TradingDecisionMonitorStates.Wait);
                 var state = technicalState is not null
                             && technicalState.CurrentState != TradingDecisionMonitorStates.Wait
@@ -279,22 +287,39 @@ public sealed class TradingDecisionsService(
                     || quoteState is not null
                     || IsCurrentRowQuote(
                         currentRow, now, monitorOptions?.MaxQuoteAgeMinutes ?? 10);
-                var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
-                    currentRow, state, confirmations.Any(e =>
+                var confirmed = confirmations.Any(e =>
                         string.Equals(e.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                         && (currentRow.PrimaryTechnicalLevel is null
-                            || string.Equals(e.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal))),
-                    currentQuoteAvailable);
+                            || string.Equals(e.LevelKey, currentRow.PrimaryTechnicalLevel.LevelKey, StringComparison.Ordinal)));
+                var status = TradingDecisionLevelSelectionPolicy.StatusFromState(
+                    currentRow, state, confirmed, currentQuoteAvailable);
+                var personalLevel = currentRow.TargetTechnicalLevel?.Classification == "UserEnteredPersonal"
+                    ? currentRow.TargetTechnicalLevel
+                    : (currentRow.TechnicalLevels ?? []).FirstOrDefault(level =>
+                        level.Classification == "UserEnteredPersonal" && level.AnchorPrice is > 0m);
+                var directionUnverified = personalLevel is not null
+                    && personalLevel.TriggerDirection is not TradingDecisionTriggerDirections.Up
+                    and not TradingDecisionTriggerDirections.Down;
+                if (directionUnverified && !confirmed
+                    && (technicalState is null || technicalState.CurrentState == TradingDecisionMonitorStates.Wait))
+                    status = "DATA ISSUE";
                 return currentRow with
                 {
                     DecisionStatus = status,
-                    ShortNextCondition = ManualNextCondition(currentRow, status, personalState)
+                    ShortNextCondition = directionUnverified && status == "DATA ISSUE"
+                        ? (currentRow.Category == "Exit" ? "EXIT remains active; " : "")
+                            + $"{PersonalLevelName(personalLevel!.Kind)} direction unverified; review plan"
+                        : ManualNextCondition(currentRow, status, personalState)
                         ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                             status, currentRow.PrimaryTechnicalLevel, currentRow.Category,
                             currentRow.UsesUnderlying, currentRow.Quote.Currency, currentRow.AppAction),
                     IntradayConfirmation = BuildIntradayConfirmation(
                         technicalState, currentQuoteAvailable),
-                    PersonalCondition = BuildPersonalCondition(personalState),
+                    PersonalCondition = directionUnverified
+                        ? new TradingDecisionPersonalConditionDto(
+                            "DIRECTION UNVERIFIED", null, null,
+                            $"{PersonalLevelName(personalLevel!.Kind)} direction is not recorded; no crossing can be verified.")
+                        : currentQuoteAvailable ? BuildPersonalCondition(personalState) : null,
                 };
             }).ToList();
         }
@@ -601,11 +626,14 @@ public sealed class TradingDecisionsService(
     {
         var result = technical.ToList();
         if (plan.EntryPrice is > 0m)
-            result.Add(PersonalLevel(plan, quote, "PersonalEntry", "My entry level", plan.EntryPrice.Value));
+            result.Add(PersonalLevel(plan, quote, "PersonalEntry", "My entry level",
+                plan.EntryPrice.Value, plan.EntryDirection));
         if (plan.TargetPrice is > 0m)
-            result.Add(PersonalLevel(plan, quote, "PersonalTarget", "My target level", plan.TargetPrice.Value));
+            result.Add(PersonalLevel(plan, quote, "PersonalTarget", "My target level",
+                plan.TargetPrice.Value, plan.TargetDirection));
         if (plan.StopPrice is > 0m)
-            result.Add(PersonalLevel(plan, quote, "PersonalInvalidation", "My stop / invalidation", plan.StopPrice.Value));
+            result.Add(PersonalLevel(plan, quote, "PersonalInvalidation", "My stop / invalidation",
+                plan.StopPrice.Value, plan.StopDirection));
         return result;
     }
 
@@ -657,7 +685,8 @@ public sealed class TradingDecisionsService(
     }
 
     private static TradingDecisionTechnicalLevelDto PersonalLevel(
-        TradingDecisionPlanDto plan, TradingDecisionQuoteDto quote, string kind, string label, decimal value)
+        TradingDecisionPlanDto plan, TradingDecisionQuoteDto quote, string kind, string label,
+        decimal value, string? triggerDirection)
     {
         var comparable = quote.Price is > 0m
             && string.Equals(quote.Currency, plan.Currency, StringComparison.OrdinalIgnoreCase);
@@ -669,7 +698,8 @@ public sealed class TradingDecisionsService(
             comparable,
             comparable ? null : $"Distance unavailable — manual level is {plan.Currency} and quote basis is {quote.Currency ?? "unknown"}.",
             "ManualPlan", null, null, plan.UpdatedAtUtc, null, [],
-            plan.NextCondition ?? "User-entered level; not a verified technical calculation.");
+            plan.NextCondition ?? "User-entered level; not a verified technical calculation.",
+            triggerDirection);
     }
 
     private static TradingDecisionRowDto WithRefreshedQuote(
@@ -718,6 +748,9 @@ public sealed class TradingDecisionsService(
         DateTime nowUtc,
         int maxAgeMinutes) =>
         IsCurrentMonitorQuote(state, row.Symbol, nowUtc, maxAgeMinutes)
+        && string.Equals(state.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
+        && (row.PrimaryTechnicalLevel?.Currency ?? row.Levels.Currency ?? row.Quote.Currency) is { } currency
+        && string.Equals(state.Currency, currency, StringComparison.OrdinalIgnoreCase)
         && (row.Quote.ProviderPriceAtUtc is not { } snapshotAt
             || state.LastQuoteTimestampUtc > snapshotAt);
 
@@ -822,22 +855,41 @@ public sealed class TradingDecisionsService(
         string status,
         TradingDecisionMonitorState? personalState = null)
     {
-        if (status == "PERSONAL LEVEL REACHED")
+        if (status is "PERSONAL LEVEL REACHED" or "PERSONAL CONDITION SATISFIED")
         {
+            var initiallySatisfied = status == "PERSONAL CONDITION SATISFIED";
             if (personalState?.LevelKind == "PersonalTarget")
-                return "Saved personal target reached; review plan";
+                return initiallySatisfied
+                    ? "Saved personal target already satisfied; no new crossing"
+                    : "Saved personal target reached; review plan";
             if (personalState?.LevelKind == "PersonalInvalidation")
-                return "Personal stop condition reached; review plan";
+                return initiallySatisfied
+                    ? "Personal stop already satisfied; no new crossing"
+                    : "Personal stop condition reached; review plan";
             var intent = row.ManualPlans?.FirstOrDefault()?.Intent;
             return intent switch
             {
-                TradingDecisionPlanIntents.Buy => "My buy price reached; review plan",
-                TradingDecisionPlanIntents.Add => "My add price reached; review plan",
-                TradingDecisionPlanIntents.Sell => "My sell price reached; review plan",
-                TradingDecisionPlanIntents.Trim => "My trim price reached; review plan",
-                TradingDecisionPlanIntents.Protect => "My protection condition reached; review plan",
-                TradingDecisionPlanIntents.Watch => "My watch price reached; review plan",
-                _ => "My price condition reached; review plan",
+                TradingDecisionPlanIntents.Buy => initiallySatisfied
+                    ? "My buy price already satisfied; no new crossing"
+                    : "My buy price reached; review plan",
+                TradingDecisionPlanIntents.Add => initiallySatisfied
+                    ? "My add price already satisfied; no new crossing"
+                    : "My add price reached; review plan",
+                TradingDecisionPlanIntents.Sell => initiallySatisfied
+                    ? "My sell price already satisfied; no new crossing"
+                    : "My sell price reached; review plan",
+                TradingDecisionPlanIntents.Trim => initiallySatisfied
+                    ? "My trim price already satisfied; no new crossing"
+                    : "My trim price reached; review plan",
+                TradingDecisionPlanIntents.Protect => initiallySatisfied
+                    ? "My protection condition already satisfied; no new crossing"
+                    : "My protection condition reached; review plan",
+                TradingDecisionPlanIntents.Watch => initiallySatisfied
+                    ? "My watch price already satisfied; no new crossing"
+                    : "My watch price reached; review plan",
+                _ => initiallySatisfied
+                    ? "Personal condition already satisfied; no new crossing"
+                    : "My price condition reached; review plan",
             };
         }
         if (row.Category != "Manual" || status != "MANUAL") return null;
@@ -920,29 +972,61 @@ public sealed class TradingDecisionsService(
     private static TradingDecisionPersonalConditionDto? BuildPersonalCondition(
         TradingDecisionMonitorState? state)
     {
-        if (state?.CurrentState != TradingDecisionMonitorStates.ZoneTouched)
+        if (state?.CurrentState is not TradingDecisionMonitorStates.ZoneTouched
+            and not TradingDecisionMonitorStates.ConditionSatisfied)
             return null;
         var reason = state.LevelKind switch
         {
-            "PersonalTarget" => "Saved personal target condition was reached.",
-            "PersonalInvalidation" => "Personal stop or invalidation condition was reached.",
+            "PersonalTarget" => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
+                ? "Saved personal target was already satisfied on the initial valid observation; no new crossing is claimed."
+                : "Saved personal target condition was reached.",
+            "PersonalInvalidation" => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
+                ? "Personal stop was already satisfied on the initial valid observation; no new crossing is claimed."
+                : "Personal stop or invalidation condition was reached.",
             _ => state.ManualIntent switch
             {
-                TradingDecisionPlanIntents.Buy => "My buy price condition was reached.",
-                TradingDecisionPlanIntents.Add => "My add price condition was reached.",
-                TradingDecisionPlanIntents.Sell => "My sell price condition was reached.",
-                TradingDecisionPlanIntents.Trim => "My trim price condition was reached.",
-                TradingDecisionPlanIntents.Protect => "My protection price condition was reached.",
-                TradingDecisionPlanIntents.Watch => "My watched personal price condition was reached.",
-                _ => "A personal price condition was reached.",
+                TradingDecisionPlanIntents.Buy => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
+                    ? "My buy price was already satisfied on the initial valid observation; no new crossing is claimed."
+                    : "My buy price condition was reached.",
+                TradingDecisionPlanIntents.Add => PersonalConditionReason(
+                    "add price", state.CurrentState),
+                TradingDecisionPlanIntents.Sell => PersonalConditionReason(
+                    "sell price", state.CurrentState),
+                TradingDecisionPlanIntents.Trim => PersonalConditionReason(
+                    "trim price", state.CurrentState),
+                TradingDecisionPlanIntents.Protect => PersonalConditionReason(
+                    "protection condition", state.CurrentState),
+                TradingDecisionPlanIntents.Watch => PersonalConditionReason(
+                    "watched personal price", state.CurrentState),
+                _ => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
+                    ? "The personal condition was already satisfied on the initial valid observation; no new crossing is claimed."
+                    : "A personal price condition was reached.",
             },
         };
+        var initiallySatisfied = state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied;
         return new(
-            "PERSONAL LEVEL REACHED",
+            initiallySatisfied ? "PERSONAL CONDITION SATISFIED" : "PERSONAL LEVEL REACHED",
             state.LastObservedPrice,
             state.LastQuoteTimestampUtc,
-            reason);
+            reason,
+            $"{PersonalLevelName(state.LevelKind).ToUpperInvariant()} "
+                + (initiallySatisfied ? "ALREADY SATISFIED" : "REACHED"));
     }
+
+    private static string PersonalConditionReason(string condition, string state) =>
+        state == TradingDecisionMonitorStates.ConditionSatisfied
+            ? $"My {condition} was already satisfied on the initial valid observation; no new crossing is claimed."
+            : $"My {condition} condition was reached.";
+
+    private static string PersonalLevelName(string kind) => kind switch
+    {
+        "PersonalEntry" => "Entry",
+        "PersonalTarget" => "Target",
+        "PersonalInvalidation" => "Stop",
+        "Support" => "Support",
+        "ResistanceTarget" => "Resistance",
+        _ => "Personal level",
+    };
 
     internal static bool IsCurrentRowQuote(
         TradingDecisionRowDto row, DateTime nowUtc, int maxAgeMinutes)

@@ -61,7 +61,8 @@ public sealed record TradingDecisionTechnicalLevelDto(
     DateTime? EvaluatedAtUtc,
     decimal? Quality,
     IReadOnlyList<string> ReasonCodes,
-    string? NextCondition);
+    string? NextCondition,
+    string? TriggerDirection = null);
 
 public sealed record TradingDecisionSavedRiskDto(
     string Account,
@@ -97,7 +98,8 @@ public sealed record TradingDecisionPersonalConditionDto(
     string State,
     decimal? ObservedPrice,
     DateTime? QuoteTimestampUtc,
-    string Reason);
+    string Reason,
+    string? DisplayLabel = null);
 
 public sealed record TradingDecisionRowDto(
     string RowKey,
@@ -213,7 +215,10 @@ public sealed record TradingDecisionPlanDto(
     string RowVersion,
     decimal? EntryDistancePct = null,
     decimal? TargetDistancePct = null,
-    decimal? StopDistancePct = null);
+    decimal? StopDistancePct = null,
+    string? EntryDirection = null,
+    string? TargetDirection = null,
+    string? StopDirection = null);
 
 public sealed record CreateTradingDecisionPlanRequest(
     string Symbol,
@@ -228,7 +233,10 @@ public sealed record CreateTradingDecisionPlanRequest(
     decimal? Quantity = null,
     string? NextCondition = null,
     string? Notes = null,
-    bool IsIllustrative = false);
+    bool IsIllustrative = false,
+    string? EntryDirection = null,
+    string? TargetDirection = null,
+    string? StopDirection = null);
 
 public sealed record UpdateTradingDecisionPlanRequest(
     string Role,
@@ -243,7 +251,10 @@ public sealed record UpdateTradingDecisionPlanRequest(
     string? NextCondition,
     string? Notes,
     bool IsIllustrative,
-    string RowVersion);
+    string RowVersion,
+    string? EntryDirection = null,
+    string? TargetDirection = null,
+    string? StopDirection = null);
 
 public sealed record ArchiveTradingDecisionPlanRequest(string Reason, string RowVersion);
 public sealed record RestoreTradingDecisionPlanRequest(string RowVersion);
