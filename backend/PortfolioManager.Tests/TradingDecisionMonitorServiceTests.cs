@@ -30,6 +30,34 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
+    public async Task AdvisoryProjection_DoesNotExpandTechnicalMonitoringEligibility()
+    {
+        await using var db = Db();
+        var plan = Plan("BUY", illustrative: false);
+        var personal = PersonalTarget(plan);
+        var technical = TechnicalLevel("Support", 50m);
+        var board = Board(plan, technical, "Watch", "Profit Protection Watch");
+        board = board with
+        {
+            Rows =
+            [
+                board.Rows[0] with
+                {
+                    ActionProvenance = "AppAdvisory",
+                    TechnicalLevels = [technical, personal],
+                },
+            ],
+        };
+        var service = Service(db, new FakeDecisions(board), new FakeOutbox());
+
+        var targets = await service.GetTargetsAsync("owner", default);
+
+        var target = Assert.Single(targets);
+        Assert.Equal(TradingDecisionMonitorSourceTypes.ManualPlan, target.SourceType);
+        Assert.Equal("PersonalTarget", target.LevelKind);
+    }
+
+    [Fact]
     public async Task CurrentDiscoveredTechnicalLevel_IsAdmittedToMonitoringTargets()
     {
         await using var db = Db();

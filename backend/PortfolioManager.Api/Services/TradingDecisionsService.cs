@@ -154,9 +154,17 @@ public sealed class TradingDecisionsService(
         {
             if (opportunity.RowStatus != "Ok" || actionableSymbols.Contains(opportunity.Symbol))
                 continue;
+            detailBySymbol.TryGetValue(opportunity.Symbol, out var opportunityDetail);
+            var advisory = SelectManagementAdvisory(opportunity, opportunityDetail);
+            if (advisory is not null)
+            {
+                rows.Add(BuildAdvisoryRow(
+                    opportunity, opportunityDetail, advisory, snapshot.SnapshotId, quotes, risk.Rows));
+                actionableSymbols.Add(opportunity.Symbol);
+                continue;
+            }
             var watch = PickWatchCandidate(opportunity);
             if (watch is null) continue;
-            detailBySymbol.TryGetValue(opportunity.Symbol, out var opportunityDetail);
             rows.Add(BuildWatchRow(
                 opportunity, opportunityDetail, watch.Value.Candidate, watch.Value.Score,
                 snapshot.SnapshotId, quotes, risk.Rows));
@@ -418,7 +426,10 @@ public sealed class TradingDecisionsService(
             primary?.NextCondition,
             useOpportunityEvidence
                 ? TechnicalState(opportunity, opportunityLevels)
-                : technical is null ? "Unavailable" : technical.Status));
+                : technical is null ? "Unavailable" : technical.Status)
+        {
+            HistoricalRange = opportunity?.Indicators.HistoricalRange,
+        });
     }
 
     private TradingDecisionRowDto BuildActionRow(
@@ -499,7 +510,116 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             PrimaryLevel(technicalLevels, category.ToString(), false),
             TradingTechnicalEvidenceProjector.TechnicalNextCondition(technicalLevels),
-            TechnicalState(opportunity, technicalLevels)));
+            TechnicalState(opportunity, technicalLevels))
+        {
+            HistoricalRange = opportunity?.Indicators.HistoricalRange,
+        });
+    }
+
+    private static FinalActionResultDto? SelectManagementAdvisory(
+        OpportunityRowDto opportunity, OpportunityDetailDto? detail)
+    {
+        if (!opportunity.Owned || detail is null)
+            return null;
+        return detail.Decisions
+            .Where(decision =>
+                decision.Source == SignalSources.Portfolio
+                && !decision.IsActionable
+                && string.Equals(decision.Category, "Advisory", StringComparison.OrdinalIgnoreCase)
+                && IsManagementAdvisory(decision.FinalAction))
+            .OrderByDescending(decision => decision.Role, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+    }
+
+    private static bool IsManagementAdvisory(string action) =>
+        action.Contains("NO ADD", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("NO CHASE", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("NO NEW BUY", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("PROFIT PROTECTION", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("PROFIT WATCH", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("OVERBOUGHT", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("TRAIL STOP", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("TECHNICAL CAUTION", StringComparison.OrdinalIgnoreCase)
+        || action.Contains("RISK REVIEW", StringComparison.OrdinalIgnoreCase);
+
+    private TradingDecisionRowDto BuildAdvisoryRow(
+        OpportunityRowDto opportunity,
+        OpportunityDetailDto? detail,
+        FinalActionResultDto decision,
+        int? snapshotId,
+        IReadOnlyDictionary<string, StockQuote> storedQuotes,
+        IReadOnlyList<SwingTradeRowDto> riskRows)
+    {
+        opportunity = NormalizeLegacyIdentity(opportunity)!;
+        var stable = $"advisory:{opportunity.Symbol.ToUpperInvariant()}:{decision.FinalActionId}";
+        var quote = ToQuoteDto(storedQuotes.GetValueOrDefault(opportunity.Symbol), "StoredSnapshot",
+            sourceAlternative: opportunity.UsesUnderlying ? null : opportunity.Indicators.Price,
+            sourceCurrency: opportunity.UsesUnderlying ? null : opportunity.Currency,
+            sourceChangePct: opportunity.Indicators.ChangePct,
+            sourceFetchedAtUtc: opportunity.Freshness.ScannedAtUtc);
+        var technicalLevels = ToTechnicalLevels(
+            opportunity.Symbol, opportunity, detail, null, null,
+            authoritativeEntry: false, candidateEntry: false, manualEntry: false);
+        technicalLevels = AddRiskTargetLevel(
+            opportunity.Symbol, technicalLevels, riskRows, true, decision.Role, quote);
+        var evidence = BalancedEvidence(null, opportunity, null, false, decision.Role);
+        var reason = string.IsNullOrWhiteSpace(decision.Reason)
+            ? decision.HoverDescription
+            : decision.Reason;
+
+        return WithDecisionSummary(new TradingDecisionRowDto(
+            stable,
+            stable,
+            "SignalTracker",
+            nameof(TradingDecisionCategory.Watch),
+            opportunity.Symbol,
+            opportunity.CompanyName,
+            opportunity.AnalysisTicker,
+            opportunity.UsesUnderlying,
+            decision.Role,
+            true,
+            "Sell",
+            decision.FinalAction,
+            decision.FinalActionId,
+            "AppAdvisory",
+            null,
+            null,
+            null,
+            false,
+            null,
+            quote,
+            ToLevels(opportunity, null),
+            reason,
+            opportunity.Freshness.DataAsOfDate,
+            decision.EvidenceAsOfUtc,
+            snapshotId,
+            opportunity.Freshness.ScannedAtUtc,
+            opportunity.Freshness.DataAsOfDate,
+            "Normal",
+            2,
+            new TradingDecisionDetailsDto(
+                reason,
+                null,
+                decision.ReasonCodes ?? [],
+                DistinctReasons(opportunity, null),
+                BuildSavedRisk(opportunity.Symbol, riskRows),
+                "FINAL ACTION + Trading Opportunities",
+                evidence.For,
+                evidence.Against,
+                [.. ExecutionGaps(opportunity, decision.ReasonCodes ?? [], role: decision.Role),
+                 "Authoritative advisory only; it is not an actionable BUY, TRIM, or SELL recommendation."]),
+            false,
+            null,
+            null,
+            reason,
+            null,
+            technicalLevels,
+            PrimaryLevel(technicalLevels, nameof(TradingDecisionCategory.Watch), false),
+            TradingTechnicalEvidenceProjector.TechnicalNextCondition(technicalLevels),
+            TechnicalState(opportunity, technicalLevels))
+        {
+            HistoricalRange = opportunity?.Indicators.HistoricalRange,
+        });
     }
 
     private static IReadOnlyList<TradingDecisionTechnicalLevelDto> ToTechnicalLevels(
@@ -1134,7 +1254,10 @@ public sealed class TradingDecisionsService(
             technicalLevels,
             PrimaryLevel(technicalLevels, "Watch", false),
             TradingTechnicalEvidenceProjector.TechnicalNextCondition(technicalLevels),
-            TechnicalState(opportunity, technicalLevels)));
+            TechnicalState(opportunity, technicalLevels))
+        {
+            HistoricalRange = opportunity.Indicators.HistoricalRange,
+        });
     }
 
     private static OpportunityRowDto? NormalizeLegacyIdentity(OpportunityRowDto? row)

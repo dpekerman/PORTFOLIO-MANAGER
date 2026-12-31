@@ -44,18 +44,18 @@ public sealed class FinalActionProfitRoleTests
     [InlineData(27)]   // "Profit Watch / No Add / Trail Stop" rule
     [InlineData(35)]   // "Trim 20–33% / Hold Runner" rule
     [InlineData(55)]   // "Trim 25% / Keep Runner" rule
-    public void Brk_StrategicOverboughtProfitable_NoIndependentExit_IsOverboughtCautionNotTrim(double gain)
+    public void Brk_StrategicOverboughtProfitable_NoIndependentExit_IsProfitProtectionWatchNotTrim(double gain)
     {
         var raw = FinalActionEngine.TranslateForPortfolio(Overbought(), "Strategic", Context(gain));
         if (gain >= 30) Assert.Equal("TrimExit", FinalActionCatalog.Describe(raw.FinalAction).Category);   // the legacy rule alone would sell
 
         var o = PortfolioEvidenceGate.Apply(raw, "Strategic", Evidence(gain));
-        Assert.Equal("Hold / Overbought Caution — No Add", o.Decision.FinalAction);
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
         AssertNotAReduction(o.Decision.FinalAction);
         Assert.Equal("ma-hold", o.Decision.FinalActionClass);
         Assert.Equal(raw.FinalAction, o.OriginalAction);                      // the rule output stays visible as evidence
-        Assert.Contains(GateReasons.OverboughtCaution, o.ReasonCodes);
-        Assert.Contains("not an independent exit reason", o.Decision.FinalActionReason);
+        Assert.Contains(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
+        Assert.Contains("Advisory only", o.Decision.FinalActionReason);
     }
 
     [Fact]
@@ -107,7 +107,8 @@ public sealed class FinalActionProfitRoleTests
 
         var o = PortfolioEvidenceGate.Apply(raw, "Strategic", Evidence(25));
         AssertNotAReduction(o.Decision.FinalAction);
-        Assert.Contains(o.Decision.FinalAction, new[] { "Hold / Overbought Caution — No Add", "Hold / Profit Watch — No Add" });
+        Assert.Contains(o.Decision.FinalAction,
+            new[] { "Hold / Overbought Caution — No Add", "Hold / Profit Watch — No Add", "Profit Protection Watch" });
         Assert.Equal("Take Partial Profit / No Chase", o.OriginalAction);
     }
 
@@ -161,6 +162,69 @@ public sealed class FinalActionProfitRoleTests
         var profit = FinalActionEngine.TranslateForPortfolio(Overbought(), "Speculative", Context(55));
         var o = PortfolioEvidenceGate.Apply(profit, "Speculative", Evidence(55, entry: Today.AddDays(-30)));
         Assert.Equal("Hold Spec / Trail Stop — No Add", o.Decision.FinalAction);
+    }
+
+    [Fact]
+    public void CoreProfitableOverextended_IsProtectionReview_NotTrim()
+    {
+        var o = Run(Overbought(), "Core", Context(gain: 24), Evidence(gain: 24));
+
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
+        AssertNotAReduction(o.Decision.FinalAction);
+        Assert.Contains(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
+    }
+
+    [Fact]
+    public void Ffh_Core_UsesProtectionReviewWithoutManufacturingTrim()
+    {
+        var o = Run(
+            Overbought(rsi: 78.75, close: 3020.36) with
+            {
+                DayHigh = 3044,
+                DayLow = 2990,
+                OpenPrice = 3002,
+                PreviousClose = 2995,
+                Week52High = 3024.88,
+            },
+            "Core",
+            Context(gain: 24.3, size: 3.62, dist52: -0.15),
+            Evidence(gain: 24.3, size: 3.62, limit: 5));
+
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
+        AssertNotAReduction(o.Decision.FinalAction);
+    }
+
+    [Fact]
+    public void Rci_Strategic_UsesProtectionReviewWithoutManufacturingTrim()
+    {
+        var o = Run(
+            Overbought(rsi: 78.32, close: 56.39) with
+            {
+                DayHigh = 56.55,
+                DayLow = 55.8,
+                OpenPrice = 55.9,
+                PreviousClose = 55.8,
+                Week52High = 56.55,
+            },
+            "Strategic",
+            Context(gain: 13.59, size: 3.05, dist52: -0.28),
+            Evidence(gain: 13.59, size: 3.05, limit: 5));
+
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
+        AssertNotAReduction(o.Decision.FinalAction);
+    }
+
+    [Fact]
+    public void StrategicIncome_HasExplicitLongTermMapping_AndNeverInheritsSwingExit()
+    {
+        var hold = FinalActionEngine.TranslateForPortfolio(
+            Overbought(), "Strategic-Income", Context(gain: 3));
+        var sell = FinalActionEngine.TranslateForPortfolio(
+            SellTrigger(), "Strategic-Income", Context(gain: 3));
+
+        Assert.Equal("Hold / Overbought Caution — No Add", hold.FinalAction);
+        Assert.Equal("Hold / Review", sell.FinalAction);
+        AssertNotAReduction(sell.FinalAction);
     }
 
     // No bypass: no Trim/Sell/Profit-take label of the catalog survives for a long-term role without an independent trigger.

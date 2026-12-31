@@ -75,6 +75,7 @@ public sealed record FinalActionResultDto(
     bool IntradayRangeReconstructed = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     FibonacciSwingEvidence? FibonacciSwing = null,
+    HistoricalPriceEvidence? HistoricalRange = null,
     /// <summary>#27 role-neutral technical read (Watchlist rows only). Never serialized with the result, so the Final Action contract and stored Signal Tracker records stay unchanged; the API serves it beside the snapshot.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore]
     TechnicalStatusDto? TechnicalStatus = null);
@@ -534,12 +535,15 @@ public sealed class FinalActionService(
         var watchQuoteUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var watchFetchedUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var watchSector = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var watchHistorical = new Dictionary<string, HistoricalPriceEvidence>(StringComparer.OrdinalIgnoreCase);
         var watchSnap = await db.WatchlistSnapshots.AsNoTracking().SingleOrDefaultAsync(s => s.UserId == userId, ct);
         foreach (var w in Deserialize<List<WatchlistSummaryDto>>(watchSnap?.SnapshotJson) ?? [])
         {
             var (sourceUtc, fetchedUtc) = QuoteTimes(w.Quote);
             if (sourceUtc is { } su) watchQuoteUtc[w.Item.Symbol] = su;
             if (fetchedUtc is { } fu) watchFetchedUtc[w.Item.Symbol] = fu;
+            if (w.Quote?.HistoricalRange is { } historical)
+                watchHistorical[w.Item.Symbol] = historical;
             // Raw provider sector (including "ETFs & Funds"); the evidence builder matches it to the portfolio's sector targets.
             if (string.Equals(w.Quote?.Symbol, w.Item.Symbol, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(w.Quote?.Sector))
                 watchSector[w.Item.Symbol] = w.Quote!.Sector;
@@ -642,7 +646,11 @@ public sealed class FinalActionService(
             else if (owned.Count > 0) wlCodes = ["ALREADY_OWNED", .. wlCodes];
             watchlist.Add(CurrentWatchlistRow(decision, item.Symbol, SignalSources.Watchlist, role, scan!, assessment, nowUtc,
                 wlCodes, wlOriginal, OwnershipOf(owned, grandTotal, valuation), valuation.Status, wlQuote, wlFetched)
-                with { TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment) });
+                with
+                {
+                    TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment),
+                    HistoricalRange = watchHistorical.GetValueOrDefault(item.Symbol),
+                });
         }
 
         var portfolio = new List<FinalActionResultDto>();
@@ -661,6 +669,7 @@ public sealed class FinalActionService(
                 {
                     QuoteTimestampUtc = quoteUtc, QuoteFetchedAtUtc = quoteFetchedUtc, QuoteVerification = quoteUtc is null ? "Unavailable" : "Verified",
                     ExchangeBasis = Basis(holding.Item.Symbol, scan),
+                    HistoricalRange = holding.Quote?.HistoricalRange,
                     TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment),
                 });
                 continue;
@@ -687,6 +696,7 @@ public sealed class FinalActionService(
                     QuoteFetchedAtUtc = quoteFetchedUtc,
                     QuoteVerification = quoteUtc is null ? "Unavailable" : "Verified",
                     ExchangeBasis = Basis(holding.Item.Symbol, scan),
+                    HistoricalRange = holding.Quote?.HistoricalRange,
                     // Role-neutral technical read (#28): the same classifier and evidence as the Watchlist, so a held symbol has one status.
                     TechnicalStatus = TechnicalStatusClassifier.Classify(scan, assessment),
                 });
@@ -828,6 +838,7 @@ public sealed class FinalActionService(
             scan.PriceStructure?.HasHardStructuralNegative == true, item.DecisionSource,
             ambiguous, ambiguityDetail, sectorPct, target is null ? null : Dbl(target.TargetPct), !string.IsNullOrEmpty(sector), risk, valuation)
         {
+            HistoricalRange = holding.Quote?.HistoricalRange,
             AllocationDenominatorAvailable = grandTotal > 0,
             TargetRole = targetRole,
             Reversal = FinalActionEngine.ReversalConfirmation(ToInput(scan)),

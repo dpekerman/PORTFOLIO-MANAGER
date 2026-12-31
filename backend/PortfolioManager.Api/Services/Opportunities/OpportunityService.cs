@@ -390,7 +390,11 @@ public sealed class OpportunityService(
             plans[m.Symbol] = new RowPlan(m, scan, value, lots, classification, analysisTicker, exchange, mapping,
                 TradingCalendar.LastCompletedSession(nowUtc, exchange),
                 ResolveInstrumentType(scan, listingQuote?.InstrumentType),
-                listingQuote?.CompanyName, usProxy, providerSector);
+                listingQuote?.CompanyName, usProxy, providerSector,
+                listingQuote?.HistoricalRange
+                ?? basis.OpenHoldings.FirstOrDefault(holding =>
+                    string.Equals(holding.Item.Symbol, m.Symbol, StringComparison.OrdinalIgnoreCase))
+                    ?.Quote?.HistoricalRange);
         }
         var historySymbols = plans.Values.Where(p => p.Scan is not null)
             .SelectMany(p => p.Mapping is null ? new[] { p.AnalysisTicker } : new[] { p.AnalysisTicker, p.Mapping.BenchmarkSymbol })
@@ -503,7 +507,8 @@ public sealed class OpportunityService(
         string? InstrumentType,
         string? ListingCompanyName,
         bool BenchmarkIsUsProxy = false,
-        string? ProviderSector = null);
+        string? ProviderSector = null,
+        HistoricalPriceEvidence? HistoricalRange = null);
 
     // ── Row mapping ───────────────────────────────────────────────────────────
 
@@ -547,13 +552,15 @@ public sealed class OpportunityService(
             SummarizeDecisions(decisions, p.Lots.Count > 0),
             scan is null
                 ? new OpportunityIndicatorsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                    d20?.IsAvailable == true ? d20.DisplayDiffPp : null, d60?.IsAvailable == true ? d60.DisplayDiffPp : null)
+                    d20?.IsAvailable == true ? d20.DisplayDiffPp : null, d60?.IsAvailable == true ? d60.DisplayDiffPp : null,
+                    HistoricalRange: p.HistoricalRange)
                 : new OpportunityIndicatorsDto(
                     Pos(scan.CurrentPrice), scan.ChangePercent, scan.Rsi, scan.RsiSignalAvailable ? scan.RsiSignal : null, scan.MacdHistogram,
                     Pos(scan.Ema20Price), Pos(scan.Sma50Price), scan.Has200Dma ? Pos(scan.Sma200) : null, Pos(scan.DailyAtr), Pos(scan.VolumeRatio),
                     Pos(scan.Week52High), Pos(scan.Week52Low), Pos(scan.DynamicStopLoss),
                     NullIfBlank(scan.TrendShift), NullIfBlank(scan.MaStructure), NullIfBlank(scan.FibZone), NullIfBlank(scan.ChannelState),
-                    d20?.IsAvailable == true ? d20.DisplayDiffPp : null, d60?.IsAvailable == true ? d60.DisplayDiffPp : null),
+                    d20?.IsAvailable == true ? d20.DisplayDiffPp : null, d60?.IsAvailable == true ? d60.DisplayDiffPp : null,
+                    HistoricalRange: p.HistoricalRange),
             new OpportunityFreshnessDto(scan?.TradingDate, p.ExpectedSession, scan?.ScannedAt, scan is null || stale,
                 p.Value?.AnalyzedAt, valueOrigin),
             rowStatus, p.InstrumentType, FibonacciSwing: !stale && scan?.FibonacciSwing is { } fib

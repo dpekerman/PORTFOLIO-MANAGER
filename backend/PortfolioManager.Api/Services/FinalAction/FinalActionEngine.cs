@@ -663,6 +663,7 @@ public static class FinalActionEngine
         {
             "Core" => CorePortfolioAction(ts, ms, r),
             "Strategic" => StrategicPortfolioAction(ts, ms, r),
+            "Strategic-Income" => StrategicIncomePortfolioAction(ts, ms, r),
             "Swing" => SwingPortfolioAction(ts, ms, r),
             "Options" => OptionsPortfolioAction(ts, ms),
             "Speculative" => SpeculativePortfolioAction(ts, ms),
@@ -713,6 +714,28 @@ public static class FinalActionEngine
         if (ts == "Technical Caution" || ms == "Breakdown") return "Hold / Technical Caution";
         if (ts == "Waterfall / Falling Knife" || ms == "Warning") return "Hold / Risk Review";
         if (ms == "Active Sell Trigger") return "Trim / Review";
+        if (IsOverextended(ts, ms)) return OverboughtCaution;
+        if (ms == "Uptrend") return "Hold / No Chase";
+        return "Hold";
+    }
+
+    private static string StrategicIncomePortfolioAction(
+        string ts, string ms, FinalActionInput r)
+    {
+        var rsi = r.Rsi;
+        if (ts == "Quality Trend Entry" && ms == "Uptrend")
+        {
+            if (rsi >= 50 && rsi < 70) return "Hold / No Chase / Profit Watch";
+            if (rsi >= 70) return "No Chase / Extended / Profit Watch";
+        }
+        if (ts == "Confirmed Constructive" && ms == "Uptrend") return "Hold / No Chase";
+        if (ms == "Active Buy Trigger") return "Add / Staged Entry";
+        if (ms == "Consolidation / Dip-Buy") return "Add on Pullback";
+        if (ms == "Bullish Shift") return "Hold / Watch for Add";
+        if (ts == "Cooling") return "Hold / No Add";
+        if (ms == "Active Sell Trigger") return "Hold / Review";
+        if (ts == "Technical Caution" || ms == "Breakdown") return "Hold / Technical Caution";
+        if (ts == "Waterfall / Falling Knife" || ms == "Warning") return "Hold / Risk Review";
         if (IsOverextended(ts, ms)) return OverboughtCaution;
         if (ms == "Uptrend") return "Hold / No Chase";
         return "Hold";

@@ -1,6 +1,10 @@
 // PM-029 Trading Opportunities — mirrors backend Services/Opportunities/OpportunityDtos.cs + OpportunityModels.cs.
 // Every value is computed server-side per refresh and stored in an immutable snapshot; nothing here is a prototype literal.
-import { FibonacciSwingEvidence, FinalActionResult } from './portfolio.models';
+import {
+  FibonacciSwingEvidence,
+  FinalActionResult,
+  HistoricalPriceEvidence,
+} from './portfolio.models';
 import { RsiDivergenceEvidence } from './rsi-divergence.models';
 
 export type ScoreStatus =
@@ -172,6 +176,7 @@ export interface OpportunityIndicators {
   channelState: string | null;
   rs20Pp: number | null;
   rs60Pp: number | null;
+  historicalRange?: HistoricalPriceEvidence | null;
 }
 
 export interface OpportunityFreshness {

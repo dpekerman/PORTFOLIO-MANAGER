@@ -12,6 +12,24 @@ public sealed record MarketDailyClose(
     bool? OriginalOhlcAvailable = null,
     string? PriceCurrency = null);
 
+public sealed record HistoricalPriceEvidence(
+    string Symbol,
+    string Currency,
+    string Basis,
+    string Coverage,
+    decimal? HighPrice,
+    DateOnly? HighDate,
+    decimal? DistanceFromHighPct,
+    decimal? LowPrice,
+    DateOnly? LowDate,
+    decimal? DistanceFromLowPct,
+    DateOnly? FirstDate,
+    DateOnly? LastDate,
+    int ObservationCount,
+    bool IsNewHigh,
+    bool IsNewLow,
+    string? Limitation = null);
+
 // ── Yahoo Finance /v8/finance/chart response ────────────────────────────────
 public sealed class YahooChartResponse
 {
@@ -45,6 +63,8 @@ public sealed class YahooMeta
     [JsonPropertyName("regularMarketChange")]        public decimal RegularMarketChange { get; set; }
     [JsonPropertyName("regularMarketChangePercent")] public decimal RegularMarketChangePercent { get; set; }
     [JsonPropertyName("regularMarketTime")]          public long?   RegularMarketTime { get; set; }
+    [JsonPropertyName("firstTradeDate")]             public long?   FirstTradeDate    { get; set; }
+    [JsonPropertyName("dataGranularity")]            public string? DataGranularity   { get; set; }
     [JsonPropertyName("longName")]                   public string? LongName { get; set; }
     [JsonPropertyName("shortName")]                  public string? ShortName { get; set; }
 }
@@ -53,6 +73,14 @@ public sealed class YahooIndicators
 {
     [JsonPropertyName("quote")]
     public List<YahooQuoteData>? Quote { get; set; }
+    [JsonPropertyName("adjclose")]
+    public List<YahooAdjustedCloseData>? AdjustedClose { get; set; }
+}
+
+public sealed class YahooAdjustedCloseData
+{
+    [JsonPropertyName("adjclose")]
+    public List<decimal?> AdjustedClose { get; set; } = [];
 }
 
 public sealed class YahooQuoteData

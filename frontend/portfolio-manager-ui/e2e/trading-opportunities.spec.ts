@@ -218,6 +218,43 @@ test.describe('PM-029 Trading Opportunities', () => {
     expect(errors).toEqual([]);
   });
 
+  test('shows provider historical range with explicit coverage and adjusted-close basis', async ({
+    page,
+  }) => {
+    const qrk = opportunityState.rows.find((row) => row.symbol === 'QRK.TO');
+    expect(qrk).toBeDefined();
+    qrk!.indicators.historicalRange = {
+      symbol: 'QRK.TO',
+      currency: 'CAD',
+      basis: 'SplitDividendAdjustedDailyClose',
+      coverage: 'FullProviderListingHistory',
+      highPrice: 72.4,
+      highDate: '2026-12-24',
+      distanceFromHighPct: -1.3,
+      lowPrice: 12.8,
+      lowDate: '2024-02-06',
+      distanceFromLowPct: 458,
+      firstDate: '2024-01-02',
+      lastDate: '2026-12-24',
+      observationCount: 620,
+      isNewHigh: false,
+      isNewLow: false,
+      limitation: null,
+    };
+    await page.reload();
+
+    await rowFor(page, 'QRK.TO').click();
+    const panel = page.getByTestId('details-panel');
+    await panel.getByRole('tab', { name: 'Technicals' }).click();
+
+    await expect(panel).toContainText('Provider-history high');
+    await expect(panel).toContainText('CAD 72.40');
+    await expect(panel).toContainText('2026-12-24');
+    await expect(panel).toContainText('FullProviderListingHistory');
+    await expect(panel).toContainText('SplitDividendAdjustedDailyClose');
+    await expect(panel).toContainText('620 observations');
+  });
+
   test('filters by industry, risk, account, role, and freshness with a reachable reset action', async ({
     page,
   }) => {

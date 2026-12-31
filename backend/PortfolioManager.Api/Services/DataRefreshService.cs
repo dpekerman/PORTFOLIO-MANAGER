@@ -52,6 +52,12 @@ public sealed class DataRefreshService(
 
         var portfolioQuotes  = portfolioQuotesTask.Result;
         var watchlistQuotes  = watchlistQuotesTask.Result;
+        await PopulateHistoricalEvidenceAsync(
+            portfolioQuotes.Values.Concat(watchlistQuotes.Values)
+                .GroupBy(quote => quote.Symbol, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .ToArray(),
+            ct);
 
         // Build portfolio summary list (same logic as StocksController)
         var portfolioSummaries = new List<PortfolioSummaryDto>();
@@ -124,6 +130,40 @@ public sealed class DataRefreshService(
             WatchlistSummaries: watchlistSummaries.AsReadOnly(),
             PortfolioSymbols: portfolioSymbols,
             WatchlistSymbols: watchlistSymbols);
+    }
+
+    private async Task PopulateHistoricalEvidenceAsync(
+        IReadOnlyList<StockQuote> quotes, CancellationToken ct)
+    {
+        const int batchSize = 5;
+        for (var index = 0; index < quotes.Count; index += batchSize)
+        {
+            var batch = quotes.Skip(index).Take(batchSize).ToArray();
+            await Task.WhenAll(batch.Select(async quote =>
+            {
+                var evidence = await marketData.GetHistoricalExtremaAsync(quote.Symbol, ct);
+                if (string.IsNullOrWhiteSpace(evidence.Currency)
+                    || string.Equals(evidence.Currency, quote.Currency, StringComparison.OrdinalIgnoreCase))
+                    quote.HistoricalRange = evidence;
+                else
+                    quote.HistoricalRange = evidence with
+                    {
+                        Coverage = "Unavailable",
+                        HighPrice = null,
+                        HighDate = null,
+                        DistanceFromHighPct = null,
+                        LowPrice = null,
+                        LowDate = null,
+                        DistanceFromLowPct = null,
+                        IsNewHigh = false,
+                        IsNewLow = false,
+                        Limitation =
+                            $"Historical evidence currency {evidence.Currency} is not comparable with listing quote currency {quote.Currency ?? "unknown"}.",
+                    };
+            }));
+            if (index + batchSize < quotes.Count)
+                await Task.Delay(300, ct);
+        }
     }
 
     private SharedTechnicalFacts? ToSharedFacts(

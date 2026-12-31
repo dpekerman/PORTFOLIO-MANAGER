@@ -540,6 +540,73 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
+    public async Task AuthoritativeAdvisory_IsProjectedWithoutChangingActionCenterEligibility()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.AdvisoryDecision = new FinalActionResultDto(
+            "FFH.TO", SignalSources.Portfolio, 579, "Core",
+            "Profit Protection Watch", "PROFIT PROTECTION WATCH", "Advisory", "Sell", "hold",
+            "INFORMATIONAL", "ma-hold", "Constructive Extended", "Warning — Overbought Run",
+            "Hold", "No Gap", "Review protection without selling", "Profitable Core holding is overextended.",
+            false, 3000m, "FFH.TO", "CAD", IsActionable: false,
+            ReasonCodes: [GateReasons.ProfitProtectionWatch],
+            EvidenceAsOfUtc: DateTime.UtcNow.AddHours(-1));
+        var before = await harness.Open.GetAsync(UserId, null, CancellationToken.None);
+
+        var board = await harness.Service.GetAsync(UserId, CancellationToken.None);
+        var row = board.Rows.Single(item => item.Symbol == "FFH.TO");
+
+        Assert.Equal("Profit Protection Watch", row.AppAction);
+        Assert.Equal("Watch", row.Category);
+        Assert.Equal("AppAdvisory", row.ActionProvenance);
+        Assert.Contains("Profitable Core", row.Details.ActionReason);
+        Assert.False(row.CandidateIsActionable);
+        var after = await harness.Open.GetAsync(UserId, null, CancellationToken.None);
+        Assert.Equal(before.Summary.EntryAdd, after.Summary.EntryAdd);
+        Assert.Equal(before.Summary.TrimExit, after.Summary.TrimExit);
+        Assert.Equal(before.Summary.RiskReview, after.Summary.RiskReview);
+        Assert.Equal(before.Summary.TotalOpen, after.Summary.TotalOpen);
+    }
+
+    [Fact]
+    public async Task OrdinaryHold_IsNotFloodedIntoTradingDecisions()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.AdvisoryDecision = new FinalActionResultDto(
+            "FFH.TO", SignalSources.Portfolio, 579, "Core",
+            "Hold", "HOLD", "Advisory", "Neutral", "hold", "INFORMATIONAL", "ma-hold",
+            "Confirmed Constructive", "Uptrend", "Hold", "No Gap", "Hold",
+            "Healthy holding.", false, 3000m, "FFH.TO", "CAD", IsActionable: false);
+
+        var board = await harness.Service.GetAsync(UserId, CancellationToken.None);
+
+        Assert.DoesNotContain(board.Rows, row => row.Symbol == "FFH.TO");
+    }
+
+    [Fact]
+    public async Task ActionableRecommendation_TakesPrecedenceOverAdvisoryProjection()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Open.ExitAction = "EXIT / TAKE PROFIT";
+        harness.Opportunities.AdvisoryDecision = new FinalActionResultDto(
+            "EXIT.TO", SignalSources.Portfolio, 500, "Swing",
+            "Hold / Profit Watch — No Add", "HOLD/PROFIT WATCH — NO ADD", "Advisory", "Neutral",
+            "hold", "INFORMATIONAL", "ma-hold", "Constructive Extended", "Warning — Overbought Run",
+            "Hold", "No Gap", "Protect", "Advisory context.", false, 20m, "EXIT.TO", "CAD",
+            IsActionable: false);
+
+        var rows = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Where(row => row.Symbol == "EXIT.TO").ToList();
+
+        var row = Assert.Single(rows);
+        Assert.Equal("EXIT / TAKE PROFIT", row.AppAction);
+        Assert.Equal("SignalTracker", row.Source);
+    }
+
+    [Fact]
     public async Task ManualOnlyRow_ReusesExistingOpportunityLevels()
     {
         await using var db = Db();
@@ -1293,6 +1360,7 @@ public sealed class TradingDecisionsServiceTests
         public decimal? CredibleTarget { get; set; } = 22m;
         public decimal? RewardRisk { get; set; } = 2m;
         public bool RowsStale { get; set; }
+        public FinalActionResultDto? AdvisoryDecision { get; set; }
 
         public Task<OpportunitySnapshotDto> GetLatestAsync(string userId, CancellationToken ct = default) =>
             Task.FromResult(Snapshot());
@@ -1309,13 +1377,45 @@ public sealed class TradingDecisionsServiceTests
         public Task<OpportunityDetailDto?> GetDetailAsync(string userId, string symbol, int? snapshotId, CancellationToken ct = default) =>
             Task.FromResult<OpportunityDetailDto?>(null);
 
+        public Task<IReadOnlyList<OpportunityDetailDto>> GetLatestDetailsAsync(
+            string userId, CancellationToken ct = default)
+        {
+            if (AdvisoryDecision is null)
+                return Task.FromResult<IReadOnlyList<OpportunityDetailDto>>([]);
+            var row = Snapshot().Rows.First(item => item.Symbol == AdvisoryDecision.Symbol);
+            return Task.FromResult<IReadOnlyList<OpportunityDetailDto>>(
+                [new OpportunityDetailDto(
+                    SnapshotId, row,
+                    new ScoreResult(
+                        ScorePerspective.Swing, "test", 70, 88, 70m, 80m, 100m,
+                        ScoreStatus.Verified, ScoreBand.Attractive, [], []),
+                    new ScoreResult(
+                        ScorePerspective.Strategic, "test", 70, 88, 70m, 80m, 100m,
+                        ScoreStatus.Verified, ScoreBand.Attractive, [], []),
+                    null,
+                    new TradeSetupResult(
+                        SetupKind.ValidCandidate, 20m, 18m, 25m, "Fixture", 2m, 10m, 20m, 1m,
+                        "CAD", [], null, null, null),
+                    [AdvisoryDecision],
+                    [],
+                    new OpportunityEvidenceDto(
+                        "test", "test", "test", "test", null, null, "Fixture", DateTime.UtcNow,
+                        DateOnly.FromDateTime(DateTime.UtcNow),
+                        TradingCalendar.TorontoDate(DateTime.UtcNow), null, null,
+                        null, null, null, "CadConverted", DateTime.UtcNow,
+                        "evaluation", DateTime.UtcNow, []))]);
+        }
+
         private OpportunitySnapshotDto Snapshot() =>
             new(
                 SnapshotId, "test", "synthetic", DateTime.UtcNow, DateTime.UtcNow,
                 TradingCalendar.TorontoDate(DateTime.UtcNow), "Succeeded", null, null,
                 new OpportunityUniverseCountsDto(1, 1, 1, 3), false, 0, false, false,
                 [OpportunityRow("EXIT.TO", "Avoid"), OpportunityRow("BUY.TO", "ENTRY CANDIDATE"),
-                    OpportunityRow("CAT.TO", "BUY WATCH"), OpportunityRow("AVGO", "WATCH")]);
+                    OpportunityRow("CAT.TO", "BUY WATCH"), OpportunityRow("AVGO", "WATCH"),
+                    .. (AdvisoryDecision is null
+                        ? Array.Empty<OpportunityRowDto>()
+                        : [OpportunityRow(AdvisoryDecision.Symbol, "WAIT FOR PULLBACK")])]);
 
         private OpportunityRowDto OpportunityRow(string symbol, string candidateAction)
         {
@@ -1327,7 +1427,7 @@ public sealed class TradingDecisionsServiceTests
             return new OpportunityRowDto(
                 symbol, $"{symbol} Company", symbol, SelfMappingUsesUnderlying,
                 symbol == "AVGO" ? "NYSE" : "TSX", symbol == "AVGO" ? "USD" : Currency, ["Fixture"],
-                symbol == "EXIT.TO", [], ["Swing"],
+                symbol == "EXIT.TO" || symbol == AdvisoryDecision?.Symbol, [], [AdvisoryDecision?.Role ?? "Swing"],
                 "Swing", "Technology", "Software", "Fixture", score, score,
                 new OpportunitySectorHeatDto(1m, 2m, 3m, 2m, "Matched", "Positive", 1, "TEST"),
                 new OpportunitySetupDto(
@@ -1335,7 +1435,13 @@ public sealed class TradingDecisionsServiceTests
                     symbol == "AVGO" ? "USD" : Currency, []),
                 new OpportunityRiskDto("Low", 10m, 2m, false, "Risk to stop"),
                 new OpportunityFitDto("Eligible", [], 2, 10, 8, 10, 15, 5),
-                new OpportunityFinalActionDto("None", null, null, null, null, false, null, null, null, 0, []),
+                AdvisoryDecision is not null && symbol == AdvisoryDecision.Symbol
+                    ? new OpportunityFinalActionDto(
+                        "Single", AdvisoryDecision.FinalAction, AdvisoryDecision.FinalActionId,
+                        AdvisoryDecision.Category, AdvisoryDecision.FinalActionClass, false,
+                        AdvisoryDecision.EvaluationState, AdvisoryDecision.EvidenceHealth,
+                        AdvisoryDecision.Reason, 1, [AdvisoryDecision.FinalAction])
+                    : new OpportunityFinalActionDto("None", null, null, null, null, false, null, null, null, 0, []),
                 new OpportunityIndicatorsDto(
                     symbol == "AVGO" ? 397.86m : CurrentPrice,
                     1m, 28m, 25m, 0.2m, 19m, 18m, 17m, 1m, 1.2m, 25m, 12m, 18m,

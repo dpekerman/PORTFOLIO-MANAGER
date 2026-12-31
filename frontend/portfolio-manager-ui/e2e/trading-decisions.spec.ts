@@ -390,6 +390,54 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(details).toContainText('advisory, not an authoritative app recommendation');
   });
 
+  test('projects an authoritative advisory without making it actionable', async ({ page }) => {
+    const owned = tradingDecisionState.board.rows.find((row) => row.symbol === 'TSTBY.TO');
+    expect(owned).toBeDefined();
+    owned!.category = 'Watch';
+    owned!.appAction = 'Profit Protection Watch';
+    owned!.appActionId = 'PROFIT PROTECTION WATCH';
+    owned!.actionProvenance = 'AppAdvisory';
+    owned!.candidateAction = null;
+    owned!.candidateIsActionable = false;
+    owned!.decisionStatus = 'WAIT';
+    owned!.shortNextCondition = 'Review protection; do not add';
+    owned!.historicalRange = {
+      symbol: 'TSTBY.TO',
+      currency: 'CAD',
+      basis: 'SplitDividendAdjustedDailyClose',
+      coverage: 'FullProviderListingHistory',
+      highPrice: 25,
+      highDate: '2026-12-24',
+      distanceFromHighPct: -1.5,
+      lowPrice: 10,
+      lowDate: '2025-01-02',
+      distanceFromLowPct: 115,
+      firstDate: '2024-01-02',
+      lastDate: '2026-12-24',
+      observationCount: 500,
+      isNewHigh: false,
+      isNewLow: false,
+      limitation: null,
+    };
+    await page.route('**/api/trading-decisions', async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(tradingDecisionState.board),
+      });
+    });
+
+    await page.reload();
+    await page.getByRole('button', { name: /WATCH/ }).click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
+    await expect(row).toContainText('Profit Protection Watch');
+    await expect(row).toContainText('Review protection; do not add');
+    await expect(row).not.toContainText('BUY / START');
+    await row.getByRole('button', { name: 'Details' }).click();
+    const details = page.locator('tr.detail-row.has-expanded-content');
+    await expect(details).toContainText('Provider historical range');
+    await expect(details).toContainText('FullProviderListingHistory');
+  });
+
   test('shows an unverified personal direction without a reached status', async ({ page }) => {
     await expect.poll(() =>
       tradingDecisionState.board.rows.filter((row) =>

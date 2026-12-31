@@ -107,7 +107,8 @@ public sealed record OpportunityIndicatorsDto(
     string? FibZone,
     string? ChannelState,
     decimal? Rs20Pp,
-    decimal? Rs60Pp);
+    decimal? Rs60Pp,
+    HistoricalPriceEvidence? HistoricalRange = null);
 
 public sealed record OpportunityFreshnessDto(
     DateOnly? DataAsOfDate,

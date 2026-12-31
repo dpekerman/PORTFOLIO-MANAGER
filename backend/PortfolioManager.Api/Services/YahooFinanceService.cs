@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
 using PortfolioManager.Api.Models;
 
 namespace PortfolioManager.Api.Services;
@@ -14,6 +15,11 @@ public interface IMarketDataProvider
 {
     Task<StockQuote?> GetQuoteAsync(string symbol, CancellationToken ct = default);
     Task<IReadOnlyList<MarketDailyClose>?> GetDailyClosesAsync(string symbol, CancellationToken ct = default);
+    Task<HistoricalPriceEvidence> GetHistoricalExtremaAsync(string symbol, CancellationToken ct = default) =>
+        Task.FromResult(new HistoricalPriceEvidence(
+            symbol, "", "SplitDividendAdjustedDailyClose", "Unavailable",
+            null, null, null, null, null, null, null, null, 0, false, false,
+            "Historical price evidence is not implemented by this market-data provider."));
     Task<Dictionary<string, StockQuote>> GetBatchQuotesAsync(IEnumerable<string> symbols, CancellationToken ct = default);
     Task<(string sector, string industry)> GetSectorAsync(string symbol, CancellationToken ct = default);
     Task<IReadOnlyList<SymbolSearchResult>> SearchSymbolAsync(string query, CancellationToken ct = default);
@@ -49,6 +55,7 @@ public sealed class YahooFinanceService : IMarketDataProvider
     private readonly HttpClient          _http;   // query1 â€” no crumb needed (v8 chart, search)
     private readonly YahooCrumbService   _crumb;
     private readonly ILogger<YahooFinanceService> _logger;
+    private readonly IMemoryCache? _cache;
 
     private static readonly JsonSerializerOptions _json = new() { PropertyNameCaseInsensitive = true };
 
@@ -68,11 +75,14 @@ public sealed class YahooFinanceService : IMarketDataProvider
     {
         "FUTURE", "CURRENCY", "CRYPTOCURRENCY"
     };
-    public YahooFinanceService(HttpClient http, YahooCrumbService crumb, ILogger<YahooFinanceService> logger)
+    public YahooFinanceService(
+        HttpClient http, YahooCrumbService crumb, ILogger<YahooFinanceService> logger,
+        IMemoryCache? cache = null)
     {
         _http   = http;
         _crumb  = crumb;
         _logger = logger;
+        _cache  = cache;
     }
 
     // â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -192,6 +202,136 @@ public sealed class YahooFinanceService : IMarketDataProvider
             return null;
         }
     }
+
+    public async Task<HistoricalPriceEvidence> GetHistoricalExtremaAsync(
+        string symbol, CancellationToken ct = default)
+    {
+        var normalized = symbol.Trim().ToUpperInvariant();
+        if (_cache is null)
+            return await LoadHistoricalExtremaAsync(normalized, ct);
+
+        return await _cache.GetOrCreateAsync(
+            $"yahoo:historical-extrema:{normalized}",
+            async entry =>
+            {
+                var evidence = await LoadHistoricalExtremaAsync(normalized, ct);
+                entry.AbsoluteExpirationRelativeToNow = evidence.Coverage == "Unavailable"
+                    ? TimeSpan.FromMinutes(15)
+                    : TimeSpan.FromHours(24);
+                return evidence;
+            }) ?? HistoricalUnavailable(normalized, "Provider history unavailable.");
+    }
+
+    private async Task<HistoricalPriceEvidence> LoadHistoricalExtremaAsync(
+        string symbol, CancellationToken ct)
+    {
+        try
+        {
+            var metaUrl =
+                $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(symbol)}?interval=1d&range=1d";
+            var metaResponse = await _http.GetAsync(metaUrl, ct);
+            if (!metaResponse.IsSuccessStatusCode)
+                return HistoricalUnavailable(symbol, $"Yahoo chart metadata returned {(int)metaResponse.StatusCode}.");
+
+            var metaJson = await metaResponse.Content.ReadAsStringAsync(ct);
+            var meta = JsonSerializer.Deserialize<YahooChartResponse>(metaJson, _json)
+                ?.Chart?.Result?.FirstOrDefault()?.Meta;
+            if (meta is null
+                || !string.Equals(meta.Symbol, symbol, StringComparison.OrdinalIgnoreCase)
+                || meta.FirstTradeDate is not > 0)
+                return HistoricalUnavailable(symbol, "Yahoo did not provide a verified first-trade date.");
+
+            var period2 = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+            var historyUrl =
+                $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(symbol)}"
+                + $"?period1={meta.FirstTradeDate.Value}&period2={period2}"
+                + "&interval=1d&events=history&includeAdjustedClose=true";
+            var response = await _http.GetAsync(historyUrl, ct);
+            if (!response.IsSuccessStatusCode)
+                return HistoricalUnavailable(symbol, $"Yahoo full-history chart returned {(int)response.StatusCode}.");
+
+            var json = await response.Content.ReadAsStringAsync(ct);
+            var result = JsonSerializer.Deserialize<YahooChartResponse>(json, _json)
+                ?.Chart?.Result?.FirstOrDefault();
+            var timestamps = result?.Timestamp;
+            var adjusted = result?.Indicators?.AdjustedClose?.FirstOrDefault()?.AdjustedClose;
+            if (result?.Meta is null
+                || timestamps is null
+                || adjusted is null
+                || timestamps.Count == 0
+                || adjusted.Count == 0)
+                return HistoricalUnavailable(symbol, "Yahoo full-history response did not contain adjusted closes.");
+
+            var observations = timestamps
+                .Select((timestamp, index) => index < adjusted.Count
+                    ? new
+                    {
+                        Date = DateOnly.FromDateTime(
+                            DateTimeOffset.FromUnixTimeSeconds(timestamp).UtcDateTime),
+                        Price = adjusted[index],
+                    }
+                    : null)
+                .Where(observation => observation?.Price is > 0m)
+                .Select(observation => (observation!.Date, Price: observation.Price!.Value))
+                .OrderBy(observation => observation.Date)
+                .ToArray();
+            if (observations.Length == 0)
+                return HistoricalUnavailable(symbol, "Yahoo full-history response contained no usable adjusted closes.");
+
+            var firstDate = observations[0].Date;
+            var lastDate = observations[^1].Date;
+            var providerFirstDate = DateOnly.FromDateTime(
+                DateTimeOffset.FromUnixTimeSeconds(meta.FirstTradeDate.Value).UtcDateTime);
+            var firstTradeCovered = firstDate <= providerFirstDate.AddDays(7);
+            var dailyCoverage = string.Equals(
+                result.Meta.DataGranularity, "1d", StringComparison.OrdinalIgnoreCase);
+            var coverage = firstTradeCovered && dailyCoverage
+                ? "FullProviderListingHistory"
+                : "PartialProviderHistory";
+            var limitation = firstTradeCovered && dailyCoverage
+                ? null
+                : !dailyCoverage
+                    ? $"Provider history was returned as {result.Meta.DataGranularity ?? "unknown"} granularity rather than daily observations."
+                    : $"Provider history begins {firstDate:yyyy-MM-dd}, after the reported first trade date {providerFirstDate:yyyy-MM-dd}.";
+
+            var high = observations.MaxBy(observation => observation.Price)!;
+            var low = observations.MinBy(observation => observation.Price)!;
+            var latest = observations[^1];
+            var prior = observations.Take(observations.Length - 1).ToArray();
+            var isNewHigh = prior.Length > 0 && latest.Price > prior.Max(observation => observation.Price);
+            var isNewLow = prior.Length > 0 && latest.Price < prior.Min(observation => observation.Price);
+            var distanceHigh = (latest.Price - high.Price) / high.Price * 100m;
+            var distanceLow = (latest.Price - low.Price) / low.Price * 100m;
+
+            return new HistoricalPriceEvidence(
+                symbol,
+                result.Meta.Currency?.Trim().ToUpperInvariant() ?? meta.Currency?.Trim().ToUpperInvariant() ?? "",
+                "SplitDividendAdjustedDailyClose",
+                coverage,
+                high.Price,
+                high.Date,
+                distanceHigh,
+                low.Price,
+                low.Date,
+                distanceLow,
+                firstDate,
+                lastDate,
+                observations.Length,
+                isNewHigh,
+                isNewLow,
+                limitation);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[Yahoo] Historical high/low unavailable for {Symbol}", symbol);
+            return HistoricalUnavailable(symbol, "Yahoo historical evidence could not be loaded.");
+        }
+    }
+
+    private static HistoricalPriceEvidence HistoricalUnavailable(
+        string symbol, string limitation) =>
+        new(symbol, "", "SplitDividendAdjustedDailyClose", "Unavailable",
+            null, null, null, null, null, null, null, null, 0, false, false, limitation);
 
     public async Task<Dictionary<string, StockQuote>> GetBatchQuotesAsync(
         IEnumerable<string> symbols, CancellationToken ct = default)

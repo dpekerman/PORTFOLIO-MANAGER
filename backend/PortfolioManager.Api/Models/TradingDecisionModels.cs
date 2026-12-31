@@ -1,3 +1,5 @@
+using PortfolioManager.Api.Services;
+
 namespace PortfolioManager.Api.Models;
 
 public sealed record TradingDecisionSummaryDto(
@@ -146,7 +148,8 @@ public sealed record TradingDecisionRowDto(
     string DecisionStatus = "WAIT",
     string? ShortNextCondition = null,
     TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null,
-    TradingDecisionPersonalConditionDto? PersonalCondition = null);
+    TradingDecisionPersonalConditionDto? PersonalCondition = null,
+    HistoricalPriceEvidence? HistoricalRange = null);
 
 public sealed record TradingDecisionsResponse(
     TradingDecisionSummaryDto Summary,
