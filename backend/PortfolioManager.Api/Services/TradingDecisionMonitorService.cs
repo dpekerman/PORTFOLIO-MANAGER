@@ -78,10 +78,10 @@ public sealed class TradingDecisionMonitorService(
                         level.LevelKey, level.Kind, level.Classification, level.Label,
                         anchor, anchor, anchor, level.PriceBasis, null, null,
                         DateOnly.FromDateTime(plan.UpdatedAtUtc),
-                        TradingDecisionMonitorPolicy.PolicyVersion, AppAction(row), row.AppActionId,
+                        TradingDecisionMonitorPolicy.PersonalPolicyVersion, AppAction(row), row.AppActionId,
                         plan.Id, plan.Intent, plan.ManualAction, plan.NextCondition, plan.Notes,
                         plan.IsIllustrative);
-                    targets.Add(target);
+                    targets.Add(target with { TriggerDirection = level.TriggerDirection });
                 }
             }
         }
@@ -123,8 +123,8 @@ public sealed class TradingDecisionMonitorService(
             var ambiguous = 0;
             var expectedExclusions = new List<string>();
             var usable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var qualityBySymbol =
-                new Dictionary<string, TradingDecisionQuoteValidation>(StringComparer.OrdinalIgnoreCase);
+            var qualityByListingAndCurrency =
+                new Dictionary<(string Symbol, string Currency), TradingDecisionQuoteValidation>();
 
             foreach (var target in targets)
             {
@@ -146,10 +146,11 @@ public sealed class TradingDecisionMonitorService(
                     continue;
                 }
 
-                if (!qualityBySymbol.TryGetValue(target.Symbol, out var quality))
+                var quoteKey = (target.Symbol.ToUpperInvariant(), target.Currency.ToUpperInvariant());
+                if (!qualityByListingAndCurrency.TryGetValue(quoteKey, out var quality))
                 {
                     quality = await quoteValidator.ValidateAsync(target, quote, now, ct);
-                    qualityBySymbol[target.Symbol] = quality;
+                    qualityByListingAndCurrency[quoteKey] = quality;
                 }
                 if (!quality.IsUsable)
                 {
@@ -212,7 +213,7 @@ public sealed class TradingDecisionMonitorService(
             run.EventsCreated = events;
             run.DeliveriesCreated = deliveries;
             run.SuppressedAmbiguousDirections = ambiguous;
-            run.Status = usable.Count == 0 && warnings.Count > 0
+            run.Status = usable.Count == 0 && warnings.Count > ambiguous
                 ? TradingDecisionMonitorRunStatuses.QuotesUnavailable
                 : warnings.Count > 0 ? TradingDecisionMonitorRunStatuses.Degraded
                     : TradingDecisionMonitorRunStatuses.Healthy;

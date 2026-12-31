@@ -26,7 +26,8 @@ public static class TradingDecisionLevelSelectionPolicy
             if (!evidenceStale)
             {
                 var captured = comparable.FirstOrDefault(level =>
-                    level.Classification == "CapturedThesis");
+                    level.Classification == "CapturedThesis"
+                    && level.Kind is "RetestZone" or "Support" or "BreakoutReclaim");
                 if (captured is not null) return captured;
             }
             return comparable.FirstOrDefault(level => level.Kind == "RetestZone")
@@ -34,7 +35,10 @@ public static class TradingDecisionLevelSelectionPolicy
                    ?? comparable.FirstOrDefault(level => level.Kind == "BreakoutReclaim");
         }
 
-        return comparable.FirstOrDefault();
+        return comparable.FirstOrDefault(level => level.Kind == "RetestZone")
+               ?? comparable.FirstOrDefault(level => level.Kind == "Support")
+               ?? comparable.FirstOrDefault(level => level.Kind == "BreakoutReclaim")
+               ?? comparable.FirstOrDefault(level => level.Kind == "Invalidation");
     }
 
     public static TradingDecisionTechnicalLevelDto? SelectMyLevel(
@@ -110,6 +114,7 @@ public static class TradingDecisionLevelSelectionPolicy
             "SUPPORT HELD" => "Support held; review entry",
             "BREAKOUT HELD" => "Breakout held; review setup",
             "PERSONAL LEVEL REACHED" => "My price condition reached; review plan",
+            "PERSONAL CONDITION SATISFIED" => "Personal condition already satisfied; no crossing claimed",
             "CONDITION FAILED" => "Reassess setup",
             "CONFIRMED" => "Review confirmed action",
             "MANUAL" => "Review my plan",
@@ -150,7 +155,7 @@ public static class TradingDecisionLevelSelectionPolicy
         var manualDataIssue = row.Category == "Manual" && HasManualDataIssue(row);
         if (manualDataIssue) return "DATA ISSUE";
         if (!currentQuoteAvailable
-            && state?.SourceType == TradingDecisionMonitorSourceTypes.Technical
+            && state is not null
             && state.CurrentState is not TradingDecisionMonitorStates.Wait)
             return "DATA ISSUE";
         if (state is not null)
@@ -162,6 +167,9 @@ public static class TradingDecisionLevelSelectionPolicy
                 TradingDecisionMonitorStates.ZoneTouched when
                     state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan =>
                         "PERSONAL LEVEL REACHED",
+                TradingDecisionMonitorStates.ConditionSatisfied when
+                    state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan =>
+                        "PERSONAL CONDITION SATISFIED",
                 TradingDecisionMonitorStates.ConfirmationPending => "CONFIRMATION PENDING",
                 TradingDecisionMonitorStates.SupportHeld => "SUPPORT HELD",
                 TradingDecisionMonitorStates.BreakoutHeld => "BREAKOUT HELD",

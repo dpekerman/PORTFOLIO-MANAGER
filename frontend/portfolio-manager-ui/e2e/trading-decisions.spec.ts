@@ -362,12 +362,12 @@ test.describe('PM-009 Trading Decisions', () => {
     expect(cp).toBeDefined();
     cp!.decisionStatus = 'PERSONAL LEVEL REACHED';
     cp!.shortNextCondition = 'My sell price reached; review plan';
-    cp!.shortNextCondition = 'My sell price reached; review plan';
     cp!.personalCondition = {
       state: 'PERSONAL LEVEL REACHED',
       observedPrice: 137.05,
       quoteTimestampUtc: '2026-12-30T14:40:00Z',
       reason: 'My sell price condition was reached.',
+      displayLabel: 'ENTRY REACHED',
     };
     await page.route('**/api/trading-decisions', async (route) => {
       await route.fulfill({
@@ -379,7 +379,8 @@ test.describe('PM-009 Trading Decisions', () => {
     await page.reload();
     await page.getByTestId('manual-card').click();
     const row = page.locator('tr.decision-row').filter({ hasText: 'CP.TO' });
-    await expect(row).toContainText('PERSONAL LEVEL REACHED');
+    await expect(row).toContainText('ENTRY REACHED');
+    await expect(row).not.toContainText('TARGET REACHED');
     await expect(row).toContainText('My sell price reached; review plan');
     await row.getByRole('button', { name: 'Details' }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
@@ -387,6 +388,42 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(details).toContainText('not a technical confirmation or an authoritative BUY');
     await expect(details).not.toContainText('Manual plan is not an authoritative app recommendation');
     await expect(details).toContainText('advisory, not an authoritative app recommendation');
+  });
+
+  test('shows an unverified personal direction without a reached status', async ({ page }) => {
+    await expect.poll(() =>
+      tradingDecisionState.board.rows.filter((row) =>
+        row.category === 'Manual'
+        && row.technicalEvidenceState !== 'Unavailable'
+        && row.technicalEvidenceState !== 'Stale',
+      ).length,
+    ).toBe(4);
+    const cp = tradingDecisionState.board.rows.find((row) => row.symbol === 'CP.TO');
+    expect(cp).toBeDefined();
+    cp!.decisionStatus = 'DIRECTION UNVERIFIED';
+    cp!.shortNextCondition = 'Target direction unverified; review plan';
+    cp!.personalCondition = {
+      state: 'DIRECTION UNVERIFIED',
+      observedPrice: null,
+      quoteTimestampUtc: null,
+      reason: 'Target direction is not recorded; no crossing can be verified.',
+    };
+    await page.route('**/api/trading-decisions', async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(tradingDecisionState.board),
+      });
+    });
+
+    await page.reload();
+    await page.getByTestId('manual-card').click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'CP.TO' });
+    await expect(row).toContainText('DIRECTION UNVERIFIED');
+    await expect(row).toContainText('Target direction unverified');
+    await expect(row).not.toContainText('REACHED');
+    await row.getByRole('button', { name: 'Details' }).click();
+    await expect(page.locator('tr.detail-row.has-expanded-content'))
+      .toContainText('Target direction is not recorded');
   });
 
   test('shows Remove My Plan wording while preserving archive flow', async ({ page }) => {
@@ -445,7 +482,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(page.getByRole('listbox', { name: 'Plan template' })).toBeHidden();
     await dialog.getByLabel('Manual action').fill('MY EXACT CUSTOM WORDING');
     await expect(dialog.getByLabel('Manual action')).toHaveValue('MY EXACT CUSTOM WORDING');
-    await expect(dialog.getByLabel('Target')).toHaveValue('');
+    await expect(dialog.getByRole('spinbutton', { name: 'Target', exact: true })).toHaveValue('');
     await expect(dialog.getByLabel('Percentage')).toHaveValue('');
   });
 
@@ -480,11 +517,27 @@ test.describe('PM-009 Trading Decisions', () => {
     await dialog.getByLabel('Manual action').fill('WATCH THE RETEST');
     await dialog.getByLabel('Intent').click();
     await page.getByRole('option', { name: 'WATCH', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Intent' })).toBeHidden();
+    await dialog.getByLabel('Entry / personal level').fill('190');
+    await dialog.getByRole('combobox', { name: 'Entry monitoring condition' }).click({ force: true });
+    await page.getByRole('option', { name: 'At or below', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Entry monitoring condition' })).toBeHidden();
     await dialog.getByRole('button', { name: 'Save Plan' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('manual-card')).toContainText('5');
 
     await page.getByTestId('manual-card').click();
+    const aapl = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
+    await aapl.getByRole('button', { name: 'Edit My Plan' }).click();
+    await expect(dialog.getByLabel('Entry / personal level')).toHaveValue('190');
+    await expect(dialog.getByRole('combobox', { name: 'Entry monitoring condition' })).toContainText('At or below');
+    await dialog.getByLabel('Entry / personal level').fill('191');
+    await dialog.getByRole('combobox', { name: 'Entry monitoring condition' }).click({ force: true });
+    await page.getByRole('option', { name: 'At or above', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Entry monitoring condition' })).toBeHidden();
+    await dialog.getByRole('button', { name: 'Update Plan' }).click();
+    await expect(dialog).toBeHidden();
+
     const mda = page.locator('tr.decision-row').filter({ hasText: 'MDA.TO' });
     await mda.getByRole('button', { name: 'Edit My Plan' }).click();
     await dialog.getByLabel('Manual action').fill('TRIM 25% REVIEWED');
@@ -505,6 +558,11 @@ test.describe('PM-009 Trading Decisions', () => {
 
     await page.reload();
     await expect(page.getByTestId('manual-card')).toContainText('5');
+    await page.getByTestId('manual-card').click();
+    await page.locator('tr.decision-row').filter({ hasText: 'AAPL' })
+      .getByRole('button', { name: 'Edit My Plan' }).click();
+    await expect(dialog.getByLabel('Entry / personal level')).toHaveValue('191');
+    await expect(dialog.getByRole('combobox', { name: 'Entry monitoring condition' })).toContainText('At or above');
   });
 
   test('automatically discovers technical levels after a manual plan saves', async ({ page }) => {

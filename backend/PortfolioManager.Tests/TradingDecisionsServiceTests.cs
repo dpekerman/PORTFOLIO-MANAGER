@@ -425,6 +425,8 @@ public sealed class TradingDecisionsServiceTests
         var now = new DateTime(2026, 12, 28, 17, 15, 0, DateTimeKind.Utc);
         var state = new TradingDecisionMonitorState
         {
+            Symbol = "CABA",
+            Currency = "USD",
             LastObservedPrice = 100m,
             LastQuoteTimestampUtc = now.AddMinutes(-5),
         };
@@ -437,10 +439,42 @@ public sealed class TradingDecisionsServiceTests
         var row = original with
         {
             Symbol = "CABA",
-            Quote = original.Quote with { ProviderPriceAtUtc = newerSnapshotQuote },
+            PrimaryTechnicalLevel = null,
+            Levels = original.Levels with { Currency = "USD" },
+            Quote = original.Quote with { Currency = "USD", ProviderPriceAtUtc = newerSnapshotQuote },
         };
 
         Assert.True(TradingDecisionsService.IsCurrentMonitorQuote(state, row.Symbol, now, 10));
+        Assert.False(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
+    }
+
+    [Fact]
+    public async Task CurrentMonitorQuote_MustMatchListingAndCurrency()
+    {
+        var now = new DateTime(2026, 12, 29, 17, 15, 0, DateTimeKind.Utc);
+        await using var db = Db();
+        var original = (await Create(db).Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "BUY.TO");
+        var row = original with
+        {
+            Symbol = "CABA",
+            PrimaryTechnicalLevel = null,
+            Levels = original.Levels with { Currency = "USD" },
+            Quote = original.Quote with { Currency = "USD", ProviderPriceAtUtc = now.AddMinutes(-5) },
+        };
+        var state = new TradingDecisionMonitorState
+        {
+            Symbol = "CABA",
+            Currency = "USD",
+            LastObservedPrice = 100m,
+            LastQuoteTimestampUtc = now.AddMinutes(-2),
+        };
+
+        Assert.True(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
+        state.Currency = "CAD";
+        Assert.False(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
+        state.Currency = "USD";
+        state.Symbol = "OTHER";
         Assert.False(TradingDecisionsService.ShouldUseMonitoredQuote(row, state, now, 10));
     }
 
@@ -639,8 +673,8 @@ public sealed class TradingDecisionsServiceTests
 
         Assert.Equal("ManualPlan", row.TargetTechnicalLevel?.Source);
         Assert.Equal(99m, row.TargetTechnicalLevel?.AnchorPrice);
-        Assert.Equal("WAIT", row.DecisionStatus);
-        Assert.Equal("EXIT remains active", row.ShortNextCondition);
+        Assert.Equal("DIRECTION UNVERIFIED", row.DecisionStatus);
+        Assert.Equal("EXIT remains active; Target direction unverified; review plan", row.ShortNextCondition);
         Assert.Equal(14.15m, row.Details.SavedRisk.Single().PlannedStop);
         Assert.Equal(99m, row.ManualPlans!.Single().TargetPrice);
         Assert.Contains(row.TechnicalLevels!, level =>
@@ -701,6 +735,29 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("EXIT remains active", condition);
         Assert.Equal("WAIT", TradingDecisionLevelSelectionPolicy.InitialStatus(
             "Exit", false, false, "Current", null));
+    }
+
+    [Fact]
+    public void BuyTrigger_DoesNotReuseCapturedResistance()
+    {
+        var resistance = new TradingDecisionTechnicalLevelDto(
+            "alab-resistance", "ResistanceTarget", "CapturedThesis", "Resistance",
+            207.44m, 207.44m, 207.44m, "USD", "ALAB", "ListingComparable",
+            2m, 1m, null, null, true, null, "Current Decision Level",
+            "v1", new DateOnly(2026, 12, 29), DateTime.UtcNow, 1m, [], "Review resistance.");
+        var support = resistance with
+        {
+            LevelKey = "alab-support",
+            Kind = "Support",
+            Classification = "VerifiedStructural",
+            Label = "Support",
+            AnchorPrice = 195m,
+        };
+
+        Assert.Same(support, TradingDecisionLevelSelectionPolicy.SelectTrigger("Buy", [resistance, support], false));
+        Assert.Same(resistance, TradingDecisionLevelSelectionPolicy.SelectResistance([resistance, support]));
+        Assert.Null(TradingDecisionLevelSelectionPolicy.SelectTrigger("Buy", [resistance], false));
+        Assert.Null(TradingDecisionLevelSelectionPolicy.SelectTrigger("Manual", [resistance], false));
     }
 
     [Fact]
@@ -773,6 +830,7 @@ public sealed class TradingDecisionsServiceTests
         var plan = ManualPlan(91, "CNR.TO", "Non-Swing", "BUY", "BUY Starter Position") with
         {
             EntryPrice = 170m,
+            EntryDirection = TradingDecisionTriggerDirections.Down,
             TargetPrice = 190m,
         };
         harness.Plans.Items.Add(plan);
@@ -795,7 +853,7 @@ public sealed class TradingDecisionsServiceTests
             PriceBasis = "Listing",
             TriggerDirection = TradingDecisionTriggerDirections.Down,
             EvidenceSession = new DateOnly(2026, 12, 29),
-            PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+            PolicyVersion = TradingDecisionMonitorPolicy.PersonalPolicyVersion,
             EpisodeKey = "personal-cnr-episode",
             CurrentState = TradingDecisionMonitorStates.ZoneTouched,
             LastObservedPrice = 169.9m,
@@ -814,11 +872,12 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("My buy price reached; review plan", row.ShortNextCondition);
         Assert.Equal("No app recommendation", row.AppAction);
         Assert.NotNull(row.PersonalCondition);
+        Assert.Equal("ENTRY REACHED", row.PersonalCondition.DisplayLabel);
         Assert.Equal(170m, row.TargetTechnicalLevel?.AnchorPrice);
     }
 
     [Fact]
-    public async Task LegacyPersonalTargetReached_IsNotRelabeledAsExecutionEntry()
+    public async Task LegacyPersonalTargetReached_IsShownAsUnverified()
     {
         await using var db = Db();
         var harness = Create(db);
@@ -862,10 +921,140 @@ public sealed class TradingDecisionsServiceTests
         var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
             .Rows.Single(item => item.Symbol == plan.Symbol);
 
+        Assert.Equal("DIRECTION UNVERIFIED", row.DecisionStatus);
+        Assert.Equal("Target direction unverified; review plan", row.ShortNextCondition);
+        Assert.Equal("DIRECTION UNVERIFIED", row.PersonalCondition!.State);
+        Assert.Contains("Target direction is not recorded", row.PersonalCondition.Reason);
+    }
+
+    [Theory]
+    [InlineData("ALAB", "BUY", 190)]
+    [InlineData("ASTS", "BUY", 23)]
+    [InlineData("CAT", "ADD", 542)]
+    [InlineData("CNR.TO", "BUY", 170)]
+    [InlineData("CP.TO", "SELL", 137)]
+    public async Task LegacyTargetOnlyPlans_DoNotClaimAReachedCondition(
+        string symbol, string intent, decimal price)
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(94, symbol, "Non-Swing", intent, "Review") with
+        {
+            EntryPrice = null,
+            TargetPrice = price,
+        };
+        harness.Plans.Items.Add(plan);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = $"legacy-{symbol}",
+            UserId = UserId,
+            Symbol = symbol,
+            SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+            LevelKey = $"manual:{plan.Id}:PersonalTarget",
+            LevelKind = "PersonalTarget",
+            AnchorPrice = price,
+            PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+            CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+            UpdatedAtUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == symbol);
+
+        Assert.Equal("DIRECTION UNVERIFIED", row.DecisionStatus);
+        Assert.NotEqual("PERSONAL LEVEL REACHED", row.DecisionStatus);
+        Assert.Equal("DIRECTION UNVERIFIED", row.PersonalCondition?.State);
+        Assert.Equal(price, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal(price, row.ManualPlans!.Single().TargetPrice);
+    }
+
+    [Theory]
+    [InlineData("PersonalEntry", "ENTRY REACHED", "My buy price reached")]
+    [InlineData("PersonalTarget", "TARGET REACHED", "Saved personal target reached")]
+    [InlineData("PersonalInvalidation", "STOP REACHED", "Personal stop condition reached")]
+    public async Task VerifiedPersonalCondition_UsesItsOwnLevelWording(
+        string kind, string label, string nextCondition)
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(95, "PMX", "Swing", "BUY", "Review") with
+        {
+            EntryPrice = kind == "PersonalEntry" ? 190m : null,
+            EntryDirection = kind == "PersonalEntry" ? TradingDecisionTriggerDirections.Down : null,
+            TargetPrice = kind == "PersonalTarget" ? 190m : null,
+            TargetDirection = kind == "PersonalTarget" ? TradingDecisionTriggerDirections.Up : null,
+            StopPrice = kind == "PersonalInvalidation" ? 190m : null,
+            StopDirection = kind == "PersonalInvalidation" ? TradingDecisionTriggerDirections.Down : null,
+        };
+        harness.Plans.Items.Add(plan);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = $"verified-{kind}",
+            UserId = UserId,
+            Symbol = plan.Symbol,
+            Currency = plan.Currency,
+            SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+            LevelKey = $"manual:{plan.Id}:{kind}",
+            LevelKind = kind,
+            AnchorPrice = 190m,
+            TriggerDirection = kind == "PersonalTarget" ? TradingDecisionTriggerDirections.Up
+                : TradingDecisionTriggerDirections.Down,
+            PolicyVersion = TradingDecisionMonitorPolicy.PersonalPolicyVersion,
+            CurrentState = TradingDecisionMonitorStates.ZoneTouched,
+            ManualIntent = plan.Intent,
+            LastObservedPrice = 189m,
+            LastQuoteTimestampUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
         Assert.Equal("PERSONAL LEVEL REACHED", row.DecisionStatus);
-        Assert.Equal("Saved personal target reached; review plan", row.ShortNextCondition);
-        Assert.Contains("Saved personal target condition", row.PersonalCondition!.Reason);
-        Assert.DoesNotContain("buy price", row.PersonalCondition.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(label, row.PersonalCondition?.DisplayLabel);
+        Assert.Contains(nextCondition, row.ShortNextCondition);
+    }
+
+    [Fact]
+    public async Task InitialSatisfiedStop_IsDisplayedWithoutClaimingANewCrossing()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var plan = ManualPlan(96, "STOP", "Swing", "PROTECT", "Protect") with
+        {
+            StopPrice = 19m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+        };
+        harness.Plans.Items.Add(plan);
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "initial-stop",
+            UserId = UserId,
+            Symbol = plan.Symbol,
+            Currency = plan.Currency,
+            SourceType = TradingDecisionMonitorSourceTypes.ManualPlan,
+            LevelKey = $"manual:{plan.Id}:PersonalInvalidation",
+            LevelKind = "PersonalInvalidation",
+            AnchorPrice = 19m,
+            TriggerDirection = TradingDecisionTriggerDirections.Down,
+            PolicyVersion = TradingDecisionMonitorPolicy.PersonalPolicyVersion,
+            CurrentState = TradingDecisionMonitorStates.ConditionSatisfied,
+            LastObservedPrice = 18.9m,
+            LastQuoteTimestampUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow,
+            ManualIntent = plan.Intent,
+        });
+        await db.SaveChangesAsync();
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
+        Assert.Equal("PERSONAL CONDITION SATISFIED", row.DecisionStatus);
+        Assert.Equal("STOP ALREADY SATISFIED", row.PersonalCondition?.DisplayLabel);
+        Assert.Contains("no new crossing", row.ShortNextCondition, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("initial valid observation", row.PersonalCondition?.Reason);
     }
 
     [Fact]
@@ -876,6 +1065,7 @@ public sealed class TradingDecisionsServiceTests
         var plan = ManualPlan(93, "AVGO", "Swing", "ADD", "ADD on Pullback") with
         {
             EntryPrice = 390m,
+            EntryDirection = TradingDecisionTriggerDirections.Down,
             Currency = "USD",
             LastQuotePrice = 397.86m,
             LastQuoteCurrency = "USD",
@@ -936,7 +1126,7 @@ public sealed class TradingDecisionsServiceTests
                 PriceBasis = "Listing",
                 TriggerDirection = TradingDecisionTriggerDirections.Down,
                 EvidenceSession = new DateOnly(2026, 12, 30),
-                PolicyVersion = TradingDecisionMonitorPolicy.PolicyVersion,
+                PolicyVersion = TradingDecisionMonitorPolicy.PersonalPolicyVersion,
                 EpisodeKey = "personal-avgo-episode",
                 CurrentState = TradingDecisionMonitorStates.ZoneTouched,
                 LastObservedPrice = 389.9m,

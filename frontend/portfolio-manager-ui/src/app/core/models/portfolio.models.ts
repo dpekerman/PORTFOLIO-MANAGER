@@ -2281,6 +2281,7 @@ export interface TradingDecisionTechnicalLevel {
   quality: number | null;
   reasonCodes: string[];
   nextCondition: string | null;
+  triggerDirection?: TradingDecisionLevelDirection | null;
 }
 
 export interface TradingDecisionSavedRisk {
@@ -2317,10 +2318,11 @@ export interface TradingDecisionIntradayConfirmation {
 }
 
 export interface TradingDecisionPersonalCondition {
-  state: 'PERSONAL LEVEL REACHED';
+  state: 'PERSONAL LEVEL REACHED' | 'PERSONAL CONDITION SATISFIED' | 'DIRECTION UNVERIFIED';
   observedPrice: number | null;
   quoteTimestampUtc: string | null;
   reason: string;
+  displayLabel?: string | null;
 }
 
 export interface TradingDecisionRow {
@@ -2373,10 +2375,12 @@ export interface TradingDecisionRow {
     | 'SUPPORT HELD'
     | 'BREAKOUT HELD'
     | 'PERSONAL LEVEL REACHED'
+    | 'PERSONAL CONDITION SATISFIED'
     | 'CONDITION FAILED'
     | 'CONFIRMED'
     | 'REVALIDATE'
     | 'DATA ISSUE'
+    | 'DIRECTION UNVERIFIED'
     | 'MANUAL';
   shortNextCondition?: string | null;
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
@@ -2385,6 +2389,7 @@ export interface TradingDecisionRow {
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';
 export type TradingDecisionPlanIntent = 'BUY' | 'ADD' | 'SELL' | 'TRIM' | 'PROTECT' | 'WATCH';
+export type TradingDecisionLevelDirection = 'Up' | 'Down';
 
 export interface TradingDecisionPlan {
   id: number;
@@ -2394,8 +2399,11 @@ export interface TradingDecisionPlan {
   intent: TradingDecisionPlanIntent;
   manualAction: string;
   entryPrice: number | null;
+  entryDirection: TradingDecisionLevelDirection | null;
   targetPrice: number | null;
+  targetDirection: TradingDecisionLevelDirection | null;
   stopPrice: number | null;
+  stopDirection: TradingDecisionLevelDirection | null;
   currency: 'CAD' | 'USD';
   percentage: number | null;
   quantity: number | null;
@@ -2432,8 +2440,11 @@ export interface CreateTradingDecisionPlanRequest {
   intent: TradingDecisionPlanIntent;
   manualAction: string;
   entryPrice: number | null;
+  entryDirection: TradingDecisionLevelDirection | null;
   targetPrice: number | null;
+  targetDirection: TradingDecisionLevelDirection | null;
   stopPrice: number | null;
+  stopDirection: TradingDecisionLevelDirection | null;
   currency: 'CAD' | 'USD' | null;
   percentage: number | null;
   quantity: number | null;

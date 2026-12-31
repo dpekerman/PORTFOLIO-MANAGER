@@ -13,7 +13,7 @@ public sealed class TradingDecisionMonitorServiceTests
     public async Task MonitoringTargets_IgnoreTheUiVisibilityResponse()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
+        var plan = Plan("TRIM", illustrative: false) with { TargetDirection = null };
         var decisions = new FakeDecisions(
             new TradingDecisionsResponse(
                 new TradingDecisionSummaryDto(0, 0, 1, 0, 0),
@@ -111,49 +111,47 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
-    public async Task PersonalPlanIdentity_RemainsOnLegacyKeyAcrossPhase7Upgrade()
+    public async Task PersonalPlanWithoutDirection_IsNotGivenAnInferredMonitorIdentity()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
+        var plan = Plan("TRIM", illustrative: false) with { TargetDirection = null };
         var level = PersonalTarget(plan);
         var service = Service(db, new FakeDecisions(Board(plan, level)), new FakeOutbox());
         var target = Assert.Single(await service.GetTargetsAsync("owner", default));
 
         await service.RunIntradayAsync("owner", Quote(48m), default);
 
-        var state = Assert.Single(db.TradingDecisionMonitorStates);
-        Assert.Equal(LegacyMonitorKey(target), state.MonitorKey);
-        Assert.Equal(target.PolicyVersion, state.PolicyVersion);
+        Assert.Equal(TradingDecisionMonitorPolicy.PersonalPolicyVersion, target.PolicyVersion);
+        Assert.Empty(db.TradingDecisionMonitorStates);
     }
 
     [Fact]
-    public async Task ManualIllustrativeTarget_PersistsOneReviewAndDoesNotDuplicate()
+    public async Task AmbiguousIllustrativeTarget_DoesNotProduceEventsOnRefresh()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: true);
+        var plan = Plan("TRIM", illustrative: true) with { TargetDirection = null };
         var decisions = new FakeDecisions(Board(plan, PersonalTarget(plan)));
         var outbox = new FakeOutbox();
         var service = Service(db, decisions, outbox);
         var quote = Quote(48m);
 
         var first = await service.RunIntradayAsync("owner", quote, default);
-        var second = await service.RunIntradayAsync("owner", quote, default);
+        var restarted = Service(db, decisions, outbox);
+        var second = await restarted.RunIntradayAsync("owner", quote, default);
 
-        Assert.Equal(1, first.EventsCreated);
+        Assert.Equal(0, first.EventsCreated);
         Assert.Equal(0, second.EventsCreated);
-        var monitorEvent = Assert.Single(db.TradingDecisionMonitorEvents);
-        Assert.Equal(TradingDecisionMonitorEventTypes.ManualPlanReview, monitorEvent.EventType);
-        Assert.Equal("TRIM ON STRENGTH", monitorEvent.ManualAction);
-        Assert.True(monitorEvent.IsIllustrative);
-        Assert.Single(db.TradingDecisionMonitorStates);
-        Assert.Single(outbox.Events);
+        Assert.Equal(1, first.AmbiguousDirections);
+        Assert.Empty(db.TradingDecisionMonitorEvents);
+        Assert.Empty(db.TradingDecisionMonitorStates);
+        Assert.Empty(outbox.Events);
     }
 
     [Fact]
     public async Task AmbiguousWatchLevel_IsSuppressedWithExplicitReason()
     {
         await using var db = Db();
-        var plan = Plan("WATCH", illustrative: false);
+        var plan = Plan("WATCH", illustrative: false) with { TargetDirection = null };
         var service = Service(db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox());
 
         var result = await service.RunIntradayAsync("owner", Quote(48m), default);
@@ -165,12 +163,52 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
+    public async Task QuoteValidation_IsNotReusedAcrossDifferentLevelCurrencies()
+    {
+        await using var db = Db();
+        var cad = TechnicalLevel("Support", 50m);
+        var usd = cad with { LevelKey = "usd-support", Currency = "USD" };
+        var board = Board(null, cad, "Buy", "BUY / START");
+        board = board with { Rows = [board.Rows.Single() with { TechnicalLevels = [cad, usd] }] };
+        var validator = new CurrencyValidator();
+        var service = Service(db, new FakeDecisions(board), new FakeOutbox(), validator: validator);
+
+        var result = await service.RunIntradayAsync("owner", Quote(50m), default);
+
+        Assert.Equal(2, validator.Calls);
+        Assert.Contains(result.Warnings, warning => warning.Contains("currency mismatch"));
+        Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Single(db.TradingDecisionMonitorEvents);
+    }
+
+    [Fact]
+    public async Task AmbiguousPersonalLevel_DoesNotBlockIndependentTechnicalMonitoring()
+    {
+        await using var db = Db();
+        var plan = Plan("BUY", illustrative: false) with { TargetDirection = null };
+        var support = TechnicalLevel("Support", 50m);
+        var board = Board(plan, support, "Buy", "BUY / START");
+        board = board with
+        {
+            Rows = [board.Rows.Single() with { TechnicalLevels = [support, PersonalTarget(plan)] }],
+        };
+        var service = Service(db, new FakeDecisions(board), new FakeOutbox());
+
+        var result = await service.RunIntradayAsync("owner", Quote(50m), default);
+
+        Assert.Equal(1, result.AmbiguousDirections);
+        var monitorEvent = Assert.Single(db.TradingDecisionMonitorEvents);
+        Assert.Equal(TradingDecisionMonitorSourceTypes.Technical, monitorEvent.SourceType);
+        Assert.Equal("BUY / START", monitorEvent.ApplicationFinalAction);
+    }
+
+    [Fact]
     public async Task ClosedSessionExclusions_DoNotDegradeAnOtherwiseHealthyRun()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
+        var plan = Plan("TRIM", illustrative: false) with { TargetDirection = null };
         var service = Service(
-            db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox(),
+            db, new FakeDecisions(Board(plan, TechnicalLevel("Support", 50m))), new FakeOutbox(),
             validator: new ClosedSessionValidator(),
             clock: new FixedClock(new DateTimeOffset(2026, 12, 28, 15, 0, 0, TimeSpan.Zero)));
 
@@ -195,8 +233,9 @@ public sealed class TradingDecisionMonitorServiceTests
             AnalysisMarket = "US",
             AnalysisCurrency = "USD",
         };
+        var level = TechnicalLevel("Support", 50m) with { Currency = "USD", SecuritySymbol = "CABA" };
         var service = Service(
-            db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox(),
+            db, new FakeDecisions(Board(plan, level)), new FakeOutbox(),
             validator: new ClosedSessionValidator(),
             clock: new FixedClock(new DateTimeOffset(2026, 12, 28, 15, 0, 0, TimeSpan.Zero)));
 
@@ -220,10 +259,10 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
-    public async Task SameDayManualLevelChange_CreatesANewMonitorIdentity()
+    public async Task SameDayAmbiguousManualLevelChange_DoesNotGenerateEvents()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
+        var plan = Plan("TRIM", illustrative: false) with { TargetDirection = null };
         var decisions = new FakeDecisions(Board(plan, PersonalTarget(plan)));
         var service = Service(db, decisions, new FakeOutbox());
         await service.RunIntradayAsync("owner", Quote(46m), default);
@@ -232,7 +271,59 @@ public sealed class TradingDecisionMonitorServiceTests
 
         await service.RunIntradayAsync("owner", Quote(46m), default);
 
+        Assert.Empty(db.TradingDecisionMonitorStates);
+        Assert.Empty(db.TradingDecisionMonitorEvents);
+    }
+
+    [Fact]
+    public async Task InitialSatisfiedPersonalCondition_PersistsWithoutEvent_ThenCrossesAfterRearm()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false);
+        var decisions = new FakeDecisions(Board(plan, PersonalTarget(plan)));
+        var service = Service(db, decisions, new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        var initial = await service.RunIntradayAsync("owner", Quote(48m, first), default);
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal(0, initial.EventsCreated);
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied, state.CurrentState);
+
+        var restarted = Service(db, decisions, new FakeOutbox());
+        await restarted.RunIntradayAsync("owner", Quote(47m, first.AddMinutes(5)), default);
+        var crossing = await restarted.RunIntradayAsync("owner", Quote(48.1m, first.AddMinutes(10)), default);
+
+        Assert.Equal(1, crossing.EventsCreated);
+        Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, state.CurrentState);
+    }
+
+    [Fact]
+    public async Task PriceOrDirectionChange_CreatesANewMonitorIdentity()
+    {
+        await using var db = Db();
+        var plan = Plan("TRIM", illustrative: false);
+        var decisions = new FakeDecisions(Board(plan, PersonalTarget(plan)));
+        var service = Service(db, decisions, new FakeOutbox());
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+
+        await service.RunIntradayAsync("owner", Quote(47m, first), default);
+        await service.RunIntradayAsync("owner", Quote(48m, first.AddMinutes(5)), default);
+        var changed = plan with { TargetDirection = TradingDecisionTriggerDirections.Down };
+        decisions.Response = Board(changed, PersonalTarget(changed));
+        await service.RunIntradayAsync("owner", Quote(49m, first.AddMinutes(10)), default);
+
         Assert.Equal(2, await db.TradingDecisionMonitorStates.CountAsync());
+        var states = db.TradingDecisionMonitorStates.OrderBy(s => s.Id).ToArray();
+        Assert.NotEqual(states[0].MonitorKey, states[1].MonitorKey);
+        Assert.Equal(TradingDecisionTriggerDirections.Up, states[0].TriggerDirection);
+        Assert.Equal(TradingDecisionTriggerDirections.Down, states[1].TriggerDirection);
+
+        var changedPrice = changed with { TargetPrice = 50m };
+        decisions.Response = Board(changedPrice, PersonalTarget(changedPrice));
+        await service.RunIntradayAsync("owner", Quote(51m, first.AddMinutes(15)), default);
+
+        Assert.Equal(3, await db.TradingDecisionMonitorStates.CountAsync());
+        Assert.Contains(db.TradingDecisionMonitorStates, state => state.AnchorPrice == 50m);
     }
 
     [Fact]
@@ -583,9 +674,8 @@ public sealed class TradingDecisionMonitorServiceTests
     public async Task DeliveryFailure_DoesNotRollBackMonitoringStateOrEvent()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
         var outbox = new FakeOutbox { ThrowOnDispatch = true };
-        var service = Service(db, new FakeDecisions(Board(plan, PersonalTarget(plan))), outbox,
+        var service = Service(db, new FakeDecisions(Board(null, TechnicalLevel("Support", 50m))), outbox,
             new TradingDecisionMonitorOptions
             {
                 Enabled = true,
@@ -606,9 +696,8 @@ public sealed class TradingDecisionMonitorServiceTests
     public async Task PrecedenceFailure_DoesNotRollBackMonitoringStateOrEvent()
     {
         await using var db = Db();
-        var plan = Plan("TRIM", illustrative: false);
         var outbox = new FakeOutbox { ThrowOnQueue = true };
-        var service = Service(db, new FakeDecisions(Board(plan, PersonalTarget(plan))), outbox);
+        var service = Service(db, new FakeDecisions(Board(null, TechnicalLevel("Support", 50m))), outbox);
 
         var result = await service.RunIntradayAsync("owner", Quote(48m), default);
 
@@ -678,13 +767,17 @@ public sealed class TradingDecisionMonitorServiceTests
             NullLogger<TradingDecisionMonitorService>.Instance);
 
     private static TradingDecisionPlanDto Plan(string intent, bool illustrative) =>
-        new(
+        new TradingDecisionPlanDto(
             1, "PMX.TO", "PMX Company", "Swing", intent, intent == "WATCH" ? "WATCH TARGET" : "TRIM ON STRENGTH",
             null, 48m, null, "CAD", null, null, "Review at target", "Manual notes", illustrative, true,
             null, null, "PMX.TO", "TSX", "CAD", "Verified", null, 47m, 0.5m, "CAD", "REGULAR",
             new DateTime(2026, 12, 29, 14, 0, 0, DateTimeKind.Utc),
             new DateTime(2026, 12, 29, 14, 0, 0, DateTimeKind.Utc),
-            new DateTime(2026, 12, 20), new DateTime(2026, 12, 24), null, null, "AQ==");
+            new DateTime(2026, 12, 20), new DateTime(2026, 12, 24), null, null, "AQ==")
+        with
+        {
+            TargetDirection = TradingDecisionTriggerDirections.Up,
+        };
 
     private static TradingDecisionsResponse Board(
         TradingDecisionPlanDto? plan, TradingDecisionTechnicalLevelDto? level,
@@ -716,7 +809,7 @@ public sealed class TradingDecisionMonitorServiceTests
             "My target level", plan.TargetPrice, plan.TargetPrice, plan.TargetPrice,
             plan.Currency, plan.Symbol, "Listing", -1m, -2m, null, null, true, null,
             "ManualPlan", null, null, plan.UpdatedAtUtc, null, [],
-            plan.NextCondition ?? "User-entered level.");
+            plan.NextCondition ?? "User-entered level.", plan.TargetDirection);
 
     private static Dictionary<string, StockQuote> Quote(decimal price) =>
         Quote(price, new DateTime(2026, 12, 29, 14, 59, 0, DateTimeKind.Utc));
@@ -742,29 +835,6 @@ public sealed class TradingDecisionMonitorServiceTests
             0m, 0m, 0m, 1m, true, null, "PM-009 technical evidence",
             "pm009-technical-levels-v1", evidenceSession ?? new DateOnly(2026, 12, 24),
             DateTime.UtcNow, 1m, [], "Monitor verified technical levels.");
-
-    private static string LegacyMonitorKey(TradingDecisionMonitorTarget target)
-    {
-        var identity = string.Join(
-            '|',
-            target.UserId,
-            target.Symbol.ToUpperInvariant(),
-            target.SourceType,
-            target.LevelKey,
-            target.EvidenceSession,
-            target.PolicyVersion,
-            target.Currency,
-            target.LowerPrice.ToString(
-                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            target.UpperPrice.ToString(
-                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            target.AnchorPrice.ToString(
-                "0.0000", System.Globalization.CultureInfo.InvariantCulture),
-            TradingDecisionMonitorPolicy.ResolveDirection(target) ?? "Unresolved");
-        return Convert.ToHexString(
-            System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
-    }
 
     private static TradingDecisionMonitorState State() => new()
     {
@@ -876,6 +946,22 @@ public sealed class TradingDecisionMonitorServiceTests
             Task.FromResult(new TradingDecisionQuoteValidation(
                 false, "ClosedSession: provider market state is CLOSED.", 0m,
                 target.Currency, default, 0));
+    }
+
+    private sealed class CurrencyValidator : ITradingDecisionIntradayQuoteValidator
+    {
+        public int Calls { get; private set; }
+
+        public Task<TradingDecisionQuoteValidation> ValidateAsync(
+            TradingDecisionMonitorTarget target, StockQuote? quote, DateTime nowUtc,
+            CancellationToken ct)
+        {
+            Calls++;
+            var matches = target.Currency == quote!.Currency;
+            return Task.FromResult(new TradingDecisionQuoteValidation(
+                matches, matches ? null : "currency mismatch", quote.CurrentPrice,
+                target.Currency, DateTimeOffset.FromUnixTimeSeconds(quote.SourcePriceTimestamp!.Value).UtcDateTime, 60));
+        }
     }
 
     private sealed class FakeOutbox : ITradingDecisionNotificationOutbox

@@ -5,6 +5,7 @@ namespace PortfolioManager.Api.Services;
 public static class TradingDecisionMonitorPolicy
 {
     public const string PolicyVersion = "pm009-monitor-v2";
+    public const string PersonalPolicyVersion = "pm009-personal-v3";
     public const int RequiredConfirmationObservations = 3;
     public const int RequiredConfirmationElapsedMinutes = 10;
     public static readonly TimeSpan ExpectedObservationInterval = TimeSpan.FromMinutes(5);
@@ -13,7 +14,9 @@ public static class TradingDecisionMonitorPolicy
     public static string? ResolveDirection(TradingDecisionMonitorTarget target)
     {
         if (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan)
-            return ResolveManualDirection(target.ManualIntent, target.LevelKind);
+            return target.TriggerDirection is TradingDecisionTriggerDirections.Up or TradingDecisionTriggerDirections.Down
+                ? target.TriggerDirection
+                : null;
 
         return target.LevelKind switch
         {
@@ -47,7 +50,7 @@ public static class TradingDecisionMonitorPolicy
 
         var technicalConfirmation = IsTechnicalConfirmationEligible(target);
         var providerAt = providerTimestampUtc;
-        if (technicalConfirmation
+        if ((technicalConfirmation || target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan)
             && state?.LastQuoteTimestampUtc is { } lastQuote
             && providerAt is { } currentQuote
             && currentQuote <= lastQuote)
@@ -70,7 +73,10 @@ public static class TradingDecisionMonitorPolicy
                 true, ResetConfirmation: true);
         }
 
-        if (IsTriggeredState(previous) && IsRearmed(direction, currentPrice, trigger, rearm))
+        if (IsTriggeredState(previous)
+            && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                ? IsOutsidePersonalCondition(direction, currentPrice, trigger)
+                : IsRearmed(direction, currentPrice, trigger, rearm)))
             return new(previous, TradingDecisionMonitorStates.Wait, null, null,
                 "Rearmed after a valid move away from the level.", false, true,
                 ResetConfirmation: true);
@@ -132,13 +138,29 @@ public static class TradingDecisionMonitorPolicy
         var crossedWithBuffer = IsBeyond(direction, currentPrice, trigger, confirm);
         var requiresObservedBreakout = technicalConfirmation
             && direction == TradingDecisionTriggerDirections.Up;
+        var requiresObservedPersonalCrossing = target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan;
+        if (requiresObservedPersonalCrossing && touched && !IsTriggeredState(previous)
+            && (state?.LastObservedPrice is null || state.LastQuoteTimestampUtc is null))
+            return new(previous, TradingDecisionMonitorStates.ConditionSatisfied, null, null,
+                "The initial observation already satisfies the condition; no crossing was observed.",
+                false);
+
         var shouldTrigger = touched
             && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
                 || target.LevelKind is not "BreakoutReclaim"
                 || crossedWithBuffer)
             && (!requiresObservedBreakout
                 || (state?.LastObservedPrice is { } observedBefore
-                    && observedBefore < trigger + confirm));
+                    && observedBefore < trigger + confirm))
+            && (!requiresObservedPersonalCrossing
+                || (state?.LastObservedPrice is { } previousPrice
+                    && state.LastQuoteTimestampUtc is { } previousAt
+                    && providerAt is { } observedAt
+                    && observedAt > previousAt
+                    && observedAt - previousAt <= MaximumObservationGap
+                    && (direction == TradingDecisionTriggerDirections.Up
+                        ? previousPrice < trigger
+                        : previousPrice > trigger)));
 
         if (shouldTrigger && !IsTriggeredState(previous))
         {
@@ -153,31 +175,27 @@ public static class TradingDecisionMonitorPolicy
                         || state?.LastObservedPrice is not null));
         }
 
+        if (requiresObservedPersonalCrossing
+            && !IsTriggeredState(previous)
+            && state?.LastObservedPrice is { } priorPersonalPrice
+            && IsMovingToward(direction, priorPersonalPrice, currentPrice, trigger))
+            return new(previous, TradingDecisionMonitorStates.Approaching, null, null,
+                    "Price moved toward the confirmed personal condition without reaching it.",
+                    false);
+
+        if (requiresObservedPersonalCrossing
+            && previous == TradingDecisionMonitorStates.Approaching
+            && !touched)
+            return new(previous, TradingDecisionMonitorStates.Wait, null, null,
+                    "Price moved away from the personal condition approach.",
+                    false);
+
         var approaching = IsApproaching(direction, currentPrice, trigger, approach);
         if (!IsTriggeredState(previous) && approaching && previous != TradingDecisionMonitorStates.Approaching)
             return new(previous, TradingDecisionMonitorStates.Approaching, null, null,
                 "Price entered the configured approach window.", false);
 
         return new(previous, previous, null, null, "No monitoring transition.", false);
-    }
-
-    private static string? ResolveManualDirection(string? intent, string levelKind)
-    {
-        if (levelKind == "PersonalInvalidation" && intent != TradingDecisionPlanIntents.Watch)
-            return TradingDecisionTriggerDirections.Down;
-
-        return (intent, levelKind) switch
-        {
-            (TradingDecisionPlanIntents.Buy, "PersonalEntry") => TradingDecisionTriggerDirections.Down,
-            (TradingDecisionPlanIntents.Add, "PersonalEntry") => TradingDecisionTriggerDirections.Down,
-            (TradingDecisionPlanIntents.Sell, "PersonalEntry") => TradingDecisionTriggerDirections.Up,
-            (TradingDecisionPlanIntents.Trim, "PersonalEntry") => TradingDecisionTriggerDirections.Up,
-            (TradingDecisionPlanIntents.Buy, "PersonalTarget") => TradingDecisionTriggerDirections.Up,
-            (TradingDecisionPlanIntents.Add, "PersonalTarget") => TradingDecisionTriggerDirections.Up,
-            (TradingDecisionPlanIntents.Sell, "PersonalTarget") => TradingDecisionTriggerDirections.Up,
-            (TradingDecisionPlanIntents.Trim, "PersonalTarget") => TradingDecisionTriggerDirections.Up,
-            _ => null,
-        };
     }
 
     private static (string State, string EventType, string Severity) TriggeredState(
@@ -198,6 +216,7 @@ public static class TradingDecisionMonitorPolicy
 
     private static bool IsTriggeredState(string state) =>
         state is TradingDecisionMonitorStates.ZoneTouched
+            or TradingDecisionMonitorStates.ConditionSatisfied
             or TradingDecisionMonitorStates.SupportTest
             or TradingDecisionMonitorStates.BreakoutTest
             or TradingDecisionMonitorStates.ConfirmationPending
@@ -262,6 +281,18 @@ public static class TradingDecisionMonitorPolicy
         direction == TradingDecisionTriggerDirections.Up
             ? current <= threshold - clearance
             : current >= threshold + clearance;
+
+    private static bool IsOutsidePersonalCondition(
+        string direction, decimal current, decimal threshold) =>
+        direction == TradingDecisionTriggerDirections.Up
+            ? current < threshold
+            : current > threshold;
+
+    private static bool IsMovingToward(
+        string direction, decimal previous, decimal current, decimal threshold) =>
+        direction == TradingDecisionTriggerDirections.Up
+            ? previous < threshold && current < threshold && current > previous
+            : previous > threshold && current > threshold && current < previous;
 
     private static string GapReason(string direction, decimal? previous, decimal current, decimal threshold)
     {
