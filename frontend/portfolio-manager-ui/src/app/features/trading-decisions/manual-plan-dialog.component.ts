@@ -23,6 +23,7 @@ import {
   TradingDecisionPlan,
   TradingDecisionPlanIntent,
   TradingDecisionPlanRole,
+  TradingDecisionLevelDirection,
   TradingDecisionRow,
   UpdateTradingDecisionPlanRequest,
 } from '../../core/models/portfolio.models';
@@ -48,8 +49,11 @@ interface ManualPlanFormValue {
   intent: TradingDecisionPlanIntent;
   manualAction: string;
   entryPrice: number | null;
+  entryDirection: TradingDecisionLevelDirection | null;
   targetPrice: number | null;
+  targetDirection: TradingDecisionLevelDirection | null;
   stopPrice: number | null;
+  stopDirection: TradingDecisionLevelDirection | null;
   currency: 'CAD' | 'USD';
   percentage: number | null;
   quantity: number | null;
@@ -91,6 +95,13 @@ export class ManualPlanDialogComponent {
   protected readonly manualForm = form(this.formModel);
   protected readonly roles: TradingDecisionPlanRole[] = ['Swing', 'Non-Swing'];
   protected readonly intents: TradingDecisionPlanIntent[] = ['BUY', 'ADD', 'SELL', 'TRIM', 'PROTECT', 'WATCH'];
+  protected readonly directions: readonly {
+    value: TradingDecisionLevelDirection;
+    label: string;
+  }[] = [
+    { value: 'Down', label: 'At or below' },
+    { value: 'Up', label: 'At or above' },
+  ];
   protected readonly template = signal('');
   protected readonly templates: readonly ManualPlanTemplate[] = [
     { label: 'BUY Starter Position', intent: 'BUY', action: 'BUY Starter Position' },
@@ -114,6 +125,9 @@ export class ManualPlanDialogComponent {
       this.positiveOrNull(value.entryPrice) &&
       this.positiveOrNull(value.targetPrice) &&
       this.positiveOrNull(value.stopPrice) &&
+      this.directionMatchesPrice(value.entryPrice, value.entryDirection) &&
+      this.directionMatchesPrice(value.targetPrice, value.targetDirection) &&
+      this.directionMatchesPrice(value.stopPrice, value.stopDirection) &&
       this.positiveOrNull(value.quantity) &&
       (value.percentage === null || (value.percentage > 0 && value.percentage <= 100))
       && (value.nextCondition?.length ?? 0) <= 500
@@ -167,8 +181,11 @@ export class ManualPlanDialogComponent {
       intent: value.intent,
       manualAction: value.manualAction.trim(),
       entryPrice: value.entryPrice,
+      entryDirection: value.entryPrice === null ? null : value.entryDirection,
       targetPrice: value.targetPrice,
+      targetDirection: value.targetPrice === null ? null : value.targetDirection,
       stopPrice: value.stopPrice,
+      stopDirection: value.stopPrice === null ? null : value.stopDirection,
       currency: value.currency,
       percentage: value.percentage,
       quantity: value.quantity,
@@ -250,6 +267,13 @@ export class ManualPlanDialogComponent {
     return value === null || value > 0;
   }
 
+  private directionMatchesPrice(
+    price: number | null,
+    direction: TradingDecisionLevelDirection | null,
+  ): boolean {
+    return price === null ? direction === null : direction === null || direction === 'Up' || direction === 'Down';
+  }
+
   private initialValue(): ManualPlanFormValue {
     const plan = this.data?.plan;
     const row = this.data?.row;
@@ -261,8 +285,11 @@ export class ManualPlanDialogComponent {
       intent: plan?.intent ?? (row?.direction === 'Buy' ? 'BUY' : 'WATCH'),
       manualAction: plan?.manualAction ?? '',
       entryPrice: plan?.entryPrice ?? null,
+      entryDirection: plan?.entryDirection ?? null,
       targetPrice: plan?.targetPrice ?? null,
+      targetDirection: plan?.targetDirection ?? null,
       stopPrice: plan?.stopPrice ?? null,
+      stopDirection: plan?.stopDirection ?? null,
       currency: plan?.currency ?? rowCurrency,
       percentage: plan?.percentage ?? null,
       quantity: plan?.quantity ?? null,

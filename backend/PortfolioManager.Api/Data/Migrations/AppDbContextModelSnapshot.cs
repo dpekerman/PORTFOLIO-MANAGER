@@ -3164,6 +3164,10 @@ namespace PortfolioManager.Api.Data.Migrations
                         .HasMaxLength(3)
                         .HasColumnType("nvarchar(3)");
 
+                    b.Property<string>("EntryDirection")
+                        .HasMaxLength(4)
+                        .HasColumnType("nvarchar(4)");
+
                     b.Property<decimal?>("EntryPrice")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
@@ -3249,6 +3253,10 @@ namespace PortfolioManager.Api.Data.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("StopDirection")
+                        .HasMaxLength(4)
+                        .HasColumnType("nvarchar(4)");
+
                     b.Property<decimal?>("StopPrice")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
@@ -3257,6 +3265,10 @@ namespace PortfolioManager.Api.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TargetDirection")
+                        .HasMaxLength(4)
+                        .HasColumnType("nvarchar(4)");
 
                     b.Property<decimal?>("TargetPrice")
                         .HasPrecision(18, 4)
@@ -3284,6 +3296,8 @@ namespace PortfolioManager.Api.Data.Migrations
 
                     b.ToTable("TradingDecisionPlans", t =>
                         {
+                            t.HasCheckConstraint("CK_TradingDecisionPlans_PersonalDirections", "([EntryDirection] IS NULL OR [EntryDirection] IN ('Up','Down')) AND ([TargetDirection] IS NULL OR [TargetDirection] IN ('Up','Down')) AND ([StopDirection] IS NULL OR [StopDirection] IN ('Up','Down')) AND ([EntryPrice] IS NOT NULL OR [EntryDirection] IS NULL) AND ([TargetPrice] IS NOT NULL OR [TargetDirection] IS NULL) AND ([StopPrice] IS NOT NULL OR [StopDirection] IS NULL)");
+
                             t.HasCheckConstraint("CK_TradingDecisionPlans_Prices", "([EntryPrice] IS NULL OR [EntryPrice] > 0) AND ([TargetPrice] IS NULL OR [TargetPrice] > 0) AND ([StopPrice] IS NULL OR [StopPrice] > 0)");
 
                             t.HasCheckConstraint("CK_TradingDecisionPlans_Sizing", "([Percentage] IS NULL OR ([Percentage] > 0 AND [Percentage] <= 100)) AND ([Quantity] IS NULL OR [Quantity] > 0)");

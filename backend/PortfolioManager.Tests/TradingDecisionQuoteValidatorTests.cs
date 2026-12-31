@@ -62,6 +62,23 @@ public sealed class TradingDecisionQuoteValidatorTests
         Assert.Contains("Stale", result.Reason);
     }
 
+    [Fact]
+    public async Task WrongListingOrCurrency_IsNotComparable()
+    {
+        await using var db = Db();
+        var service = Validator(db);
+        var now = new DateTime(2026, 12, 29, 17, 0, 0, DateTimeKind.Utc);
+        var target = Target("CABA", "USD");
+
+        var listing = await service.ValidateAsync(target, Quote("OTHER", "USD", 17, 0), now, default);
+        var currency = await service.ValidateAsync(target, Quote("CABA", "CAD", 17, 0), now, default);
+
+        Assert.False(listing.IsUsable);
+        Assert.False(currency.IsUsable);
+        Assert.Contains("Mismatch", listing.Reason);
+        Assert.Contains("Mismatch", currency.Reason);
+    }
+
     private static TradingDecisionIntradayQuoteValidator Validator(
         AppDbContext db, Dictionary<string, string?>? settings = null) =>
         new(

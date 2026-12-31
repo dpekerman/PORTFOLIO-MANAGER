@@ -427,8 +427,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(e => e.Intent).IsRequired().HasMaxLength(20);
             entity.Property(e => e.ManualAction).IsRequired().HasMaxLength(120);
             entity.Property(e => e.EntryPrice).HasPrecision(18, 4);
+            entity.Property(e => e.EntryDirection).HasMaxLength(4);
             entity.Property(e => e.TargetPrice).HasPrecision(18, 4);
+            entity.Property(e => e.TargetDirection).HasMaxLength(4);
             entity.Property(e => e.StopPrice).HasPrecision(18, 4);
+            entity.Property(e => e.StopDirection).HasMaxLength(4);
             entity.Property(e => e.Currency).IsRequired().HasMaxLength(3);
             entity.Property(e => e.Percentage).HasPrecision(9, 4);
             entity.Property(e => e.Quantity).HasPrecision(18, 4);
@@ -456,6 +459,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.ToTable(tb => tb.HasCheckConstraint(
                 "CK_TradingDecisionPlans_Sizing",
                 "([Percentage] IS NULL OR ([Percentage] > 0 AND [Percentage] <= 100)) AND ([Quantity] IS NULL OR [Quantity] > 0)"));
+            entity.ToTable(tb => tb.HasCheckConstraint(
+                "CK_TradingDecisionPlans_PersonalDirections",
+                "([EntryDirection] IS NULL OR [EntryDirection] IN ('Up','Down')) AND ([TargetDirection] IS NULL OR [TargetDirection] IN ('Up','Down')) AND ([StopDirection] IS NULL OR [StopDirection] IN ('Up','Down')) AND ([EntryPrice] IS NOT NULL OR [EntryDirection] IS NULL) AND ([TargetPrice] IS NOT NULL OR [TargetDirection] IS NULL) AND ([StopPrice] IS NOT NULL OR [StopDirection] IS NULL)"));
         });
 
         modelBuilder.Entity<TradingDecisionTechnicalSnapshot>(entity =>
