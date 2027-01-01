@@ -15,7 +15,7 @@ public sealed class PerformanceSummaryServiceTests
     [Fact]
     public async Task GetSummaryAsync_UsesFirstSnapshotOnOrAfterLedgerStart_WhenNoYearEndBaseline()
     {
-        var year = DateTime.UtcNow.Year;
+        var year = TradingCalendar.TorontoNow(DateTime.UtcNow).Year - 1;
         await using var db = CreateDb($"{year}-02-05");
         db.PortfolioValueHistories.AddRange(
             Row($"{year}-01-06", 805803.5387m),   // before the ledger: not comparable
@@ -33,12 +33,12 @@ public sealed class PerformanceSummaryServiceTests
     [Fact]
     public async Task GetSummaryAsync_UsesYearEndBaseline_WhenLedgerCoversIt()
     {
-        var year = DateTime.UtcNow.Year;
+        var year = TradingCalendar.TorontoNow(DateTime.UtcNow).Year;
         await using var db = CreateDb($"{year - 1}-12-01");
         db.PortfolioValueHistories.AddRange(
             Row($"{year - 1}-06-15", 500000m),
             Row($"{year - 1}-12-31", 700000m),
-            Row($"{year}-01-07", 811995.4929m));
+            Row($"{year}-01-01", 811995.4929m));
         await db.SaveChangesAsync();
 
         var result = await new PerformanceSummaryService(db, new FakeMarketData()).GetSummaryAsync("user");
@@ -51,7 +51,7 @@ public sealed class PerformanceSummaryServiceTests
     [Fact]
     public async Task GetSummaryAsync_ReturnsNull_WhenNoComparableBaselineExists()
     {
-        var year = DateTime.UtcNow.Year;
+        var year = TradingCalendar.TorontoNow(DateTime.UtcNow).Year;
         await using var db = CreateDb($"{year}-02-05");
         db.PortfolioValueHistories.AddRange(Row($"{year}-01-06", 805803.5387m), Row($"{year}-01-07", 811995.4929m));
         await db.SaveChangesAsync();

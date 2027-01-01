@@ -158,6 +158,32 @@
           >
         }
       </div>
+      @if (summary().quote!.historicalRange; as historical) {
+        <div class="range-row">
+          <span class="range-label">History:</span>
+          @if (historical.coverage !== 'Unavailable') {
+            <span>
+              {{ historicalPrice(historical.lowPrice) | currency: holdingCurrency() : 'symbol-narrow' : '1.2-2' }}
+              –
+              {{ historicalPrice(historical.highPrice) | currency: holdingCurrency() : 'symbol-narrow' : '1.2-2' }}
+              @if (historical.distanceFromHighPct !== null) {
+                <small>({{ historicalPercent(historical.distanceFromHighPct) | number: '1.1-1' }}% from high)</small>
+              }
+              @if (historical.distanceFromLowPct !== null) {
+                <small>({{ historicalPercent(historical.distanceFromLowPct) | number: '1.1-1' }}% from low)</small>
+              }
+              @if (historical.isNewHigh) { <small>· New provider-history high</small> }
+              @if (historical.isNewLow) { <small>· New provider-history low</small> }
+            </span>
+            <small>{{ historical.firstDate ?? '—' }} to {{ historical.lastDate ?? '—' }} · adjusted close</small>
+            @if (historical.coverage === 'PartialProviderHistory') {
+              <small class="muted">Partial history — {{ historical.limitation ?? 'not a verified all-time range' }}</small>
+            }
+          } @else {
+            <span class="muted">{{ historical.limitation ?? 'Historical high/low unavailable' }}</span>
+          }
+        </div>
+      }
       @if (rsi() !== null) {
         <div class="rsi-row">
           <span class="range-label">RSI (14):</span>

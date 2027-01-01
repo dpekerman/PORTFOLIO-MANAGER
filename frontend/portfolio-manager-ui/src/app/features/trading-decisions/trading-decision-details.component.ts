@@ -121,6 +121,7 @@ export class TradingDecisionDetailsComponent {
     return ({
       AppDecision: 'App Decision',
       CandidateAction: 'Candidate Action',
+      AppAdvisory: 'App Advisory',
       ManualPlan: 'Manual Plan',
     } as Record<string, string>)[value] ?? value;
   }

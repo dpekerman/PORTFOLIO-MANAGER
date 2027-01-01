@@ -296,6 +296,21 @@ describe('TradingDecisionsStore', () => {
     expect(api.get).toHaveBeenCalledTimes(2);
   });
 
+  it('recovers stale evidence for a manual plan merged into an advisory row', async () => {
+    api.get.mockReturnValue(of({
+      ...board,
+      rows: [{
+        ...row('advisory:HELD.TO', 'Watch', 'HELD.TO', 2),
+        actionProvenance: 'AppAdvisory',
+        hasManualPlan: true,
+        technicalEvidenceState: 'Unavailable',
+      }],
+    }));
+    createStore();
+
+    await vi.waitFor(() => expect(api.ensureTechnicalEvidence).toHaveBeenCalledWith('HELD.TO'));
+  });
+
   it('rechecks automatic technical evidence after a manual plan update', async () => {
     api.updateManualPlan.mockReturnValue(of({ id: 44, symbol: 'NEW.TO' } as never));
     const store = createStore();

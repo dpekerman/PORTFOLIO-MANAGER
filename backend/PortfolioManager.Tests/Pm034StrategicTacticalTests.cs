@@ -1,3 +1,4 @@
+using PortfolioManager.Api.Services;
 using PortfolioManager.Api.Services.FinalAction;
 using Xunit;
 
@@ -29,7 +30,8 @@ public sealed class Pm034StrategicTacticalTests
     public void S2_ExtendedProfitable_NoReversal_IsNotATrim()
     {
         var o = Run(FinalActionEngine.OverboughtCaution, "Constructive Extended", "Warning — Overbought Run", "Strategic", Evidence(gain: 25));
-        Assert.Equal(FinalActionEngine.OverboughtCaution, o.Decision.FinalAction);
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
+        Assert.Equal(DecisionBucket.None, DecisionEligibility.Classify(o.Decision.FinalAction, "Portfolio", 10m));
     }
 
     [Fact]
@@ -39,6 +41,58 @@ public sealed class Pm034StrategicTacticalTests
         Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
         Assert.Contains(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
         Assert.Equal(DecisionBucket.None, DecisionEligibility.Classify(o.Decision.FinalAction, "Portfolio", 10m));
+    }
+
+    [Fact]
+    public void VerifiedProviderHistoryHigh_CanSupportCoreProtectionReview()
+    {
+        var evidence = Evidence(gain: 15.7) with
+        {
+            HistoricalRange = new HistoricalPriceEvidence(
+                "FFH.TO", "CAD", "SplitDividendAdjustedDailyClose", "FullProviderListingHistory",
+                100m, Today, -0.5m, 50m, Today.AddDays(-100), 100m,
+                Today.AddDays(-1000), Today, 500, true, false),
+        };
+        var o = Run(
+            "Hold / Technical Caution", "Technical Caution", "Uptrend", "Core", evidence);
+
+        Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
+        Assert.Contains(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
+        Assert.Contains("provider-history high", o.Decision.FinalActionReason);
+    }
+
+    [Fact]
+    public void StaleProviderHistory_DoesNotBecomeAHighBasedProtectionReason()
+    {
+        var evidence = Evidence(gain: 15.7) with
+        {
+            HistoricalRange = new HistoricalPriceEvidence(
+                "FFH.TO", "CAD", "SplitDividendAdjustedDailyClose", "FullProviderListingHistory",
+                100m, Today.AddDays(-30), -0.5m, 50m, Today.AddDays(-100), 100m,
+                Today.AddDays(-1000), Today.AddDays(-30), 500, false, false),
+        };
+
+        var o = Run("Hold / Technical Caution", "Technical Caution", "Uptrend", "Core", evidence);
+
+        Assert.Equal("Hold / Technical Caution", o.Decision.FinalAction);
+    }
+
+    [Fact]
+    public void PartialProviderHistory_DoesNotBecomeAHighBasedProtectionReason()
+    {
+        var evidence = Evidence(gain: 15.7) with
+        {
+            HistoricalRange = new HistoricalPriceEvidence(
+                "FFH.TO", "CAD", "SplitDividendAdjustedDailyClose", "PartialProviderHistory",
+                100m, Today, -0.5m, 50m, Today.AddDays(-100), 100m,
+                Today.AddDays(-100), Today, 100, true, false,
+                "History starts after listing inception."),
+        };
+        var o = Run(
+            "Hold", "Confirmed Constructive", "Uptrend", "Core", evidence);
+
+        Assert.Equal("Hold", o.Decision.FinalAction);
+        Assert.DoesNotContain(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
     }
 
     [Fact]
@@ -93,9 +147,12 @@ public sealed class Pm034StrategicTacticalTests
     }
 
     [Fact]
-    public void OtherRoles_AreUnchanged()
+    public void Core_IsProtectionReview_WhileShortRolesRemainUnchanged()
     {
-        Assert.Equal("Hold / Monitor", Run("Trim / Review", "Constructive Extended", "Active Sell Trigger", "Core", Evidence(gain: 20)).Decision.FinalAction);
+        Assert.Equal("Profit Protection Watch",
+            Run("Trim / Review", "Constructive Extended", "Active Sell Trigger", "Core", Evidence(gain: 20)).Decision.FinalAction);
+        Assert.Equal("Trim / Review",
+            Run("Trim / Review", "Constructive Extended", "Active Sell Trigger", "Swing", Evidence(gain: 20)).Decision.FinalAction);
     }
 
     [Fact]

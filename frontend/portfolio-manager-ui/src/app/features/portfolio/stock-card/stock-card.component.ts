@@ -76,6 +76,14 @@ export class StockCardComponent {
     return currencyCodeForTradingSymbol(this.summary().item.symbol);
   }
 
+  protected historicalPrice(value: number | null | undefined): number | null {
+    return value == null ? null : this.demoMode.maskValue(value);
+  }
+
+  protected historicalPercent(value: number | null | undefined): number | null {
+    return value == null ? null : this.demoMode.maskPercent(value);
+  }
+
   toggleSelect(): void {
     this.state.toggleSelection(this.summary().item.id);
   }

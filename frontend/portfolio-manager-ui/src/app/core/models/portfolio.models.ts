@@ -99,6 +99,7 @@ export interface StockQuote {
   currency?: string | null;
   week52High: number;
   week52Low: number;
+  historicalRange?: HistoricalPriceEvidence | null;
   targetMeanPrice: number;
   // -- Fundamental data (Yahoo Finance v7 quote) --------------------------------
   trailingPE: number;
@@ -114,6 +115,25 @@ export interface StockQuote {
   dividendStatus?: 'Positive' | 'Zero' | 'Missing' | 'Stale' | 'Inconsistent' | null;
   dividendDateUtc?: string | null;
   dividendSource?: string | null;
+}
+
+export interface HistoricalPriceEvidence {
+  symbol: string;
+  currency: string;
+  basis: 'SplitDividendAdjustedDailyClose';
+  coverage: 'FullProviderListingHistory' | 'PartialProviderHistory' | 'Unavailable';
+  highPrice: number | null;
+  highDate: string | null;
+  distanceFromHighPct: number | null;
+  lowPrice: number | null;
+  lowDate: string | null;
+  distanceFromLowPct: number | null;
+  firstDate: string | null;
+  lastDate: string | null;
+  observationCount: number;
+  isNewHigh: boolean;
+  isNewLow: boolean;
+  limitation: string | null;
 }
 
 export interface PortfolioSummary {
@@ -1762,6 +1782,7 @@ export interface FinalActionResult {
   } | null;
   /** SingleCurrency | MixedCurrency | UnknownCurrency — whether allocation percentages are verifiable. */
   allocationStatus?: 'SingleCurrency' | 'CadConverted' | 'MixedCurrency' | 'UnknownCurrency' | 'UnverifiedPrices' | null;
+  historicalRange?: HistoricalPriceEvidence | null;
   /** Present on watchlist decisions: the structure / momentum / MA facts behind the entry status. */
   diagnostics?: {
     priceStructureState: string;
@@ -2385,6 +2406,7 @@ export interface TradingDecisionRow {
   shortNextCondition?: string | null;
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
   personalCondition?: TradingDecisionPersonalCondition | null;
+  historicalRange?: HistoricalPriceEvidence | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';

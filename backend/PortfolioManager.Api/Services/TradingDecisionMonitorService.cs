@@ -48,6 +48,8 @@ public sealed class TradingDecisionMonitorService(
             {
                 if (level.Classification == "VerifiedStructural")
                 {
+                    if (!row.TechnicalMonitoringEligible && !row.HasManualPlan)
+                        continue;
                     if (!level.IsDistanceComparable
                         || level.PriceBasis != "ListingComparable"
                         || level.Currency is null

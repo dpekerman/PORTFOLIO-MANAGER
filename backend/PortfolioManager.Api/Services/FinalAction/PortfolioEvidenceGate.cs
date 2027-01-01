@@ -1,4 +1,5 @@
 using System.Globalization;
+using PortfolioManager.Api.Services;
 
 namespace PortfolioManager.Api.Services.FinalAction;
 
@@ -59,7 +60,8 @@ public sealed record PortfolioEvidence(
     bool SectorKnown = true,
     StopRiskEvidence? Risk = null,
     /// <summary>Null means the valuation is treated as reliable (legacy callers).</summary>
-    ValuationCheck? Valuation = null)
+    ValuationCheck? Valuation = null,
+    HistoricalPriceEvidence? HistoricalRange = null)
 {
     /// <summary>Role of the lot an ADD would belong to; the reversal safeguard applies to Strategic lots only.</summary>
     public string? TargetRole { get; init; }
@@ -67,7 +69,7 @@ public sealed record PortfolioEvidence(
     /// <summary>The scan's reversal facts. Null means they were not available, so no confirmation can be claimed.</summary>
     public ReversalEvidence? Reversal { get; init; }
 
-    /// <summary>Minimum unrealized gain for a Strategic tactical profit-protection reading. Candidate default, not an approved universal limit.</summary>
+    /// <summary>Minimum unrealized gain for a long-term tactical profit-protection reading.</summary>
     public double TacticalMinGainPct { get; init; } = 10;
 
     /// <summary>The consolidated portfolio denominator must exist before any allocation percentage can be trusted.</summary>
@@ -161,23 +163,29 @@ public static class PortfolioEvidenceGate
         var reduced = ApplyReduction(adjusted, role, e);
         if (correctedFrom is not null)
             reduced = reduced with { OriginalAction = reduced.OriginalAction ?? correctedFrom, ReasonCodes = [.. reduced.ReasonCodes, GateReasons.LabelCorrectedForLoss] };
-        reduced = ApplyStrategicTactical(reduced, adjusted, role, e);
+        reduced = ApplyLongTermProtectionReview(reduced, adjusted, role, e);
         return ApplyStopRisk(reduced, adjusted, e);
     }
 
     /// <summary>
-    /// Strategic tactical profit protection. Overbought alone never reaches here. A profitable Strategic holding with post-entry
-    /// evidence becomes "Profit Protection Watch" on early deterioration, or "Consider Partial Trim" on a confirmed sell trigger.
+    /// Long-term tactical profit protection. Profit, overextension and historical-high proximity never independently sell.
+    /// A profitable long-term holding receives an advisory protection state; only Strategic's existing confirmed sell path
+    /// may become "Consider Partial Trim".
     /// Allocation, structural and stop outcomes were decided earlier and are never weakened; the size of any trim stays a user decision.
     /// </summary>
-    private static GateOutcome ApplyStrategicTactical(GateOutcome o, FinalActionDecision raw, string? role, PortfolioEvidence e)
+    private static GateOutcome ApplyLongTermProtectionReview(
+        GateOutcome o, FinalActionDecision raw, string? role, PortfolioEvidence e)
     {
-        if (!string.Equals(role?.Trim(), "Strategic", StringComparison.OrdinalIgnoreCase)) return o;
+        var normalizedRole = role?.Trim();
+        if (normalizedRole is not ("Core" or "Strategic" or "Strategic-Income")) return o;
         if (e.UnrealizedGainPct is not { } gain || gain < e.TacticalMinGainPct) return o;
         if (e.EntryDate is not { } entry || entry >= e.EvidenceDate) return o;
 
         var d = o.Decision;
-        var advisory = d.FinalAction is FinalActionEngine.OverboughtCaution or ProfitWatchNoAdd or "Hold / Technical Caution"
+        var advisory = d.FinalAction is FinalActionEngine.OverboughtCaution
+                or ProfitWatchNoAdd
+                or "Hold / Technical Caution"
+                or "Hold / Review"
             || (d.FinalAction == "Hold / Monitor" && o.OriginalAction is not null && Classify(o.OriginalAction) == Kind.Trim);
         if (!advisory) return o;
 
@@ -185,7 +193,7 @@ public static class PortfolioEvidenceGate
         var asOf = $"Evidence as of {e.EvidenceAsOfUtc:yyyy-MM-dd HH:mm} UTC.";
         var original = o.OriginalAction ?? raw.FinalAction;
 
-        if (d.MomentumShift == "Active Sell Trigger")
+        if (normalizedRole == "Strategic" && d.MomentumShift == "Active Sell Trigger")
         {
             var reason = $"Confirmed sell trigger after entry on a profitable Strategic holding ({gainText}). The long-term thesis is not judged here: consider a partial trim (suggested 10–25% of the position, a user decision) and optionally review a protective stop-limit. Advisory only — no order is placed. Original action: {original}. {asOf}";
             return new GateOutcome(d with
@@ -197,11 +205,27 @@ public static class PortfolioEvidenceGate
             }, [.. o.ReasonCodes.Where(c => c != GateReasons.TechnicalOnly), GateReasons.TacticalTrimConfirmed], o.OriginalAction ?? raw.FinalAction);
         }
 
-        var overextended = FinalActionEngine.IsOverextended(d.TrendSetup, d.MomentumShift);
-        var deteriorating = d.TrendSetup is "Technical Caution" or "Cooling" || d.MomentumShift is "Bearish Shift" or "Breakdown";
-        if (!overextended || !deteriorating) return o;
+        // Keep an explicit sell-trigger or structural-damage review; a protection watch must not replace either.
+        var sellTrigger = d.MomentumShift == "Active Sell Trigger";
+        if (e.HardStructuralNegative || (sellTrigger && d.FinalAction == "Hold / Review")) return o;
 
-        var watch = $"Extended Strategic holding with {gainText} and early deterioration ({d.TrendSetup} / {d.MomentumShift}). Not a sell trigger: do not add, and consider protecting the gain (a user-managed stop-limit). Advisory only. Original action: {original}. {asOf}";
+        var overextended = FinalActionEngine.IsOverextended(d.TrendSetup, d.MomentumShift);
+        // Carried-forward evidence can be old; only a recent last close may support a "near the high" reading.
+        var historicalHigh = e.HistoricalRange is { Coverage: "FullProviderListingHistory", DistanceFromHighPct: >= -2m, LastDate: { } lastClose }
+            && e.EvidenceDate.DayNumber - lastClose.DayNumber <= 7;
+        var protectionEvidence = overextended || historicalHigh;
+        if (!protectionEvidence) return o;
+
+        var deteriorating = d.TrendSetup is "Technical Caution" or "Cooling" || d.MomentumShift is "Bearish Shift" or "Breakdown";
+        var context = historicalHigh && e.HistoricalRange is { } range
+            ? $"provider-history high {range.HighPrice:0.####} on {range.HighDate:yyyy-MM-dd}"
+            : $"technical state {d.TrendSetup} / {d.MomentumShift}";
+        var signal = sellTrigger
+            ? "A sell trigger is present but is not by itself an exit reason for this long-term holding"
+            : "No confirmed sell trigger or structural invalidation is present";
+        var watch = deteriorating
+            ? $"Extended {normalizedRole} holding with {gainText} and early deterioration near {context} ({d.TrendSetup} / {d.MomentumShift}). Not a sell trigger: do not add, and consider protecting the gain (a user-managed stop-limit). Advisory only. Original action: {original}. {asOf}"
+            : $"Profitable {normalizedRole} holding with {gainText} near {context}. {signal}: do not add, and consider a protection review. Advisory only. Original action: {original}. {asOf}";
         return new GateOutcome(d with
         {
             FinalAction = ProfitProtectionWatchAction,
@@ -384,6 +408,7 @@ public static class PortfolioEvidenceGate
         var def = FinalActionCatalog.Describe(portfolioAction);
         if (def.Category == "Entry") return false;
         if (def.Category == "TrimExit" || def.Id is "REVIEW STOP BREACH" or "ADD/NEEDS REVIEW" or "HOLD/REVIEW"
+            || def.Id == FinalActionCatalog.CanonicalId(ProfitProtectionWatchAction)
             || def.Id == FinalActionCatalog.CanonicalId(ReversalWatchWaitForConfirmation)) return true;
         return def.Group is "Portfolio" or "Profit-taking"
             && (def.Id.Contains("NO ADD", StringComparison.Ordinal) || def.Id.Contains("NO CHASE", StringComparison.Ordinal)
@@ -431,7 +456,10 @@ public static class PortfolioEvidenceGate
     /// </summary>
     private static (bool Blocked, bool Confirmed) ReversalCheck(FinalActionDecision d, PortfolioEvidence e)
     {
-        if (!string.Equals(e.TargetRole?.Trim(), "Strategic", StringComparison.OrdinalIgnoreCase)) return (false, false);
+        if (e.TargetRole?.Trim() is not { } target
+            || !(target.Equals("Strategic", StringComparison.OrdinalIgnoreCase)
+                || target.Equals("Strategic-Income", StringComparison.OrdinalIgnoreCase)))
+            return (false, false);
         var adverse = d.TrendSetup == "Waterfall / Falling Knife" || e.HardStructuralNegative || e.Reversal?.HardNegative == true;
         if (!adverse) return (false, false);
         return e.Reversal?.Confirmed == true ? (false, true) : (true, false);

@@ -52,6 +52,12 @@ public sealed class DataRefreshService(
 
         var portfolioQuotes  = portfolioQuotesTask.Result;
         var watchlistQuotes  = watchlistQuotesTask.Result;
+        var refreshedQuotes = portfolioQuotes.Values.Concat(watchlistQuotes.Values).ToList();
+        HistoricalEvidenceEnrichment.CarryForward(
+            ((await portfolioSnapshot.GetLatestAsync(userId, ct))?.Select(row => row.Quote) ?? [])
+                .Concat((await watchlistSnapshot.GetLatestAsync(userId, ct))?.Select(row => row.Quote) ?? []),
+            refreshedQuotes);
+        await HistoricalEvidenceEnrichment.PopulateAsync(marketData, refreshedQuotes, ct);
 
         // Build portfolio summary list (same logic as StocksController)
         var portfolioSummaries = new List<PortfolioSummaryDto>();

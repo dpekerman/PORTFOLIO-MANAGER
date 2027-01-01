@@ -677,6 +677,32 @@
                   <dd>{{ money(ind.week52High, row.currency) }}</dd>
                   <dt>52-week low</dt>
                   <dd>{{ money(ind.week52Low, row.currency) }}</dd>
+                  @if (ind.historicalRange; as historical) {
+                    <dt>Provider-history high</dt>
+                    <dd>
+                      {{ money(historical.highPrice, historical.currency) }}
+                      @if (historical.highDate) { · {{ historical.highDate }} }
+                    </dd>
+                    <dt>Provider-history low</dt>
+                    <dd>
+                      {{ money(historical.lowPrice, historical.currency) }}
+                      @if (historical.lowDate) { · {{ historical.lowDate }} }
+                    </dd>
+                    <dt>Historical coverage</dt>
+                    <dd>
+                      {{ historical.coverage }}
+                      <span class="muted">
+                        · {{ historical.basis }} · {{ historical.observationCount }} observations
+                        @if (historical.isNewHigh) { · New provider-history high }
+                        @if (historical.isNewLow) { · New provider-history low }
+                        @if (historical.limitation) { · {{ historical.limitation }} }
+                      </span>
+                    </dd>
+                    <dt>Distance from provider history high</dt>
+                    <dd>{{ pct(historical.distanceFromHighPct) }}</dd>
+                    <dt>Distance from provider history low</dt>
+                    <dd>{{ pct(historical.distanceFromLowPct) }}</dd>
+                  }
                 </dl>
               </section>
               <section class="detail-section">

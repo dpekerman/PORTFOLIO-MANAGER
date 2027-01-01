@@ -21,8 +21,10 @@ public class WatchlistSnapshotService(AppDbContext db, ILogger<WatchlistSnapshot
 
     public async Task SaveAsync(string userId, IReadOnlyList<WatchlistSummaryDto> data, CancellationToken ct = default)
     {
-        var json = JsonSerializer.Serialize(data, _json);
         var existing = await db.WatchlistSnapshots.FindAsync([userId], ct);
+        if (existing is not null)
+            CarryForwardHistory(existing.SnapshotJson, data);
+        var json = JsonSerializer.Serialize(data, _json);
         if (existing is null)
         {
             db.WatchlistSnapshots.Add(new WatchlistSnapshot
@@ -41,6 +43,17 @@ public class WatchlistSnapshotService(AppDbContext db, ILogger<WatchlistSnapshot
         }
         await db.SaveChangesAsync(ct);
         logger.LogDebug("[WatchlistSnapshot] Saved {Count} items.", data.Count);
+    }
+
+    private static void CarryForwardHistory(string previousJson, IReadOnlyList<WatchlistSummaryDto> incoming)
+    {
+        try
+        {
+            var previous = JsonSerializer.Deserialize<List<WatchlistSummaryDto>>(previousJson, _json);
+            if (previous is not null)
+                HistoricalEvidenceEnrichment.CarryForward(previous.Select(p => p.Quote), incoming.Select(s => s.Quote));
+        }
+        catch (JsonException) { }
     }
 
     public async Task<IReadOnlyList<WatchlistSummaryDto>?> GetLatestAsync(string userId, CancellationToken ct = default)

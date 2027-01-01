@@ -1,3 +1,5 @@
+using PortfolioManager.Api.Services;
+
 namespace PortfolioManager.Api.Models;
 
 /// <summary>
@@ -28,6 +30,7 @@ public class StockQuote
     public decimal Week52High { get; set; }
     /// <summary>52-week low price.</summary>
     public decimal Week52Low { get; set; }
+    public HistoricalPriceEvidence? HistoricalRange { get; set; }
     /// <summary>Analyst consensus 1-year target price (mean). 0 when not available.</summary>
     public decimal TargetMeanPrice { get; set; }
     // ── Fundamental data (from Yahoo Finance v7 quote) ─────────────────────────
