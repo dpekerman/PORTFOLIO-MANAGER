@@ -48,7 +48,7 @@ public sealed class TradingDecisionMonitorService(
             {
                 if (level.Classification == "VerifiedStructural")
                 {
-                    if (row.ActionProvenance == "AppAdvisory")
+                    if (!row.TechnicalMonitoringEligible && !row.HasManualPlan)
                         continue;
                     if (!level.IsDistanceComparable
                         || level.PriceBasis != "ListingComparable"

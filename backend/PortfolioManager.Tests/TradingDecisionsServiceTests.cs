@@ -560,6 +560,7 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("Profit Protection Watch", row.AppAction);
         Assert.Equal("Watch", row.Category);
         Assert.Equal("AppAdvisory", row.ActionProvenance);
+        Assert.Equal("Do not add; review position", row.ShortNextCondition);
         Assert.Contains("Profitable Core", row.Details.ActionReason);
         Assert.False(row.CandidateIsActionable);
         var after = await harness.Open.GetAsync(UserId, null, CancellationToken.None);
@@ -569,14 +570,17 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal(before.Summary.TotalOpen, after.Summary.TotalOpen);
     }
 
-    [Fact]
-    public async Task OrdinaryHold_IsNotFloodedIntoTradingDecisions()
+    [Theory]
+    [InlineData("Hold", "HOLD")]
+    [InlineData("Hold / No Chase", "HOLD/NO CHASE")]     // healthy Core/Strategic uptrend
+    [InlineData("Hold / Trail Stop", "HOLD/TRAIL STOP")] // healthy Swing uptrend
+    public async Task OrdinaryHold_IsNotFloodedIntoTradingDecisions(string action, string actionId)
     {
         await using var db = Db();
         var harness = Create(db);
         harness.Opportunities.AdvisoryDecision = new FinalActionResultDto(
             "FFH.TO", SignalSources.Portfolio, 579, "Core",
-            "Hold", "HOLD", "Advisory", "Neutral", "hold", "INFORMATIONAL", "ma-hold",
+            action, actionId, "Advisory", "Neutral", "hold", "INFORMATIONAL", "ma-hold",
             "Confirmed Constructive", "Uptrend", "Hold", "No Gap", "Hold",
             "Healthy holding.", false, 3000m, "FFH.TO", "CAD", IsActionable: false);
 
@@ -680,6 +684,43 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal(1, result.RebuiltSymbols);
         Assert.Equal(1, harness.Technical.EnsureCalls);
         Assert.Equal("PMX.TO", harness.Technical.LastSymbol);
+    }
+
+    [Fact]
+    public async Task AdvisoryRowWithManualPlan_KeepsThePlansPersistedTechnicalEvidence()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.AdvisoryDecision = new FinalActionResultDto(
+            "FFH.TO", SignalSources.Portfolio, 579, "Core",
+            "Profit Protection Watch", "PROFIT PROTECTION WATCH", "Advisory", "Neutral", "hold",
+            "INFORMATIONAL", "ma-hold", "Constructive Extended", "Warning — Overbought Run",
+            "Hold", "No Gap", "Review protection", "Profitable Core holding.",
+            false, 3000m, "FFH.TO", "CAD", IsActionable: false);
+        harness.Opportunities.RowsStale = true;
+        harness.Plans.Items.Add(ManualPlan(81, "FFH.TO", "Core", "ADD", "ADD on Pullback"));
+        harness.Technical.Latest["FFH.TO"] = new TradingDecisionTechnicalEvidenceSnapshotDto(
+            "FFH.TO", "FFH.TO", "CA", "CAD",
+            TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow, "Succeeded",
+            TradingTechnicalEvidenceProjector.PolicyVersion, "hash",
+            [
+                new TradingDecisionTechnicalLevelDto(
+                    "persisted-support", "Support", "VerifiedStructural", "Persisted support",
+                    2900m, 2900m, 2900m, "CAD", "FFH.TO", "ListingComparable",
+                    0m, 0m, 0m, 5m, true, null, "PM-009 snapshot",
+                    TradingTechnicalEvidenceProjector.PolicyVersion,
+                    TradingCalendar.TorontoDate(DateTime.UtcNow), DateTime.UtcNow,
+                    1m, [], "Monitor the persisted support."),
+            ],
+            null);
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "FFH.TO");
+
+        Assert.Equal("AppAdvisory", row.ActionProvenance);
+        Assert.True(row.HasManualPlan);
+        Assert.Contains(row.TechnicalLevels!, level => level.LevelKey == "persisted-support");
+        Assert.Equal("Succeeded", row.TechnicalEvidenceState);
     }
 
     [Fact]

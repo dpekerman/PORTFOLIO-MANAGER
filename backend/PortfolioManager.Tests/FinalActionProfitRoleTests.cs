@@ -1,3 +1,4 @@
+using PortfolioManager.Api.Services;
 using PortfolioManager.Api.Services.FinalAction;
 using Xunit;
 
@@ -212,6 +213,41 @@ public sealed class FinalActionProfitRoleTests
 
         Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
         AssertNotAReduction(o.Decision.FinalAction);
+    }
+
+    [Theory]
+    [InlineData(false)] // gap-up that the base action would not buy
+    [InlineData(true)]  // below the 78.6% retracement with falling RSI
+    public void StrategicIncome_AddKeepsTheGapAndFibonacciGuards(bool fibonacciDamage)
+    {
+        var input = Overbought() with
+        {
+            Rsi = 30, RsiSignal = 28, VolumeRatio = 1.5, PreviousClose = 99.4,
+            OpenPrice = 101.5, DayHigh = 103, DayLow = 101, CurrentPrice = 102.5,
+        };
+        if (fibonacciDamage)
+            input = input with { OpenPrice = 99.5, DayLow = 100, Fib61_8 = 120, Fib78_6 = 110, RsiDelta1D = -1 };
+
+        var strategic = FinalActionEngine.TranslateForPortfolio(input, "Strategic", Context(gain: 3));
+        var income = FinalActionEngine.TranslateForPortfolio(input, "Strategic-Income", Context(gain: 3));
+
+        Assert.Equal("Add / Staged Entry", strategic.FinalAction);
+        Assert.Equal("Hold / No Add", income.FinalAction);
+    }
+
+    [Theory]
+    [InlineData("Core")]
+    [InlineData("Strategic-Income")]
+    public void ProtectionWatch_NeverDeniesASellTrigger_AndBlocksAdds(string role)
+    {
+        var nearHigh = new HistoricalPriceEvidence("PMX.TO", "CAD", "SplitDividendAdjustedDailyClose",
+            "FullProviderListingHistory", 100m, null, -0.5m, 10m, null, null, null, Today, 500, false, false);
+
+        var o = Run(SellTrigger(), role, Context(gain: 24), Evidence(gain: 24) with { HistoricalRange = nearHigh });
+
+        Assert.DoesNotContain("No confirmed sell trigger", o.Decision.FinalActionReason);
+        Assert.True(PortfolioEvidenceGate.BlocksAdd(o.Decision.FinalAction));
+        Assert.True(PortfolioEvidenceGate.BlocksAdd("Profit Protection Watch"));
     }
 
     [Fact]

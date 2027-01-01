@@ -170,6 +170,7 @@ public static class FinalActionEngine
         var finalAction = AccumulateStarterGuard(rawAction, dec.TrendSetup, dec.MomentumShift, r.ChangePercent);
         finalAction = ApplyGapRules(finalAction, gap, null, null);
         finalAction = ApplyFibonacciModifier(finalAction, r, role);
+        if (effectiveRole == "Strategic-Income") finalAction = GuardStrategicIncomeAdd(finalAction, dec.BaseAction, gap, r, role);
 
         return new FinalActionDecision(
             finalAction, dec.TrendSetup, dec.TrendSetupReason, dec.MomentumShift, dec.MomentumShiftReason,
@@ -443,6 +444,20 @@ public static class FinalActionEngine
         return action;
     }
 
+    /// <summary>
+    /// Strategic-Income used the gap- and Fibonacci-guarded base action before it had its own mapping.
+    /// Its role labels must not turn an add those guards stopped into an actionable one.
+    /// </summary>
+    private static string GuardStrategicIncomeAdd(string action, string baseAction, GapResult gap, FinalActionInput r, string? role)
+    {
+        if (action is not ("Add / Staged Entry" or "Add on Pullback")) return action;
+        var guarded = ApplyFibonacciModifier(ApplyGapRules(baseAction, gap, null, null), r, role);
+        return guarded is "Wait" or "Avoid / Trend Damage" || guarded.StartsWith("Watch / Gap", StringComparison.Ordinal)
+            || guarded == "Watch / Starter Only (Gap Weak)"
+            ? "Hold / No Add"
+            : action;
+    }
+
     private static string ApplyFibonacciModifier(string action, FinalActionInput r, string? role)
     {
         double fib61_8 = r.Fib61_8, fib78_6 = r.Fib78_6, fib50 = r.Fib50;
@@ -663,7 +678,7 @@ public static class FinalActionEngine
         {
             "Core" => CorePortfolioAction(ts, ms, r),
             "Strategic" => StrategicPortfolioAction(ts, ms, r),
-            "Strategic-Income" => StrategicIncomePortfolioAction(ts, ms, r),
+            "Strategic-Income" => StrategicIncomePortfolioAction(ts, ms),
             "Swing" => SwingPortfolioAction(ts, ms, r),
             "Options" => OptionsPortfolioAction(ts, ms),
             "Speculative" => SpeculativePortfolioAction(ts, ms),
@@ -719,15 +734,9 @@ public static class FinalActionEngine
         return "Hold";
     }
 
-    private static string StrategicIncomePortfolioAction(
-        string ts, string ms, FinalActionInput r)
+    // No "Quality Trend Entry" branch: that trend setup is never produced for this role.
+    private static string StrategicIncomePortfolioAction(string ts, string ms)
     {
-        var rsi = r.Rsi;
-        if (ts == "Quality Trend Entry" && ms == "Uptrend")
-        {
-            if (rsi >= 50 && rsi < 70) return "Hold / No Chase / Profit Watch";
-            if (rsi >= 70) return "No Chase / Extended / Profit Watch";
-        }
         if (ts == "Confirmed Constructive" && ms == "Uptrend") return "Hold / No Chase";
         if (ms == "Active Buy Trigger") return "Add / Staged Entry";
         if (ms == "Consolidation / Dip-Buy") return "Add on Pullback";

@@ -62,6 +62,22 @@ public sealed class Pm034StrategicTacticalTests
     }
 
     [Fact]
+    public void StaleProviderHistory_DoesNotBecomeAHighBasedProtectionReason()
+    {
+        var evidence = Evidence(gain: 15.7) with
+        {
+            HistoricalRange = new HistoricalPriceEvidence(
+                "FFH.TO", "CAD", "SplitDividendAdjustedDailyClose", "FullProviderListingHistory",
+                100m, Today.AddDays(-30), -0.5m, 50m, Today.AddDays(-100), 100m,
+                Today.AddDays(-1000), Today.AddDays(-30), 500, false, false),
+        };
+
+        var o = Run("Hold / Technical Caution", "Technical Caution", "Uptrend", "Core", evidence);
+
+        Assert.Equal("Hold / Technical Caution", o.Decision.FinalAction);
+    }
+
+    [Fact]
     public void PartialProviderHistory_DoesNotBecomeAHighBasedProtectionReason()
     {
         var evidence = Evidence(gain: 15.7) with

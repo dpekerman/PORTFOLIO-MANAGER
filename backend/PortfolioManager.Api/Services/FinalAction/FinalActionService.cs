@@ -75,6 +75,7 @@ public sealed record FinalActionResultDto(
     bool IntradayRangeReconstructed = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     FibonacciSwingEvidence? FibonacciSwing = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     HistoricalPriceEvidence? HistoricalRange = null,
     /// <summary>#27 role-neutral technical read (Watchlist rows only). Never serialized with the result, so the Final Action contract and stored Signal Tracker records stay unchanged; the API serves it beside the snapshot.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore]

@@ -174,9 +174,9 @@
           <h4>Provider historical range</h4>
           <dl class="kv">
             <dt>Historical high</dt>
-            <dd>{{ money(historical.highPrice, row().quote.currency) }} @if (historical.highDate) { · {{ historical.highDate }} }</dd>
+            <dd>{{ money(historical.highPrice, historical.currency) }} @if (historical.highDate) { · {{ historical.highDate }} }</dd>
             <dt>Historical low</dt>
-            <dd>{{ money(historical.lowPrice, row().quote.currency) }} @if (historical.lowDate) { · {{ historical.lowDate }} }</dd>
+            <dd>{{ money(historical.lowPrice, historical.currency) }} @if (historical.lowDate) { · {{ historical.lowDate }} }</dd>
             <dt>Coverage</dt>
             <dd>
               {{ historical.coverage }} · {{ historical.observationCount }} adjusted closing observations

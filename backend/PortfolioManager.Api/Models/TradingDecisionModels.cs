@@ -149,7 +149,12 @@ public sealed record TradingDecisionRowDto(
     string? ShortNextCondition = null,
     TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null,
     TradingDecisionPersonalConditionDto? PersonalCondition = null,
-    HistoricalPriceEvidence? HistoricalRange = null);
+    HistoricalPriceEvidence? HistoricalRange = null)
+{
+    /// <summary>False for advisory rows that add no new PM-009 technical monitoring.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TechnicalMonitoringEligible { get; init; } = true;
+}
 
 public sealed record TradingDecisionsResponse(
     TradingDecisionSummaryDto Summary,

@@ -205,9 +205,14 @@ public static class PortfolioEvidenceGate
             }, [.. o.ReasonCodes.Where(c => c != GateReasons.TechnicalOnly), GateReasons.TacticalTrimConfirmed], o.OriginalAction ?? raw.FinalAction);
         }
 
+        // Keep an explicit sell-trigger or structural-damage review; a protection watch must not replace either.
+        var sellTrigger = d.MomentumShift == "Active Sell Trigger";
+        if (e.HardStructuralNegative || (sellTrigger && d.FinalAction == "Hold / Review")) return o;
+
         var overextended = FinalActionEngine.IsOverextended(d.TrendSetup, d.MomentumShift);
-        var historicalHigh = e.HistoricalRange?.Coverage == "FullProviderListingHistory"
-            && e.HistoricalRange.DistanceFromHighPct is >= -2m;
+        // Carried-forward evidence can be old; only a recent last close may support a "near the high" reading.
+        var historicalHigh = e.HistoricalRange is { Coverage: "FullProviderListingHistory", DistanceFromHighPct: >= -2m, LastDate: { } lastClose }
+            && e.EvidenceDate.DayNumber - lastClose.DayNumber <= 7;
         var protectionEvidence = overextended || historicalHigh;
         if (!protectionEvidence) return o;
 
@@ -215,9 +220,12 @@ public static class PortfolioEvidenceGate
         var context = historicalHigh && e.HistoricalRange is { } range
             ? $"provider-history high {range.HighPrice:0.####} on {range.HighDate:yyyy-MM-dd}"
             : $"technical state {d.TrendSetup} / {d.MomentumShift}";
+        var signal = sellTrigger
+            ? "A sell trigger is present but is not by itself an exit reason for this long-term holding"
+            : "No confirmed sell trigger or structural invalidation is present";
         var watch = deteriorating
             ? $"Extended {normalizedRole} holding with {gainText} and early deterioration near {context} ({d.TrendSetup} / {d.MomentumShift}). Not a sell trigger: do not add, and consider protecting the gain (a user-managed stop-limit). Advisory only. Original action: {original}. {asOf}"
-            : $"Profitable {normalizedRole} holding with {gainText} near {context}. No confirmed sell trigger or structural invalidation is present: do not add, and consider a protection review. Advisory only. Original action: {original}. {asOf}";
+            : $"Profitable {normalizedRole} holding with {gainText} near {context}. {signal}: do not add, and consider a protection review. Advisory only. Original action: {original}. {asOf}";
         return new GateOutcome(d with
         {
             FinalAction = ProfitProtectionWatchAction,
@@ -400,6 +408,7 @@ public static class PortfolioEvidenceGate
         var def = FinalActionCatalog.Describe(portfolioAction);
         if (def.Category == "Entry") return false;
         if (def.Category == "TrimExit" || def.Id is "REVIEW STOP BREACH" or "ADD/NEEDS REVIEW" or "HOLD/REVIEW"
+            || def.Id == FinalActionCatalog.CanonicalId(ProfitProtectionWatchAction)
             || def.Id == FinalActionCatalog.CanonicalId(ReversalWatchWaitForConfirmation)) return true;
         return def.Group is "Portfolio" or "Profit-taking"
             && (def.Id.Contains("NO ADD", StringComparison.Ordinal) || def.Id.Contains("NO CHASE", StringComparison.Ordinal)
@@ -447,7 +456,10 @@ public static class PortfolioEvidenceGate
     /// </summary>
     private static (bool Blocked, bool Confirmed) ReversalCheck(FinalActionDecision d, PortfolioEvidence e)
     {
-        if (!string.Equals(e.TargetRole?.Trim(), "Strategic", StringComparison.OrdinalIgnoreCase)) return (false, false);
+        if (e.TargetRole?.Trim() is not { } target
+            || !(target.Equals("Strategic", StringComparison.OrdinalIgnoreCase)
+                || target.Equals("Strategic-Income", StringComparison.OrdinalIgnoreCase)))
+            return (false, false);
         var adverse = d.TrendSetup == "Waterfall / Falling Knife" || e.HardStructuralNegative || e.Reversal?.HardNegative == true;
         if (!adverse) return (false, false);
         return e.Reversal?.Confirmed == true ? (false, true) : (true, false);

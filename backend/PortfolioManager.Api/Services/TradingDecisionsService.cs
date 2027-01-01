@@ -158,12 +158,15 @@ public sealed class TradingDecisionsService(
             var advisory = SelectManagementAdvisory(opportunity, opportunityDetail);
             if (advisory is not null)
             {
+                // Advisory visibility neither adds nor removes PM-009 technical monitoring.
                 rows.Add(BuildAdvisoryRow(
-                    opportunity, opportunityDetail, advisory, snapshot.SnapshotId, quotes, risk.Rows));
+                    opportunity, opportunityDetail, advisory, snapshot.SnapshotId, quotes, risk.Rows) with
+                {
+                    TechnicalMonitoringEligible = PickWatchCandidate(opportunity) is not null,
+                });
                 actionableSymbols.Add(opportunity.Symbol);
                 continue;
-            }
-            var watch = PickWatchCandidate(opportunity);
+            }            var watch = PickWatchCandidate(opportunity);
             if (watch is null) continue;
             rows.Add(BuildWatchRow(
                 opportunity, opportunityDetail, watch.Value.Candidate, watch.Value.Score,
@@ -191,8 +194,9 @@ public sealed class TradingDecisionsService(
             : rows.Where(r => !hidden.IsHidden(r.RowKey, r.Symbol, now)).ToList();
         var consumedManual = new HashSet<long>();
         var combinedSystem = new List<TradingDecisionRowDto>();
-        foreach (var row in visibleSystem)
+        foreach (var visibleRow in visibleSystem)
         {
+            var row = visibleRow;
             var matches = plans.Where(p =>
                 !consumedManual.Contains(p.Id) &&
                 string.Equals(p.Symbol, row.Symbol, StringComparison.OrdinalIgnoreCase)
@@ -201,6 +205,12 @@ public sealed class TradingDecisionsService(
             var plan = matches[0];
             consumedManual.Add(plan.Id);
             opportunityBySymbol.TryGetValue(row.Symbol, out var matchedOpportunity);
+            // An advisory row must not lose the technical evidence the plan had as a Manual row.
+            if (row.ActionProvenance == "AppAdvisory"
+                && manualTechnical.GetValueOrDefault(plan.Symbol) is { } technical
+                && !(matchedOpportunity is not null && HasCurrentOpportunityTechnicalEvidence(
+                    plan, matchedOpportunity, detailBySymbol.GetValueOrDefault(row.Symbol))))
+                row = row with { TechnicalLevels = technical.Levels, TechnicalEvidenceState = technical.Status };
             var combined = row with
             {
                 HasManualPlan = true,
@@ -318,6 +328,11 @@ public sealed class TradingDecisionsService(
                         ? (currentRow.Category == "Exit" ? "EXIT remains active; " : "")
                             + $"{PersonalLevelName(personalLevel!.Kind)} direction unverified; review plan"
                         : ManualNextCondition(currentRow, status, personalState)
+                        ?? (currentRow.ActionProvenance == "AppAdvisory"
+                            ? PortfolioEvidenceGate.BlocksAdd(currentRow.AppAction)
+                                ? "Do not add; review position"
+                                : "Review position"
+                            : null)
                         ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                             status, currentRow.PrimaryTechnicalLevel, currentRow.Category,
                             currentRow.UsesUnderlying, currentRow.Quote.Currency, currentRow.AppAction),
@@ -521,26 +536,31 @@ public sealed class TradingDecisionsService(
     {
         if (!opportunity.Owned || detail is null)
             return null;
-        return detail.Decisions
-            .Where(decision =>
-                decision.Source == SignalSources.Portfolio
-                && !decision.IsActionable
-                && string.Equals(decision.Category, "Advisory", StringComparison.OrdinalIgnoreCase)
-                && IsManagementAdvisory(decision.FinalAction))
-            .OrderByDescending(decision => decision.Role, StringComparer.OrdinalIgnoreCase)
+        return ManagementAdvisories(detail)
+            .OrderBy(decision => AdvisorySeverity(decision.FinalAction))
+            .ThenBy(decision => decision.Role, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
     }
 
-    private static bool IsManagementAdvisory(string action) =>
-        action.Contains("NO ADD", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("NO CHASE", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("NO NEW BUY", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("PROFIT PROTECTION", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("PROFIT WATCH", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("OVERBOUGHT", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("TRAIL STOP", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("TECHNICAL CAUTION", StringComparison.OrdinalIgnoreCase)
-        || action.Contains("RISK REVIEW", StringComparison.OrdinalIgnoreCase);
+    private static IEnumerable<FinalActionResultDto> ManagementAdvisories(OpportunityDetailDto detail) =>
+        detail.Decisions.Where(decision =>
+            decision.Source == SignalSources.Portfolio
+            && !decision.IsActionable
+            && string.Equals(decision.Category, "Advisory", StringComparison.OrdinalIgnoreCase)
+            && IsManagementAdvisory(decision.FinalAction));
+
+    // Ordinary holds ("Hold / No Chase", "Hold / Trail Stop") stay off the board.
+    private static bool IsManagementAdvisory(string action) => AdvisorySeverity(action) < int.MaxValue;
+
+    private static int AdvisorySeverity(string action)
+    {
+        bool Has(string text) => action.Contains(text, StringComparison.OrdinalIgnoreCase);
+        if (Has("PROFIT PROTECTION") || Has("STOP BREACH")) return 0;
+        if (Has("RISK REVIEW") || Has("TECHNICAL CAUTION") || Has("HOLD / REVIEW")) return 1;
+        if (Has("OVERBOUGHT") || Has("PROFIT WATCH")) return 2;
+        if (Has("NO ADD") || Has("NO NEW BUY")) return 3;
+        return int.MaxValue;
+    }
 
     private TradingDecisionRowDto BuildAdvisoryRow(
         OpportunityRowDto opportunity,
@@ -566,6 +586,11 @@ public sealed class TradingDecisionsService(
         var reason = string.IsNullOrWhiteSpace(decision.Reason)
             ? decision.HoverDescription
             : decision.Reason;
+        var otherLots = ManagementAdvisories(detail!)
+            .Where(other => other.Role != decision.Role || other.FinalAction != decision.FinalAction)
+            .Select(other => $"{other.Role ?? "Unassigned"} lot: {other.FinalAction}")
+            .Distinct()
+            .ToArray();
 
         return WithDecisionSummary(new TradingDecisionRowDto(
             stable,
@@ -607,6 +632,7 @@ public sealed class TradingDecisionsService(
                 evidence.For,
                 evidence.Against,
                 [.. ExecutionGaps(opportunity, decision.ReasonCodes ?? [], role: decision.Role),
+                 .. otherLots,
                  "Authoritative advisory only; it is not an actionable BUY, TRIM, or SELL recommendation."]),
             false,
             null,

@@ -60,6 +60,7 @@ public class PortfolioSnapshotService(AppDbContext db, ILogger<PortfolioSnapshot
         try { previous = JsonSerializer.Deserialize<List<PortfolioSummaryDto>>(previousJson, _json); }
         catch (JsonException) { return incoming; }
         if (previous is null || previous.Count == 0) return incoming;
+        HistoricalEvidenceEnrichment.CarryForward(previous.Select(p => p.Quote), incoming.Select(s => s.Quote));
 
         var byId = previous.Where(p => !string.IsNullOrEmpty(p.Item.FinalAction)).GroupBy(p => p.Item.Id).ToDictionary(g => g.Key, g => g.First().Item);
         if (byId.Count == 0) return incoming;

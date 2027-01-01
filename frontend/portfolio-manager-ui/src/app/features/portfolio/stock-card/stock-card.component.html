@@ -176,6 +176,9 @@
               @if (historical.isNewLow) { <small>· New provider-history low</small> }
             </span>
             <small>{{ historical.firstDate ?? '—' }} to {{ historical.lastDate ?? '—' }} · adjusted close</small>
+            @if (historical.coverage === 'PartialProviderHistory') {
+              <small class="muted">Partial history — {{ historical.limitation ?? 'not a verified all-time range' }}</small>
+            }
           } @else {
             <span class="muted">{{ historical.limitation ?? 'Historical high/low unavailable' }}</span>
           }

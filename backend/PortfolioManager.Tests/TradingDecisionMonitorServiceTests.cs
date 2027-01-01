@@ -29,8 +29,10 @@ public sealed class TradingDecisionMonitorServiceTests
         Assert.Equal("PMX.TO", targets[0].Symbol);
     }
 
-    [Fact]
-    public async Task AdvisoryProjection_DoesNotExpandTechnicalMonitoringEligibility()
+    [Theory]
+    [InlineData(false, 1)] // advisory visibility alone adds no technical target
+    [InlineData(true, 2)]  // a manual plan merged into the advisory row keeps its technical monitoring
+    public async Task AdvisoryProjection_NeitherExpandsNorRemovesTechnicalMonitoring(bool hasManualPlan, int expected)
     {
         await using var db = Db();
         var plan = Plan("BUY", illustrative: false);
@@ -44,6 +46,8 @@ public sealed class TradingDecisionMonitorServiceTests
                 board.Rows[0] with
                 {
                     ActionProvenance = "AppAdvisory",
+                    TechnicalMonitoringEligible = false,
+                    HasManualPlan = hasManualPlan,
                     TechnicalLevels = [technical, personal],
                 },
             ],
@@ -52,9 +56,8 @@ public sealed class TradingDecisionMonitorServiceTests
 
         var targets = await service.GetTargetsAsync("owner", default);
 
-        var target = Assert.Single(targets);
-        Assert.Equal(TradingDecisionMonitorSourceTypes.ManualPlan, target.SourceType);
-        Assert.Equal("PersonalTarget", target.LevelKind);
+        Assert.Equal(expected, targets.Count);
+        Assert.Contains(targets, t => t.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan && t.LevelKind == "PersonalTarget");
     }
 
     [Fact]

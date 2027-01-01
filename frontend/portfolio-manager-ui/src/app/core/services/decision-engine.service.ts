@@ -363,7 +363,14 @@ export interface PageDecision extends DecisionResult {
   watchlistDiagnostics?: WatchlistEntryDecision;
 }
 
-const ROLE_VALUES = ['Core', 'Strategic', 'Swing', 'Speculative', 'Options'] as const;
+const ROLE_VALUES = [
+  'Core',
+  'Strategic',
+  'Strategic-Income',
+  'Swing',
+  'Speculative',
+  'Options',
+] as const;
 export type InvestmentRole = (typeof ROLE_VALUES)[number];
 
 /** Optional Value Screener context for enhanced Watchlist FINAL ACTION logic. */
@@ -617,6 +624,9 @@ export class DecisionEngineService {
     );
     finalAction = this.applyGapRules(finalAction, gap, null, null);
     finalAction = this.applyFibonacciModifier(finalAction, r, role);
+    if (effectiveRole === 'Strategic-Income') {
+      finalAction = this.guardStrategicIncomeAdd(finalAction, dec.baseAction, gap, r, role);
+    }
     return {
       ...dec,
       finalAction,
@@ -1112,6 +1122,31 @@ export class DecisionEngineService {
    * Uses Fib levels as supporting context to upgrade/downgrade an existing action.
    * Does NOT replace the existing RSI/momentum engine — only refines it.
    */
+  /**
+   * Strategic-Income used the gap- and Fibonacci-guarded base action before it had its own mapping.
+   * Its role labels must not turn an add those guards stopped into an actionable one.
+   */
+  private guardStrategicIncomeAdd(
+    action: string,
+    baseAction: BaseAction,
+    gap: ReturnType<typeof calcGapStatus>,
+    r: RsiScanResult,
+    role: string | null,
+  ): string {
+    if (action !== 'Add / Staged Entry' && action !== 'Add on Pullback') return action;
+    const guarded = this.applyFibonacciModifier(
+      this.applyGapRules(baseAction, gap, null, null),
+      r,
+      role,
+    );
+    const blocked =
+      guarded === 'Wait' ||
+      guarded === 'Avoid / Trend Damage' ||
+      guarded === 'Watch / Starter Only (Gap Weak)' ||
+      guarded.startsWith('Watch / Gap');
+    return blocked ? 'Hold / No Add' : action;
+  }
+
   private applyFibonacciModifier(action: string, r: RsiScanResult, role: string | null): string {
     const fib61_8 = r.fib61_8 ?? 0;
     const fib78_6 = r.fib78_6 ?? 0;
@@ -1431,6 +1466,8 @@ export class DecisionEngineService {
         return this.corePortfolioAction(ts, ms, r);
       case 'Strategic':
         return this.strategicPortfolioAction(ts, ms, r);
+      case 'Strategic-Income':
+        return this.strategicIncomePortfolioAction(ts, ms);
       case 'Swing':
         return this.swingPortfolioAction(ts, ms, r);
       case 'Options':
@@ -1478,6 +1515,22 @@ export class DecisionEngineService {
     if (ts === 'Technical Caution' || ms === 'Breakdown') return 'Hold / Technical Caution';
     if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Hold / Risk Review';
     if (ms === 'Active Sell Trigger') return 'Trim / Review';
+    if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
+      return 'Hold / Overbought Caution — No Add';
+    if (ms === 'Uptrend') return 'Hold / No Chase';
+    return 'Hold';
+  }
+
+  // No "Quality Trend Entry" branch: that trend setup is never produced for this role.
+  private strategicIncomePortfolioAction(ts: TrendSetup, ms: MomentumShift): string {
+    if (ts === 'Confirmed Constructive' && ms === 'Uptrend') return 'Hold / No Chase';
+    if (ms === 'Active Buy Trigger') return 'Add / Staged Entry';
+    if (ms === 'Consolidation / Dip-Buy') return 'Add on Pullback';
+    if (ms === 'Bullish Shift') return 'Hold / Watch for Add';
+    if (ts === 'Cooling') return 'Hold / No Add';
+    if (ms === 'Active Sell Trigger') return 'Hold / Review';
+    if (ts === 'Technical Caution' || ms === 'Breakdown') return 'Hold / Technical Caution';
+    if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Hold / Risk Review';
     if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
       return 'Hold / Overbought Caution — No Add';
     if (ms === 'Uptrend') return 'Hold / No Chase';

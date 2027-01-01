@@ -292,7 +292,8 @@ export const TradingDecisionsStore = signalStore(
       const symbols = [...new Set(
         response.rows
           .filter(row =>
-            row.category === 'Manual'
+            (row.category === 'Manual'
+              || (row.actionProvenance === 'AppAdvisory' && row.hasManualPlan))
             && (row.technicalEvidenceState === 'Unavailable'
               || row.technicalEvidenceState === 'Stale'))
           .map(row => row.symbol.trim().toUpperCase())

@@ -56,6 +56,7 @@ public sealed class YahooFinanceService : IMarketDataProvider
     private readonly YahooCrumbService   _crumb;
     private readonly ILogger<YahooFinanceService> _logger;
     private readonly IMemoryCache? _cache;
+    private readonly TimeProvider _clock;
 
     private static readonly JsonSerializerOptions _json = new() { PropertyNameCaseInsensitive = true };
 
@@ -77,12 +78,13 @@ public sealed class YahooFinanceService : IMarketDataProvider
     };
     public YahooFinanceService(
         HttpClient http, YahooCrumbService crumb, ILogger<YahooFinanceService> logger,
-        IMemoryCache? cache = null)
+        IMemoryCache? cache = null, TimeProvider? clock = null)
     {
         _http   = http;
         _crumb  = crumb;
         _logger = logger;
         _cache  = cache;
+        _clock  = clock ?? TimeProvider.System;
     }
 
     // â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -238,7 +240,8 @@ public sealed class YahooFinanceService : IMarketDataProvider
                 ?.Chart?.Result?.FirstOrDefault()?.Meta;
             if (meta is null
                 || !string.Equals(meta.Symbol, symbol, StringComparison.OrdinalIgnoreCase)
-                || meta.FirstTradeDate is not > 0)
+                // Listings older than 1970 have a negative Unix first-trade time.
+                || meta.FirstTradeDate is null)
                 return HistoricalUnavailable(symbol, "Yahoo did not provide a verified first-trade date.");
 
             var period2 = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
@@ -262,6 +265,9 @@ public sealed class YahooFinanceService : IMarketDataProvider
                 || adjusted.Count == 0)
                 return HistoricalUnavailable(symbol, "Yahoo full-history response did not contain adjusted closes.");
 
+            // An unfinished session is not a daily close.
+            var lastCompleted = TradingCalendar.LastCompletedSession(
+                _clock.GetUtcNow().UtcDateTime, TradingCalendar.ExchangeFor(symbol));
             var observations = timestamps
                 .Select((timestamp, index) => index < adjusted.Count
                     ? new
@@ -271,7 +277,7 @@ public sealed class YahooFinanceService : IMarketDataProvider
                         Price = adjusted[index],
                     }
                     : null)
-                .Where(observation => observation?.Price is > 0m)
+                .Where(observation => observation?.Price is > 0m && observation.Date <= lastCompleted)
                 .Select(observation => (observation!.Date, Price: observation.Price!.Value))
                 .OrderBy(observation => observation.Date)
                 .ToArray();
@@ -285,14 +291,20 @@ public sealed class YahooFinanceService : IMarketDataProvider
             var firstTradeCovered = firstDate <= providerFirstDate.AddDays(7);
             var dailyCoverage = string.Equals(
                 result.Meta.DataGranularity, "1d", StringComparison.OrdinalIgnoreCase);
-            var coverage = firstTradeCovered && dailyCoverage
-                ? "FullProviderListingHistory"
-                : "PartialProviderHistory";
-            var limitation = firstTradeCovered && dailyCoverage
-                ? null
-                : !dailyCoverage
-                    ? $"Provider history was returned as {result.Meta.DataGranularity ?? "unknown"} granularity rather than daily observations."
-                    : $"Provider history begins {firstDate:yyyy-MM-dd}, after the reported first trade date {providerFirstDate:yyyy-MM-dd}.";
+            var gap = observations
+                .Zip(observations.Skip(1))
+                .FirstOrDefault(pair => pair.Second.Date.DayNumber - pair.First.Date.DayNumber > 14);
+            var stale = lastCompleted.DayNumber - lastDate.DayNumber > 7;
+            var limitation = !dailyCoverage
+                ? $"Provider history was returned as {result.Meta.DataGranularity ?? "unknown"} granularity rather than daily observations."
+                : !firstTradeCovered
+                    ? $"Provider history begins {firstDate:yyyy-MM-dd}, after the reported first trade date {providerFirstDate:yyyy-MM-dd}."
+                    : gap != default
+                        ? $"Provider history has no observations between {gap.First.Date:yyyy-MM-dd} and {gap.Second.Date:yyyy-MM-dd}."
+                        : stale
+                            ? $"Provider history ends {lastDate:yyyy-MM-dd}, before the last completed session {lastCompleted:yyyy-MM-dd}."
+                            : null;
+            var coverage = limitation is null ? "FullProviderListingHistory" : "PartialProviderHistory";
 
             var high = observations.MaxBy(observation => observation.Price)!;
             var low = observations.MinBy(observation => observation.Price)!;
@@ -321,7 +333,8 @@ public sealed class YahooFinanceService : IMarketDataProvider
                 isNewLow,
                 limitation);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // An HttpClient timeout also surfaces as OperationCanceledException; only a caller cancellation may fail the refresh.
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "[Yahoo] Historical high/low unavailable for {Symbol}", symbol);
             return HistoricalUnavailable(symbol, "Yahoo historical evidence could not be loaded.");

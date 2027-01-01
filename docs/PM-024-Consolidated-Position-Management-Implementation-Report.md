@@ -52,19 +52,15 @@ The implementation remains local and uncommitted.
 
 Trading Decisions now projects a bounded subset of existing authoritative owned-position advisory FINAL ACTION results.
 
-Supported management advisory wording includes:
+Supported management advisory wording:
 
-- HOLD / NO ADD.
-- HOLD / NO CHASE.
-- HOLD / NO NEW BUY.
-- Profit Protection Watch.
-- Profit Watch.
-- Overbought caution.
-- Trail Stop review context.
-- Technical Caution.
-- Risk Review wording.
+- Profit Protection Watch and Review Stop Breach (highest priority).
+- Risk Review, Technical Caution, Hold / Review, Reversal Watch — Wait for Confirmation, Protect Gains.
+- Overbought caution and Profit Watch.
+- Hold / No Add and No New Buy.
 
-Ordinary HOLD rows are not projected, preventing board flooding.
+Ordinary holds ("Hold", "Hold / No Chase", "Hold / Trail Stop") are not projected. When several lots carry advisories,
+the highest-priority one is shown and the others are listed in the row details.
 
 An existing actionable recommendation always wins. Advisory projection is used only when:
 
@@ -144,11 +140,12 @@ It is not:
 
 | Coverage | Meaning |
 |---|---|
-| `FullProviderListingHistory` | Daily adjusted-close history starts within seven calendar days of Yahoo’s `firstTradeDate` and the returned granularity is daily. |
-| `PartialProviderHistory` | Data exists but starts after listing inception or Yahoo downgraded granularity. |
-| `Unavailable` | Required metadata/history is missing, incomplete, or failed. |
+| `FullProviderListingHistory` | Daily adjusted closes of completed sessions start within seven calendar days of Yahoo’s `firstTradeDate` (including pre-1970 dates), have no gap over 14 days and end within seven days of the last completed session. |
+| `PartialProviderHistory` | Data exists but starts late, has a large gap, is stale, or Yahoo downgraded granularity. |
+| `Unavailable` | Required metadata/history is missing or failed, including a request timeout. |
 
-Only `FullProviderListingHistory` can participate in the historical-high protection policy.
+Only `FullProviderListingHistory` with a last close no older than seven days can participate in the historical-high
+protection policy.
 
 Partial coverage remains display evidence with a limitation; it is never treated as a verified all-time condition.
 
@@ -170,6 +167,8 @@ Historical evidence uses:
 - 24-hour cache for usable evidence.
 - 15-minute cache for unavailable evidence.
 - Five-symbol batches with 300 ms delay between batches.
+- Persisted snapshot evidence that already covers the last completed session is reused instead of downloaded.
+- Manual portfolio and watchlist refreshes keep the last evidence; only the data refresh downloads history.
 
 This reuses the existing Yahoo client and avoids repeated full-history downloads in each board/detail consumer.
 
@@ -543,6 +542,51 @@ Merge: not performed
 Deployment: not performed
 Database migration: none
 ```
+
+---
+
+## 14. Independent verification and fixes (January 1, 2027)
+
+Branch `fix/pm-024-verification-fixes`, based on `14b682a`. These results supersede sections 10, 13 and the
+recommendation below.
+
+### Defects found and fixed
+
+| Severity | Defect |
+|---|---|
+| High | `Profit Protection Watch` did not block additional buying. |
+| High | Protection text said no sell trigger existed when one was present. |
+| High | Backend and Angular engines disagreed for Strategic-Income (parity test failed). |
+| High | Strategic-Income adds bypassed the gap and Fibonacci trend-damage guards and the reversal safeguard. |
+| Medium | Golden contract test failed because of the new `historicalRange` field. |
+| Medium | Ordinary holds flooded Trading Decisions; lot selection was alphabetical by role. |
+| Medium | Advisory rows removed existing PM-009 technical monitoring and plan technical evidence. |
+| Medium | Advisory rows showed a misleading next step. |
+| Medium | History was labelled full when unfinished, stale, gappy or without a currency. |
+| Medium | Listings before 1970 always showed unavailable history; a Yahoo timeout failed the whole data refresh. |
+| Medium | History was lost for symbols in both lists and after a manual refresh, and downloaded again after each restart. |
+| Medium | CAD CDR history could be displayed as USD. |
+| Low | Missing "App Advisory" label and partial-history warning; dead Strategic-Income branch. |
+
+### Test results
+
+- Backend: 2018 passed, 8 skipped. Two failures are not caused by PM-024:
+  `PerformanceSummaryServiceTests.GetSummaryAsync_UsesFirstSnapshotOnOrAfterLedgerStart_WhenNoYearEndBaseline`
+  seeds January/February rows of the current year, so it fails every year until early February;
+  `AutomationRunCoordinatorTests.CancelCurrent…` timed out under load and passes alone.
+- Angular: 872 passed. Backend Release and Angular production builds succeeded.
+- Playwright (all four devices, installed Chrome 159): 1324 passed, 200 skipped, 12 failed in the full run.
+  9 passed on rerun (load timeouts), 1 was skipped, and 2 are a browser artifact: Chrome 159 reports
+  `align-items: flex-end` as `flow-end`.
+- Trading Decisions and Trading Opportunities suites after the last change: 176 passed, 4 skipped.
+
+### Still open
+
+- Demo mode: recommendation reason text can show real gain percentages (existing pattern).
+- Dividend-adjusted closes make dividend payers look closer to their high than they traded.
+- The detail views show distance from the last completed close, not the live price.
+- The Strategic-Income policy change in the role-policy document needs approval.
+- Historical evidence has not been checked against live Yahoo data, and manual UAT has not been done.
 
 ---
 

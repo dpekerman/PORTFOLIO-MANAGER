@@ -33,12 +33,16 @@ Historical-high evidence is accepted by the policy only when:
 - `Basis = SplitDividendAdjustedDailyClose`.
 - The evidence currency equals the listing currency.
 - The distance from historical high is within the existing 2% proximity band.
+- The last close in the evidence is no more than 7 days before the evaluation date.
+
+`Profit Protection Watch` blocks additional buying, including a Watchlist entry on the held ticker.
+It never replaces `Hold / Review` on an active sell trigger, and it is not applied when a hard structural negative exists.
 
 ## Proposed and implemented matrix
 
 | Role | Healthy / constructive | Extended / profitable | Early deterioration or confirmed warning | Confirmed sell trigger | Trim/exit behavior |
 |---|---|---|---|---|---|
-| Core | Existing Hold / Add-if-underweight behavior | `Profit Protection Watch` when gain and post-entry overextension/proximity qualify | `Profit Protection Watch` | Existing `Hold / Review`; protection review remains advisory | No automatic trim or exit |
+| Core | Existing Hold / Add-if-underweight behavior | `Profit Protection Watch` when gain and post-entry overextension/proximity qualify | `Profit Protection Watch` | Existing `Hold / Review` is kept. A trim already suppressed to `Hold / Monitor` may become `Profit Protection Watch`, and its reason states that a sell trigger is present | No automatic trim or exit |
 | Strategic | Existing Hold / no-chase behavior | `Profit Protection Watch` when gain and post-entry overextension/proximity qualify | `Profit Protection Watch` | Existing `Consider Partial Trim` only after the existing independent sell evidence and gate | Existing confirmed paths preserved |
 | Strategic-Income | Explicit conservative HOLD/NO-CHASE mapping | `Profit Protection Watch` | `Profit Protection Watch` | `Hold / Review` | No automatic trim or exit; no Swing fallback |
 | Swing | Existing | Existing `Hold / Trail Stop — No Add` | Existing deterioration path | Existing `Exit / Take Profit` | Unchanged |
@@ -89,15 +93,21 @@ The role now has an explicit portfolio mapping:
 - Active sell trigger: HOLD / REVIEW.
 - Overextension: HOLD / OVERBOUGHT CAUTION or PROFIT PROTECTION WATCH.
 - No automatic trim or exit behavior is introduced.
+- Adds keep the gap and Fibonacci trend-damage guards this role had before (a blocked add shows `Hold / No Add`).
+- Adds are subject to the same reversal-confirmation safeguard as Strategic adds.
+
+**Change that needs approval:** before PM-024 this role received base momentum labels, including actionable
+`Confirmed Sell Signal`. Those now show `Hold / Review` or `Hold / …`. Measured on the 10,000-case parity corpus,
+only Strategic-Income portfolio cases differ from develop (343). No case becomes an add or a sell that was not one
+before; 8 former sell or reduce cases are now holds, and 1 former add is now a hold.
 
 ## Actionable recommendation impact
 
 The policy change:
 
 - May add advisory `Profit Protection Watch`.
-- Does not alter Action Center eligibility.
-- Does not alter BUY, TRIM/EXIT or Risk Review counts.
-- Does not create PM-009 monitoring events or notifications.
+- Does not add any actionable BUY, TRIM/EXIT or Risk Review result. Strategic-Income sell signals become holds (see above).
+- Does not add PM-009 technical monitoring for advisory rows, and does not remove existing monitoring.
 - Does not create or change stops or broker orders.
 
 ## Deferred

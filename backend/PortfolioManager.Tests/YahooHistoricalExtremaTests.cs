@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Caching.Memory;
@@ -17,7 +18,7 @@ public sealed class YahooHistoricalExtremaTests
         using var client = new HttpClient(handler);
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var provider = new YahooFinanceService(
-            client, null!, NullLogger<YahooFinanceService>.Instance, cache);
+            client, null!, NullLogger<YahooFinanceService>.Instance, cache, Clock);
 
         var first = await provider.GetHistoricalExtremaAsync("PMX.TO", default);
         var second = await provider.GetHistoricalExtremaAsync("pmx.to", default);
@@ -51,6 +52,61 @@ public sealed class YahooHistoricalExtremaTests
         Assert.Equal("PartialProviderHistory", result.Coverage);
         Assert.Contains("granularity", result.Limitation, StringComparison.OrdinalIgnoreCase);
         Assert.NotNull(result.HighPrice);
+    }
+
+    [Theory]
+    [InlineData("2024-01-03T15:00:00Z", 2, "FullProviderListingHistory")] // session of 01-03 still open
+    [InlineData("2024-02-01T22:00:00Z", 3, "PartialProviderHistory")]     // stale tail
+    public async Task UnfinishedSessionIsExcludedAndStaleHistoryIsPartial(string now, int observations, string coverage)
+    {
+        using var client = new HttpClient(new StubHandler(MetaResponse, HistoryResponse));
+        var provider = new YahooFinanceService(
+            client, null!, NullLogger<YahooFinanceService>.Instance, clock: new FixedClock(now));
+
+        var result = await provider.GetHistoricalExtremaAsync("PMX.TO", default);
+
+        Assert.Equal(observations, result.ObservationCount);
+        Assert.Equal(coverage, result.Coverage);
+    }
+
+    [Fact]
+    public void CarryForwardKeepsEvidenceOnlyForTheSameListingCurrency()
+    {
+        var evidence = new HistoricalPriceEvidence("PMX.TO", "CAD", "SplitDividendAdjustedDailyClose",
+            "FullProviderListingHistory", 30m, null, null, 10m, null, null, null, null, 3, false, false);
+        var cad = new PortfolioManager.Api.Models.StockQuote { Symbol = "PMX.TO", Currency = "CAD" };
+        var usd = new PortfolioManager.Api.Models.StockQuote { Symbol = "PMX.TO", Currency = "USD" };
+        var previous = new PortfolioManager.Api.Models.StockQuote { Symbol = "PMX.TO", Currency = "CAD", HistoricalRange = evidence };
+
+        HistoricalEvidenceEnrichment.CarryForward([previous], [cad, usd]);
+
+        Assert.Equal(evidence, cad.HistoricalRange);
+        Assert.Null(usd.HistoricalRange);
+    }
+
+    [Fact]
+    public async Task PopulateSkipsDownloadWhenPersistedHistoryCoversTheLastSession()
+    {
+        var handler = new StubHandler(MetaResponse, HistoryResponse);
+        using var client = new HttpClient(handler);
+        var provider = new YahooFinanceService(
+            client, null!, NullLogger<YahooFinanceService>.Instance, clock: Clock);
+        var quote = new PortfolioManager.Api.Models.StockQuote { Symbol = "PMX.TO", Currency = "CAD" };
+
+        await HistoricalEvidenceEnrichment.PopulateAsync(provider, [quote], default, Clock.GetUtcNow().UtcDateTime);
+        await HistoricalEvidenceEnrichment.PopulateAsync(
+            provider, [quote], default, new DateTime(2024, 1, 3, 22, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal("FullProviderListingHistory", quote.HistoricalRange?.Coverage);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    private static readonly TimeProvider Clock = new FixedClock("2024-01-04T22:00:00Z");
+
+    private sealed class FixedClock(string now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() =>
+            DateTimeOffset.Parse(now, CultureInfo.InvariantCulture);
     }
 
     [Fact]
