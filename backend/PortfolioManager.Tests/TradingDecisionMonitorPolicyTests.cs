@@ -75,6 +75,35 @@ public sealed class TradingDecisionMonitorPolicyTests
     }
 
     [Fact]
+    public void RearmedPersonalCondition_CanCrossAgainWithoutNewThreshold()
+    {
+        var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
+        {
+            ManualIntent = "TRIM",
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
+        };
+        var touched = State();
+        touched.CurrentState = TradingDecisionMonitorStates.ZoneTouched;
+        touched.LastObservedPrice = 50.1m;
+        var away = TradingDecisionMonitorPolicy.Evaluate(
+            target, touched, 49.9m, Options(),
+            touched.LastQuoteTimestampUtc!.Value.AddMinutes(5));
+        Assert.True(away.Rearmed);
+        Assert.Equal(TradingDecisionMonitorStates.Wait, away.CurrentState);
+        var waiting = State();
+        waiting.PreviousState = away.PreviousState;
+        waiting.CurrentState = away.CurrentState;
+        waiting.LastObservedPrice = 49.9m;
+        waiting.LastQuoteTimestampUtc = touched.LastQuoteTimestampUtc.Value.AddMinutes(5);
+        var second = TradingDecisionMonitorPolicy.Evaluate(
+            target, waiting, 50.01m, Options(),
+            waiting.LastQuoteTimestampUtc.Value.AddMinutes(5));
+
+        Assert.True(second.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, second.CurrentState);
+    }
+
+    [Fact]
     public void ManualInitialTargetObservation_DoesNotGenerateCrossing()
     {
         var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with

@@ -108,7 +108,7 @@ export const GRID_REGISTRY: GridDef[] = [
       { key: 'status', label: 'Status', priority: 'primary' },
       { key: 'nextCondition', label: 'Next Condition', priority: 'primary' },
       { key: 'myPlan', label: 'My Plan', priority: 'primary' },
-      { key: 'actions', label: 'Review', pinned: true },
+      { key: 'actions', label: 'Actions', pinned: true },
       { key: 'colConfig', label: '', pinned: true },
     ],
   },

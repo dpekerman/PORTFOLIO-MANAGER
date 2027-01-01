@@ -38,10 +38,6 @@
         }
         Rebuild Technical Evidence
       </button>
-      <button mat-flat-button type="button" (click)="addManualPlan()" data-testid="add-manual-plan">
-        <mat-icon>add_task</mat-icon>
-        Add Ad-hoc
-      </button>
       <button mat-stroked-button type="button" (click)="showArchivedPlans()">
         <mat-icon>inventory_2</mat-icon>
         Archived plans
@@ -153,6 +149,7 @@
         (manualPlanSet)="setManualPlan($event)"
         (openTradeWorkflow)="openAddPosition($event)"
         (openRiskWorkflow)="openManageRisk($event)"
+        (closePositionWorkflow)="closePosition($event)"
         (sortChanged)="setSort($event.key, $event.direction)"
       />
     }

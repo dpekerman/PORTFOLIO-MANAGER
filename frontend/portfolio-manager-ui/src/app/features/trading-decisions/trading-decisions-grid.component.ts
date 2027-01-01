@@ -25,6 +25,7 @@ import { MobileTableControlsComponent } from '../../shared/responsive-table/mobi
 import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { ROW_SELECTION } from '../../shared/row-selection/row-selection.directive';
 import { TradingDecisionDetailsComponent } from './trading-decision-details.component';
+import { SwingClosePositionService } from '../../core/services/swing-close-position.service';
 
 type TradingDecisionSortDirection = 'asc' | 'desc';
 
@@ -51,6 +52,7 @@ export const TRADING_DECISIONS_GRID_ID = 'trading-decisions';
 export class TradingDecisionsGridComponent {
   private readonly demo = inject(DemoModeStore);
   private readonly gridColumns = inject(GridColumnStore);
+  private readonly closePositions = inject(SwingClosePositionService);
 
   readonly rows = input.required<TradingDecisionRow[]>();
   readonly selectedRowKey = input<string | null>(null);
@@ -64,6 +66,7 @@ export class TradingDecisionsGridComponent {
   readonly manualPlanSet = output<TradingDecisionRow>();
   readonly openTradeWorkflow = output<TradingDecisionRow>();
   readonly openRiskWorkflow = output<TradingDecisionRow>();
+  readonly closePositionWorkflow = output<TradingDecisionRow>();
   readonly sortChanged = output<{ key: TradingDecisionSortKey; direction: TradingDecisionSortDirection }>();
 
   protected readonly gridId = TRADING_DECISIONS_GRID_ID;
@@ -150,6 +153,34 @@ export class TradingDecisionsGridComponent {
       WATCH: 'My watch price',
       PROTECT: 'My execution level',
     } as Record<TradingDecisionPlanIntent, string>)[intent ?? 'WATCH'];
+  }
+
+  protected hasReviewAction(row: TradingDecisionRow): boolean {
+    return row.actionProvenance !== 'ManualPlan'
+      || row.owned
+      || !!row.primaryTechnicalLevel
+      || row.details.savedRisk.length > 0;
+  }
+
+  protected reviewActionLabel(row: TradingDecisionRow): string {
+    return row.owned ? 'Open Position Details' : 'Review application analysis';
+  }
+
+  protected canHide(row: TradingDecisionRow): boolean {
+    return row.actionProvenance !== 'ManualPlan'
+      && row.appAction !== 'No app recommendation';
+  }
+
+  protected canCreatePosition(row: TradingDecisionRow): boolean {
+    const intent = row.manualPlans?.[0]?.intent;
+    return row.category === 'Buy'
+      || row.category === 'Watch'
+      || intent === 'BUY'
+      || intent === 'ADD';
+  }
+
+  protected canClosePosition(row: TradingDecisionRow): boolean {
+    return row.owned && this.closePositions.hasEligibleLotForSymbol(row.symbol);
   }
 
   protected isTrimOrProtect(action: string): boolean {

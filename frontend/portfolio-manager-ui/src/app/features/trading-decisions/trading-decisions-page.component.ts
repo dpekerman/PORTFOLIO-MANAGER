@@ -30,6 +30,7 @@ import { AddStockDialogComponent, AddStockDialogData } from '../portfolio/add-st
 import { openManageRiskDialog } from '../../shared/manage-risk-dialog/manage-risk-dialog.component';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
 import { exportTradingDecisions } from './trading-decisions-export';
+import { SwingClosePositionService } from '../../core/services/swing-close-position.service';
 
 @Component({
   selector: 'app-trading-decisions-page',
@@ -55,6 +56,7 @@ export class TradingDecisionsPageComponent {
   private readonly snackBar = inject(MatSnackBar);
   private readonly demo = inject(DemoModeStore);
   private readonly route = inject(ActivatedRoute);
+  private readonly closePositions = inject(SwingClosePositionService);
   private deepLinkApplied = false;
 
   constructor() {
@@ -126,14 +128,6 @@ export class TradingDecisionsPageComponent {
       .toPromise();
     if (!confirmed) return;
     await this.store.hide(rowKey);
-  }
-
-  protected addManualPlan(): void {
-    this.dialog.open(ManualPlanDialogComponent, {
-      width: '720px',
-      maxWidth: 'calc(100vw - 24px)',
-      autoFocus: 'first-tabbable',
-    });
   }
 
   protected setManualPlan(row: TradingDecisionRow): void {
@@ -214,6 +208,10 @@ export class TradingDecisionsPageComponent {
       companyName: row.companyName,
       role: row.role ?? undefined,
     });
+  }
+
+  protected closePosition(row: TradingDecisionRow): void {
+    void this.closePositions.openForSymbol(row.symbol);
   }
 
   protected export(format: 'csv' | 'xlsx'): void {

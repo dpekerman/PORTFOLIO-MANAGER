@@ -4,6 +4,7 @@ import {
   completeAutomaticTechnicalEvidenceMock,
   tradingDecisionState,
 } from './fixtures/trading-decisions';
+import { portfolioSummaries } from './fixtures/portfolio';
 
 test.describe('PM-009 Trading Decisions', () => {
   test.beforeEach(async ({ page }) => {
@@ -31,7 +32,7 @@ test.describe('PM-009 Trading Decisions', () => {
   test('opens evidence details and removes a row for today', async ({ page }) => {
     await page.getByRole('button', { name: 'All', exact: true }).click();
     const exitRow = page.locator('tr.decision-row').filter({ hasText: 'TSTEX.TO' });
-    await exitRow.getByRole('button', { name: 'Details' }).click();
+    await exitRow.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
     const immediateExpansion = exitRow.locator('xpath=following-sibling::tr[1]');
     await expect(immediateExpansion).toHaveClass(/detail-row/);
@@ -45,15 +46,15 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(immediateExpansion).toContainText('Confirmed support');
     await immediateExpansion.getByRole('button', { name: 'Hide Details' }).click();
     await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toHaveCount(0);
-    await exitRow.getByRole('button', { name: 'Details' }).click();
+    await exitRow.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
 
-    await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    await exitRow.getByRole('button', { name: 'Hide system decision for today' }).click();
     const confirmation = page.getByRole('dialog');
     await expect(confirmation).toContainText('Hide TSTEX.TO for today?');
     await confirmation.getByRole('button', { name: 'Keep visible' }).click();
     await expect(page.getByTestId('trading-decisions-table')).toContainText('TSTEX.TO');
 
-    await exitRow.getByRole('button', { name: 'Remove for today' }).click();
+    await exitRow.getByRole('button', { name: 'Hide system decision for today' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Hide for today' }).click();
     await expect(page.getByTestId('trading-decisions-table')).not.toContainText('TSTEX.TO');
     await expect(page.getByTestId('exit-card')).toContainText('0');
@@ -105,7 +106,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).toContainText('STARTER ENTRY');
     await expect(row).toContainText('SUPPORT HELD');
     await expect(row).toContainText('Support held; review entry');
-    await row.getByRole('button', { name: 'Details' }).click();
+    await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
     await expect(details.getByRole('heading', { name: 'Intraday technical confirmation' })).toBeVisible();
     await expect(details).toContainText('3 / 3');
@@ -135,7 +136,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).toContainText('STARTER ENTRY');
     await expect(row).toContainText('DATA ISSUE');
     await expect(row).not.toContainText('SUPPORT HELD');
-    await row.getByRole('button', { name: 'Details' }).click();
+    await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
     await expect(details).toContainText('Historical technical progress remains persisted');
     await expect(details).toContainText('3 / 3');
@@ -345,9 +346,10 @@ test.describe('PM-009 Trading Decisions', () => {
 
     await row.getByRole('button', { name: 'Edit My Plan' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('Structural support:');
-    await expect(dialog).toContainText('Technical resistance:');
-    await expect(dialog).toContainText('Shown in My Level');
+    await expect(dialog.getByRole('combobox', { name: 'Action' })).toBeVisible();
+    await expect(dialog.getByRole('spinbutton', { name: 'Price Level' })).toBeVisible();
+    await expect(dialog.getByLabel('Notes (optional)')).toBeVisible();
+    await expect(dialog).toContainText('Generated monitoring condition');
   });
 
   test('shows a reached personal level without claiming technical confirmation', async ({ page }) => {
@@ -382,7 +384,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).toContainText('ENTRY REACHED');
     await expect(row).not.toContainText('TARGET REACHED');
     await expect(row).toContainText('My sell price reached; review plan');
-    await row.getByRole('button', { name: 'Details' }).click();
+    await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
     await expect(details).toContainText('Personal price condition');
     await expect(details).toContainText('not a technical confirmation or an authoritative BUY');
@@ -432,7 +434,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).toContainText('Profit Protection Watch');
     await expect(row).toContainText('Review protection; do not add');
     await expect(row).not.toContainText('BUY / START');
-    await row.getByRole('button', { name: 'Details' }).click();
+    await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
     await expect(details).toContainText('Provider historical range');
     await expect(details).toContainText('FullProviderListingHistory');
@@ -469,7 +471,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).toContainText('DIRECTION UNVERIFIED');
     await expect(row).toContainText('Target direction unverified');
     await expect(row).not.toContainText('REACHED');
-    await row.getByRole('button', { name: 'Details' }).click();
+    await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     await expect(page.locator('tr.detail-row.has-expanded-content'))
       .toContainText('Target direction is not recorded');
   });
@@ -506,41 +508,58 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(page.getByRole('button', { name: 'All', exact: true })).toBeEnabled();
   });
 
-  test('set-plan templates only prefill wording and intent', async ({ page }) => {
+  test('My Plan uses exactly action, price and optional notes', async ({ page }) => {
     await page.getByRole('button', { name: 'Set My Plan' }).click();
     const dialog = page.getByRole('dialog');
-    const templates = [
-      ['BUY Starter Position', 'BUY', 'BUY Starter Position'],
-      ['ADD on Pullback', 'ADD', 'ADD on Pullback'],
-      ['TRIM Partial / On Strength', 'TRIM', 'TRIM Partial / On Strength'],
-      ['SELL / EXIT', 'SELL', 'SELL / EXIT'],
-      ['PROTECT / Hold + Raise Stop', 'PROTECT', 'PROTECT / Hold + Raise Stop'],
-      ['WATCH for Confirmation', 'WATCH', 'WATCH for Confirmation'],
-      ['REDUCE / ROTATE', 'SELL', 'REDUCE / ROTATE'],
-    ] as const;
-    for (const [template, intent, action] of templates) {
-      await dialog.getByRole('combobox', { name: 'Plan template' }).click();
-      await page.getByRole('option', { name: template, exact: true }).click();
-      await expect(page.getByRole('listbox', { name: 'Plan template' })).toBeHidden();
-      await expect(dialog.getByLabel('Intent')).toContainText(intent);
-      await expect(dialog.getByLabel('Manual action')).toHaveValue(action);
-    }
-    await dialog.getByRole('combobox', { name: 'Plan template' }).click();
-    await page.getByRole('option', { name: 'CUSTOM', exact: true }).click();
-    await expect(page.getByRole('listbox', { name: 'Plan template' })).toBeHidden();
-    await dialog.getByLabel('Manual action').fill('MY EXACT CUSTOM WORDING');
-    await expect(dialog.getByLabel('Manual action')).toHaveValue('MY EXACT CUSTOM WORDING');
-    await expect(dialog.getByRole('spinbutton', { name: 'Target', exact: true })).toHaveValue('');
-    await expect(dialog.getByLabel('Percentage')).toHaveValue('');
+    await expect(dialog.getByRole('combobox', { name: 'Action' })).toBeVisible();
+    await expect(dialog.getByRole('spinbutton', { name: 'Price Level' })).toBeVisible();
+    await expect(dialog.getByLabel('Notes (optional)')).toBeVisible();
+    await dialog.getByRole('combobox', { name: 'Action' }).click();
+    await expect(page.getByRole('option')).toHaveCount(12);
+    await page.getByRole('option', { name: 'Protect profits', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('2920');
+    await expect(dialog).toContainText(
+      'Protect profits when price falls to C$2,920 or below.',
+    );
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('0');
+    await expect(dialog).toContainText('Enter a finite price greater than zero.');
+    await expect(dialog.getByRole('button', { name: 'Save Plan' })).toBeDisabled();
   });
 
   test('opens existing trade workflow without saving a position', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add position' }).click();
+    await page.getByRole('button', { name: 'Create Position' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Add Stock to Portfolio');
     await expect(dialog.getByRole('combobox', { name: 'Stock Symbol' })).toHaveValue('TSTBY.TO');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByTestId('manual-card')).toContainText('4');
+  });
+
+  test('opens the existing Close Position workflow and cancels without changing holdings', async ({ page }) => {
+    const closeable = structuredClone(portfolioSummaries[0]);
+    closeable.item = {
+      ...closeable.item,
+      id: 99001,
+      symbol: 'TSTEX.TO',
+      companyName: 'TSTEX.TO Synthetic Company',
+      shares: 10,
+      transactionType: 'OPEN',
+      isManual: false,
+    };
+    await page.route('**/api/stocks/quotes/snapshot', async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify([closeable]),
+      });
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Exits', exact: true }).click();
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTEX.TO' });
+    await row.getByRole('button', { name: 'Close Position' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Close Position · TSTEX.TO');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByTestId('exit-card')).toContainText('1');
   });
 
   test('exports all matching rows with current filters', async ({ page }) => {
@@ -558,39 +577,32 @@ test.describe('PM-009 Trading Decisions', () => {
 
   test('adds, edits, archives and restores a manual plan', async ({ page }) => {
     test.slow();
-    await page.getByTestId('add-manual-plan').click();
+    await page.getByRole('button', { name: 'Set My Plan' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
-    await page.getByRole('option', { name: /AAPL/ }).first().click();
-    await dialog.getByLabel('Manual action').fill('WATCH THE RETEST');
-    await dialog.getByLabel('Intent').click();
-    await page.getByRole('option', { name: 'WATCH', exact: true }).click();
-    await expect(page.getByRole('listbox', { name: 'Intent' })).toBeHidden();
-    await dialog.getByLabel('Entry / personal level').fill('190');
-    await dialog.getByRole('combobox', { name: 'Entry monitoring condition' }).click({ force: true });
-    await page.getByRole('option', { name: 'At or below', exact: true }).click();
-    await expect(page.getByRole('listbox', { name: 'Entry monitoring condition' })).toBeHidden();
+    await dialog.getByRole('combobox', { name: 'Action' }).click();
+    await page.getByRole('option', { name: 'Buy on pullback', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('19');
+    await dialog.getByLabel('Notes (optional)').fill('Watch for a disciplined pullback.');
     await dialog.getByRole('button', { name: 'Save Plan' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('manual-card')).toContainText('5');
 
     await page.getByTestId('manual-card').click();
-    const aapl = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
-    await aapl.getByRole('button', { name: 'Edit My Plan' }).click();
-    await expect(dialog.getByLabel('Entry / personal level')).toHaveValue('190');
-    await expect(dialog.getByRole('combobox', { name: 'Entry monitoring condition' })).toContainText('At or below');
-    await dialog.getByLabel('Entry / personal level').fill('191');
-    await dialog.getByRole('combobox', { name: 'Entry monitoring condition' }).click({ force: true });
-    await page.getByRole('option', { name: 'At or above', exact: true }).click();
-    await expect(page.getByRole('listbox', { name: 'Entry monitoring condition' })).toBeHidden();
+    const personal = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' }).filter({ hasText: 'Buy on pullback' });
+    await personal.getByRole('button', { name: 'Edit My Plan' }).click();
+    await expect(dialog.getByRole('spinbutton', { name: 'Price Level' })).toHaveValue('19');
+    await expect(dialog.getByLabel('Notes (optional)')).toHaveValue('Watch for a disciplined pullback.');
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('18.5');
     await dialog.getByRole('button', { name: 'Update Plan' }).click();
     await expect(dialog).toBeHidden();
 
     const mda = page.locator('tr.decision-row').filter({ hasText: 'MDA.TO' });
     await mda.getByRole('button', { name: 'Edit My Plan' }).click();
-    await dialog.getByLabel('Manual action').fill('TRIM 25% REVIEWED');
+    await dialog.getByRole('combobox', { name: 'Action' }).click();
+    await page.getByRole('option', { name: 'Trim on strength', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('48');
     await dialog.getByRole('button', { name: 'Update Plan' }).click();
-    await expect(page.getByTestId('trading-decisions-table')).toContainText('TRIM 25% REVIEWED');
+    await expect(page.getByTestId('trading-decisions-table')).toContainText('Trim on strength');
 
     const cnr = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
     await cnr.getByRole('button', { name: 'Remove My Plan' }).click();
@@ -607,30 +619,27 @@ test.describe('PM-009 Trading Decisions', () => {
     await page.reload();
     await expect(page.getByTestId('manual-card')).toContainText('5');
     await page.getByTestId('manual-card').click();
-    await page.locator('tr.decision-row').filter({ hasText: 'AAPL' })
+    await page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' }).filter({ hasText: 'Buy on pullback' })
       .getByRole('button', { name: 'Edit My Plan' }).click();
-    await expect(dialog.getByLabel('Entry / personal level')).toHaveValue('191');
-    await expect(dialog.getByRole('combobox', { name: 'Entry monitoring condition' })).toContainText('At or above');
+    await expect(dialog.getByRole('spinbutton', { name: 'Price Level' })).toHaveValue('18.5');
   });
 
   test('automatically discovers technical levels after a manual plan saves', async ({ page }) => {
-    await page.getByTestId('add-manual-plan').click();
+    await page.getByRole('button', { name: 'Set My Plan' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
-    await page.getByRole('option', { name: /AAPL/ }).first().click();
-    await dialog.getByLabel('Manual action').fill('SELL / EXIT');
-    await dialog.getByLabel('Intent').click();
-    await page.getByRole('option', { name: 'SELL', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Action' }).click();
+    await page.getByRole('option', { name: 'Sell on strength', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('25');
     await dialog.getByRole('button', { name: 'Save Plan' }).click();
 
     await expect(dialog).toBeHidden();
-    await expect(page.getByText('Technical evidence for AAPL is available.')).toBeVisible();
+    await expect(page.getByText('Technical evidence for TSTBY.TO is available.')).toBeVisible();
     await page.getByTestId('manual-card').click();
     const allFields = page.getByLabel('Show all fields on each card').first();
     if (await allFields.isVisible() && await allFields.getAttribute('aria-checked') !== 'true') {
       await allFields.click();
     }
-    const row = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
     await expect(row).toContainText('100.00');
     await expect(row).toContainText('96.00');
     await expect(row).toContainText('105.00');
@@ -660,13 +669,11 @@ test.describe('PM-009 Trading Decisions', () => {
       });
     });
 
-    await page.getByTestId('add-manual-plan').click();
+    await page.getByRole('button', { name: 'Set My Plan' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('combobox', { name: 'Ticker' }).fill('AAPL');
-    await page.getByRole('option', { name: /AAPL/ }).first().click();
-    await dialog.getByLabel('Manual action').fill('SELL / EXIT');
-    await dialog.getByLabel('Intent').click();
-    await page.getByRole('option', { name: 'SELL', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Action' }).click();
+    await page.getByRole('option', { name: 'Sell on strength', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('25');
     await dialog.getByRole('button', { name: 'Save Plan' }).click();
     await expect(dialog).toBeHidden();
     await expect.poll(() => firstRequest).toBe(false);
@@ -674,7 +681,7 @@ test.describe('PM-009 Trading Decisions', () => {
     await page.reload();
 
     await page.getByTestId('manual-card').click();
-    const row = page.locator('tr.decision-row').filter({ hasText: 'AAPL' });
+    const row = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
     await expect(row).toContainText('96.00');
   });
 
@@ -716,7 +723,7 @@ test.describe('PM-009 Trading Decisions', () => {
       await page
         .locator('tr.decision-row')
         .filter({ hasText: 'TSTEX.TO' })
-        .getByRole('button', { name: 'Details' })
+        .getByRole('button', { name: /Review application analysis|Open Position Details/ })
         .click();
       await expect(page.getByRole('heading', { name: 'TSTEX.TO — REVIEW STOP BREACH' })).toBeVisible();
       await page.screenshot({
@@ -728,12 +735,6 @@ test.describe('PM-009 Trading Decisions', () => {
         path: '../../artifacts/pm009-enhancements-ui/desktop-manual-plans.png',
         fullPage: true,
       });
-      await page.getByTestId('add-manual-plan').click();
-      await page.screenshot({
-        path: '../../artifacts/pm009-enhancements-ui/desktop-add-manual-plan.png',
-        fullPage: true,
-      });
-      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'All', exact: true }).click();
       await page.getByTestId('trading-decisions-table').locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' })
         .getByRole('button', { name: 'Set My Plan' }).click();
@@ -745,6 +746,13 @@ test.describe('PM-009 Trading Decisions', () => {
       await page.getByTestId('manual-card').click();
       await page.screenshot({
         path: `../../artifacts/pm009-enhancements-ui/${info.project.name}-manual-plans.png`,
+        fullPage: true,
+      });
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      await page.getByTestId('trading-decisions-table').locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' })
+        .getByRole('button', { name: 'Set My Plan' }).click();
+      await page.screenshot({
+        path: `../../artifacts/pm009-enhancements-ui/${info.project.name}-set-my-plan.png`,
         fullPage: true,
       });
     }
