@@ -27,9 +27,10 @@ Natural live-market crossings, user/Liz manual UAT, and Controlled/Real Live not
 | Baseline commit | `b2c33817ddcb7ba4f0b790275de2a608ae813806` |
 | Baseline subject | Merge pull request #105 from `dpekerman/fix/pm-024-verification-fixes` |
 | Local/remote `develop` divergence before branching | 0 behind, 0 ahead |
-| Branch divergence from fetched baseline | 0 committed changes ahead; implementation remains uncommitted as required |
-| Final implementation commit | Not committed |
-| Push, merge, or deployment | Not performed |
+| Branch remote | `origin/fix/pm-009-trading-decisions-uat-remediation` |
+| Final implementation commit | `413f74a70a20e707b4fc938726c13b625ad5a075` |
+| Pull request | #106, https://github.com/dpekerman/PORTFOLIO-MANAGER/pull/106 |
+| Push, merge, or deployment | Feature branch pushed and PR opened; merge/deployment not performed |
 
 The baseline includes the previously approved PM-009 personal-level direction work through merge `0d208f5` and the subsequent PM-024 verification merge `b2c3381`. PM-024 code was present in the baseline but was not modified by this package.
 
@@ -38,8 +39,10 @@ The baseline includes the previously approved PM-009 personal-level direction wo
 - `develop` and `origin/develop` were reconciled by `git fetch --prune origin develop`.
 - The worktree was clean before the branch was created.
 - The remote was not changed.
-- Package changes are currently local and uncommitted on the dedicated branch.
+- Package changes are committed and pushed on the dedicated remote branch.
 - Final `git diff --check` reported no whitespace errors.
+
+An initial feature push inherited the `origin/develop` upstream and advanced `develop` directly. The direct change was content-restored with a normal revert commit, without force-push. The implementation was then recreated on the dedicated feature branch at commit `413f74a70a20e707b4fc938726c13b625ad5a075` and submitted as PR #106. This recovery preserves the original implementation evidence and prevents review from bypassing the pull-request process.
 
 ## 4. Existing architecture audited
 
@@ -514,7 +517,7 @@ Excluded per approval:
 3. Perform manual UAT using a safe test database/fixtures for transaction-changing scenarios.
 4. Observe a natural or controlled Shadow crossing only under an approved operational procedure.
 5. Resolve the four legacy direction-unresolved plans manually through the new action mapping; do not infer their intent automatically.
-6. Only after independent approval, decide separately whether to commit, push, merge or deploy.
+6. Review and approve PR #106 before merge or deployment.
 7. Package 2 and Package 3 require a new explicit scope.
 
 ## 27. Model-selection recommendation
