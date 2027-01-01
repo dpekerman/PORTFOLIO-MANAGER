@@ -7,6 +7,7 @@ import {
   TradingDecisionPlan,
   TradingDecisionsResponse,
   RebuildTradingDecisionTechnicalEvidenceResult,
+  ReplaceTradingDecisionPlanRequest,
   UpdateTradingDecisionPlanRequest,
 } from '../models/portfolio.models';
 
@@ -59,6 +60,16 @@ export class TradingDecisionsApiService {
     request: UpdateTradingDecisionPlanRequest,
   ): Observable<TradingDecisionPlan> {
     return this.http.put<TradingDecisionPlan>(`${BASE}/manual-plans/${id}`, request);
+  }
+
+  replaceManualPlan(
+    id: number,
+    request: ReplaceTradingDecisionPlanRequest,
+  ): Observable<TradingDecisionPlan> {
+    return this.http.post<TradingDecisionPlan>(
+      `${BASE}/manual-plans/${id}/replace`,
+      request,
+    );
   }
 
   archiveManualPlan(id: number, rowVersion: string, reason: string): Observable<void> {

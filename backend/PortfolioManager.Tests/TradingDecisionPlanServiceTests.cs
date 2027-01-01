@@ -12,19 +12,21 @@ public sealed class TradingDecisionPlanServiceTests
     private const string Other = "owner-2";
 
     [Fact]
-    public async Task Create_AllowsDistinctRoles_ButRejectsAccidentalActiveDuplicate()
+    public async Task Create_EnforcesOneActivePlanPerTickerListing()
     {
         await using var db = Db();
         var service = Service(db);
 
-        await service.CreateAsync(Owner, Request("MDA.TO", "Swing", "TRIM", "TRIM 25%"), CancellationToken.None);
-        var otherRole = await service.CreateAsync(
-            Owner, Request("MDA.TO", "Non-Swing", "TRIM", "TRIM 25%"), CancellationToken.None);
-
+        var original = await service.CreateAsync(
+            Owner, Request("MDA.TO", "Swing", "TRIM", "TRIM 25%"), CancellationToken.None);
         await Assert.ThrowsAsync<TradingDecisionPlanConflictException>(() =>
-            service.CreateAsync(Owner, Request("MDA.TO", "Swing", "TRIM", "TRIM 25%"), CancellationToken.None));
-        Assert.NotEqual(0, otherRole.Id);
-        Assert.Equal(2, (await service.GetActiveAsync(Owner, CancellationToken.None)).Count);
+            service.CreateAsync(
+                Owner, Request("MDA.TO", "Non-Swing", "SELL", "Sell on weakness")
+                    with { TargetPrice = 48m, TargetDirection = TradingDecisionTriggerDirections.Down },
+                CancellationToken.None));
+
+        Assert.NotEqual(0, original.Id);
+        Assert.Single(await service.GetActiveAsync(Owner, CancellationToken.None));
     }
 
     [Fact]
@@ -168,6 +170,104 @@ public sealed class TradingDecisionPlanServiceTests
                 EntryPrice = 19m,
                 EntryDirection = "Side",
             }, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("Buy on pullback", "BUY", "Entry", "Down")]
+    [InlineData("Buy on breakout", "BUY", "Entry", "Up")]
+    [InlineData("Add on pullback", "ADD", "Entry", "Down")]
+    [InlineData("Add on breakout", "ADD", "Entry", "Up")]
+    [InlineData("Trim on strength", "TRIM", "Target", "Up")]
+    [InlineData("Trim on weakness", "TRIM", "Target", "Down")]
+    [InlineData("Sell on strength", "SELL", "Target", "Up")]
+    [InlineData("Sell on weakness", "SELL", "Target", "Down")]
+    [InlineData("Protect profits", "PROTECT", "Stop", "Down")]
+    [InlineData("Watch price rise", "WATCH", "Entry", "Up")]
+    [InlineData("Watch price decline", "WATCH", "Entry", "Down")]
+    public async Task ApprovedAction_DerivesCanonicalFields(
+        string action, string intent, string level, string direction)
+    {
+        await using var db = Db();
+        var request = Request("ACTION.TO", "Swing", "WATCH", action);
+        request = level switch
+        {
+            "Entry" => request with { EntryPrice = 19m },
+            "Target" => request with { TargetPrice = 19m },
+            _ => request with { StopPrice = 19m },
+        };
+
+        var plan = await Service(db).CreateAsync(Owner, request, CancellationToken.None);
+
+        Assert.Equal(intent, plan.Intent);
+        Assert.Equal(action, plan.ManualAction);
+        Assert.Equal(level == "Entry" ? direction : null, plan.EntryDirection);
+        Assert.Equal(level == "Target" ? direction : null, plan.TargetDirection);
+        Assert.Equal(level == "Stop" ? direction : null, plan.StopDirection);
+        Assert.NotNull(plan.NextCondition);
+    }
+
+    [Fact]
+    public async Task ApprovedAction_RejectsZeroOrNonFiniteCompatiblePrice()
+    {
+        await using var db = Db();
+        var service = Service(db);
+
+        await Assert.ThrowsAsync<TradingDecisionPlanValidationException>(() =>
+            service.CreateAsync(
+                Owner,
+                Request("ZERO.TO", "Swing", "BUY", "Buy on pullback")
+                    with { EntryPrice = 0m },
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task LegacyReplacement_ArchivesAllOriginalFieldsAndCreatesOneActivePlan()
+    {
+        await using var db = Db();
+        var service = Service(db);
+        var legacy = await service.CreateAsync(
+            Owner,
+            Request("LEGACY-MULTI.TO", "Swing", "BUY", "Legacy multi-level") with
+            {
+                EntryPrice = 19m,
+                EntryDirection = TradingDecisionTriggerDirections.Down,
+                TargetPrice = 25m,
+                TargetDirection = TradingDecisionTriggerDirections.Up,
+                StopPrice = 17m,
+                StopDirection = TradingDecisionTriggerDirections.Down,
+                Percentage = 25m,
+                Quantity = 10m,
+                Notes = "Preserve this note",
+            },
+            CancellationToken.None);
+
+        var replacement = await service.ReplaceAsync(
+            Owner,
+            legacy.Id,
+            new ReplaceTradingDecisionPlanRequest(
+                legacy.RowVersion,
+                "User confirmed simplified-plan transition.",
+                Request("LEGACY-MULTI.TO", "Swing", "BUY", "Buy on pullback") with
+                {
+                    EntryPrice = 18.5m,
+                    Percentage = legacy.Percentage,
+                    Quantity = legacy.Quantity,
+                    Notes = "Simplified note",
+                }),
+            CancellationToken.None);
+
+        var active = Assert.Single(await service.GetActiveAsync(Owner, CancellationToken.None));
+        var archived = Assert.Single(await service.GetArchivedAsync(Owner, CancellationToken.None));
+        Assert.Equal(replacement.Id, active.Id);
+        Assert.Equal(19m, archived.EntryPrice);
+        Assert.Equal(25m, archived.TargetPrice);
+        Assert.Equal(17m, archived.StopPrice);
+        Assert.Equal(25m, archived.Percentage);
+        Assert.Equal(10m, archived.Quantity);
+        Assert.Equal("Preserve this note", archived.Notes);
+        Assert.Equal(18.5m, active.EntryPrice);
+        Assert.Null(active.TargetPrice);
+        Assert.Null(active.StopPrice);
     }
 
     private static AppDbContext Db()

@@ -38,11 +38,30 @@ const columns: readonly ExportColumn[] = [
   { header: 'Technical Level', kind: 'money', value: (r) => r.primaryTechnicalLevel?.anchorPrice ?? null },
   { header: 'Technical Level Type', kind: 'text', value: (r) => r.primaryTechnicalLevel?.label ?? r.primaryTechnicalLevel?.kind ?? null },
   { header: 'Structural Support', kind: 'money', value: (r) => secondarySupport(r)?.anchorPrice ?? null },
-  { header: 'Resistance', kind: 'money', value: (r) => r.levels.resistance },
-  { header: 'My Level', kind: 'money', value: (r) => r.targetTechnicalLevel?.anchorPrice ?? firstPlan(r)?.entryPrice ?? null },
-  { header: 'My Level Type', kind: 'text', value: (r) => r.targetTechnicalLevel?.kind ?? null },
+  { header: 'Resistance', kind: 'money', value: (r) => r.resistanceTechnicalLevel?.anchorPrice ?? null },
+  { header: 'My Level', kind: 'money', value: (r) => r.targetTechnicalLevel?.anchorPrice ?? null },
+  { header: 'My Level Type', kind: 'text', value: (r) =>
+    r.targetTechnicalLevel?.label ?? r.targetTechnicalLevel?.kind ?? null },
+  { header: 'My Level Currency', kind: 'text', value: (r) => r.targetTechnicalLevel?.currency ?? null },
+  { header: 'My Level Direction', kind: 'text', value: (r) =>
+    r.targetTechnicalLevel?.triggerDirection ?? null },
+  { header: 'My Level Signed Distance %', kind: 'pct', value: (r) =>
+    r.targetTechnicalLevel?.distancePct ?? null },
+  { header: 'Personal Status', kind: 'text', value: (r) =>
+    r.personalCondition?.state ?? r.decisionStatus ?? null },
+  { header: 'Status', kind: 'text', value: (r) =>
+    r.personalCondition?.displayLabel ?? r.decisionStatus ?? null },
+  { header: 'Next Condition', kind: 'text', value: (r) =>
+    r.shortNextCondition ?? r.technicalWatchNextCondition ?? r.nextCondition ?? null },
+  { header: 'Personal Notes', kind: 'text', value: (r) => firstPlan(r)?.notes ?? null },
+  { header: 'Personal Monitoring Reason', kind: 'text', value: (r) =>
+    r.personalCondition?.reason ?? null },
+  { header: 'Saved Personal Entry', kind: 'money', value: (r) => firstPlan(r)?.entryPrice ?? null },
   { header: 'Saved Personal Target', kind: 'money', value: (r) => firstPlan(r)?.targetPrice ?? null },
-  { header: 'Stop', kind: 'money', value: (r) => firstPlan(r)?.stopPrice ?? r.levels.stop },
+  { header: 'Saved Personal Stop', kind: 'money', value: (r) => firstPlan(r)?.stopPrice ?? null },
+  { header: 'Saved Entry Direction', kind: 'text', value: (r) => firstPlan(r)?.entryDirection ?? null },
+  { header: 'Saved Target Direction', kind: 'text', value: (r) => firstPlan(r)?.targetDirection ?? null },
+  { header: 'Saved Stop Direction', kind: 'text', value: (r) => firstPlan(r)?.stopDirection ?? null },
   { header: 'Percentage', kind: 'pct', value: (r) => firstPlan(r)?.percentage ?? null },
   { header: 'Quantity', kind: 'text', value: (r) => firstPlan(r)?.quantity ?? null },
   { header: 'Application Next Condition', kind: 'text', value: (r) => r.applicationNextCondition ?? r.nextCondition },
@@ -93,6 +112,15 @@ export function exportTradingDecisions(options: ExportOptions): void {
 export function safeSpreadsheetText(value: ExportCell): ExportCell {
   if (typeof value !== 'string') return value;
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
+export function buildTradingDecisionExport(
+  rows: readonly TradingDecisionRow[],
+): readonly { header: string; cells: readonly ExportCell[] }[] {
+  return columns.map((column) => ({
+    header: column.header,
+    cells: rows.map((row) => column.value(row)),
+  }));
 }
 
 function toCsv(rows: readonly ExportCell[][]): string {
