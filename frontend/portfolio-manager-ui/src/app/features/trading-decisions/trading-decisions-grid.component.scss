@@ -62,9 +62,7 @@ small {
 
 .status-chip {
   max-width: none;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
+  white-space: nowrap;
   color: #5d6674;
   background: #edf0f4;
 }
@@ -73,8 +71,7 @@ small {
 .status-chip[data-status='SUPPORT HELD'],
 .status-chip[data-status='BREAKOUT HELD'],
 .status-chip[data-status='PERSONAL LEVEL REACHED'],
-.status-chip[data-status='PERSONAL CONDITION SATISFIED'],
-.status-chip[data-status='RE-ARMED'] {
+.status-chip[data-status='PERSONAL CONDITION SATISFIED'] {
   color: #16613f;
   background: #d8f3e5;
 }
@@ -163,8 +160,8 @@ small {
 }
 
 .row-actions {
-  width: 250px;
-  min-width: 250px;
+  width: 205px;
+  min-width: 205px;
   white-space: nowrap;
   text-align: center;
   vertical-align: middle;
@@ -193,8 +190,8 @@ small {
 }
 
 .review-column {
-  width: 250px;
-  min-width: 250px;
+  width: 205px;
+  min-width: 205px;
   text-align: center;
 }
 
@@ -383,7 +380,7 @@ small {
 
   .mat-column-actions,
   .review-column {
-    width: 250px;
+    width: 205px;
   }
 
   .decisions-table td.row-actions {

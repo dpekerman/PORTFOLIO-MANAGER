@@ -264,11 +264,6 @@ public sealed record UpdateTradingDecisionPlanRequest(
     string? TargetDirection = null,
     string? StopDirection = null);
 
-public sealed record ReplaceTradingDecisionPlanRequest(
-    string RowVersion,
-    string ArchiveReason,
-    CreateTradingDecisionPlanRequest Plan);
-
 public sealed record ArchiveTradingDecisionPlanRequest(string Reason, string RowVersion);
 public sealed record RestoreTradingDecisionPlanRequest(string RowVersion);
 

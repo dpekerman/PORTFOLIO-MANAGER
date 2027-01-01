@@ -76,7 +76,6 @@ import {
   restoreManualPlanMock,
   tradingDecisionState,
   updateManualPlanMock,
-  replaceManualPlanMock,
 } from '../fixtures/trading-decisions';
 
 /** Applies the server-side filters the real endpoint supports (enough for the e2e scenarios). */
@@ -285,11 +284,6 @@ on('POST', /^\/api\/trading-decisions\/manual-plans$/, (request) =>
 on('PUT', /^\/api\/trading-decisions\/manual-plans\/(\d+)$/, (request) => {
   const id = Number(request.path.split('/').pop());
   return updateManualPlanMock(id, request.body as never);
-});
-on('POST', /^\/api\/trading-decisions\/manual-plans\/(\d+)\/replace$/, (request) => {
-  const id = Number(request.path.split('/').slice(-2)[0]);
-  const body = request.body as { plan: Parameters<typeof replaceManualPlanMock>[1] };
-  return replaceManualPlanMock(id, body.plan);
 });
 on('POST', /^\/api\/trading-decisions\/manual-plans\/(\d+)\/archive$/, (request) => {
   archiveManualPlanMock(Number(request.path.split('/').slice(-2)[0]));

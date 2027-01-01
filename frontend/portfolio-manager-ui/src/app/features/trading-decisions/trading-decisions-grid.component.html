@@ -156,26 +156,34 @@
     </ng-container>
 
     <ng-container matColumnDef="actions">
-      <th mat-header-cell *matHeaderCellDef class="review-column">Actions</th>
+      <th mat-header-cell *matHeaderCellDef class="review-column">Review</th>
       <td mat-cell *matCellDef="let row" class="row-actions">
         <div class="row-action-list">
-          @if (hasReviewAction(row)) {
-            <button mat-icon-button type="button"
-              [matTooltip]="selectedRowKey() === row.rowKey ? 'Hide Details' : reviewActionLabel(row)"
-              [attr.aria-label]="selectedRowKey() === row.rowKey ? 'Hide Details' : reviewActionLabel(row)"
-              (click)="$event.stopPropagation(); toggle(row)" data-testid="details-button">
-              <mat-icon>{{ selectedRowKey() === row.rowKey ? 'expand_less' : 'info' }}</mat-icon>
-            </button>
-          }
-          @if (canHide(row)) {
+          <button mat-icon-button type="button"
+            [matTooltip]="selectedRowKey() === row.rowKey ? 'Hide Details' : 'Details'"
+            [attr.aria-label]="selectedRowKey() === row.rowKey ? 'Hide Details' : 'Details'"
+            (click)="$event.stopPropagation(); toggle(row)" data-testid="details-button">
+            <mat-icon>{{ selectedRowKey() === row.rowKey ? 'expand_less' : 'info' }}</mat-icon>
+          </button>
+          @if (row.systemRowKey) {
             <button
               mat-icon-button
               type="button"
               matTooltip="Hide system decision for today"
               aria-label="Hide system decision for today"
-              (click)="$event.stopPropagation(); removeToday.emit(row.systemRowKey ?? row.rowKey)"
+              (click)="$event.stopPropagation(); removeToday.emit(row.systemRowKey)"
             >
               <mat-icon>visibility_off</mat-icon>
+            </button>
+          } @else if (!row.hasManualPlan) {
+            <button
+              mat-icon-button
+              type="button"
+              matTooltip="Remove for today"
+              aria-label="Remove for today"
+              (click)="$event.stopPropagation(); removeToday.emit(row.rowKey)"
+            >
+              <mat-icon>remove_circle_outline</mat-icon>
             </button>
           }
           @for (plan of row.manualPlans ?? []; track plan.id) {
@@ -209,26 +217,26 @@
               <mat-icon>edit_note</mat-icon>
             </button>
           }
-          @if (canCreatePosition(row)) {
+          @if (row.category === 'Buy' || row.category === 'Watch') {
             <button
               mat-icon-button
               type="button"
-              matTooltip="Create Position"
-              aria-label="Create Position"
+              matTooltip="Add position"
+              aria-label="Add position"
               (click)="$event.stopPropagation(); openTradeWorkflow.emit(row)"
             >
               <mat-icon>account_balance_wallet</mat-icon>
             </button>
           }
-          @if (canClosePosition(row)) {
+          @if (row.owned && row.details.savedRisk.length) {
             <button
               mat-icon-button
               type="button"
-              matTooltip="Close Position"
-              aria-label="Close Position"
-              (click)="$event.stopPropagation(); closePositionWorkflow.emit(row)"
+              matTooltip="Manage Risk"
+              aria-label="Manage Risk"
+              (click)="$event.stopPropagation(); openRiskWorkflow.emit(row)"
             >
-              <mat-icon>sell</mat-icon>
+              <mat-icon>shield</mat-icon>
             </button>
           }
         </div>

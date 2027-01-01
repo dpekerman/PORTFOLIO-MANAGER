@@ -140,15 +140,6 @@ public sealed class TradingDecisionsController(
         catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
     }
 
-    [HttpPost("manual-plans/{id:long}/replace")]
-    public async Task<ActionResult<TradingDecisionPlanDto>> ReplaceManualPlan(
-        long id, [FromBody] ReplaceTradingDecisionPlanRequest request, CancellationToken ct)
-    {
-        try { return Ok(await plans.ReplaceAsync(CurrentUserId(), id, request, ct)); }
-        catch (TradingDecisionPlanValidationException ex) { return BadRequest(new { title = ex.Message }); }
-        catch (TradingDecisionPlanConflictException ex) { return Conflict(new { title = ex.Message }); }
-    }
-
     [HttpPost("manual-plans/{id:long}/archive")]
     public async Task<IActionResult> ArchiveManualPlan(
         long id, [FromBody] ArchiveTradingDecisionPlanRequest request, CancellationToken ct)

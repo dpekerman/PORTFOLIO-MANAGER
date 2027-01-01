@@ -383,35 +383,6 @@ export const TradingDecisionsStore = signalStore(
       }
     };
 
-    const replaceManual = async (
-      id: number,
-      rowVersion: string,
-      archiveReason: string,
-      plan: CreateTradingDecisionPlanRequest,
-    ): Promise<void> => {
-      patchState(store, { manualSaving: true, manualError: null });
-      let saved = false;
-      try {
-        const replacement = await firstValueFrom(api.replaceManualPlan(id, {
-          rowVersion,
-          archiveReason,
-          plan,
-        }));
-        saved = true;
-        void ensureTechnicalEvidence(replacement.symbol);
-        await reload();
-        patchState(store, { manualSaving: false });
-      } catch (error) {
-        patchState(store, {
-          manualSaving: false,
-          manualError: saved
-            ? 'The legacy plan was replaced, but the board could not reload. Refresh the page before editing it.'
-            : backendMessage(error, 'Could not replace the legacy plan.'),
-        });
-        if (!saved) throw error;
-      }
-    };
-
     const archiveManual = async (
       plan: TradingDecisionPlan,
       reason = 'Archived from Trading Decisions by the user.',
@@ -462,7 +433,6 @@ export const TradingDecisionsStore = signalStore(
       loadArchived,
       createManual,
       updateManual,
-      replaceManual,
       archiveManual,
       restoreManual,
       clearManualError: () => patchState(store, { manualError: null }),

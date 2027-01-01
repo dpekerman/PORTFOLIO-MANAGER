@@ -382,8 +382,7 @@ public sealed class TradingDecisionMonitorService(
             state.FirstTouchedAtUtc = null;
             state.FirstCrossedAtUtc = null;
         }
-        if (transition.PreviousState != transition.CurrentState || transition.Rearmed)
-            state.PreviousState = transition.PreviousState;
+        state.PreviousState = transition.PreviousState;
         state.CurrentState = transition.CurrentState;
         if (transition.PreviousState != transition.CurrentState)
             state.StateEnteredAtUtc = target.SourceType == TradingDecisionMonitorSourceTypes.Technical

@@ -483,14 +483,6 @@ export function archiveManualPlanMock(id: number): void {
   tradingDecisionState.board.summary.total--;
 }
 
-export function replaceManualPlanMock(
-  id: number,
-  request: CreateTradingDecisionPlanRequest,
-): TradingDecisionPlan {
-  archiveManualPlanMock(id);
-  return createManualPlanMock(request);
-}
-
 export function restoreManualPlanMock(id: number): TradingDecisionPlan | null {
   const index = tradingDecisionState.archived.findIndex((plan) => plan.id === id);
   if (index < 0) return null;

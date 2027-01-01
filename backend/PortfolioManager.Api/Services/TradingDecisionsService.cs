@@ -294,7 +294,8 @@ public sealed class TradingDecisionsService(
                         && level.LevelKey == s.LevelKey
                         && level.AnchorPrice == s.AnchorPrice
                         && string.Equals(level.TriggerDirection, s.TriggerDirection,
-                            StringComparison.Ordinal)));
+                            StringComparison.Ordinal))
+                    && s.CurrentState != TradingDecisionMonitorStates.Wait);
                 var state = technicalState is not null
                             && technicalState.CurrentState != TradingDecisionMonitorStates.Wait
                     ? technicalState
@@ -1037,42 +1038,13 @@ public sealed class TradingDecisionsService(
                     : "My price condition reached; review plan",
             };
         }
+        if (row.Category != "Manual" || status != "MANUAL") return null;
         var plan = row.ManualPlans?.FirstOrDefault();
         if (plan is null) return null;
-        var planned = PersonalPlanNextCondition(plan);
-        if (planned is not null && status is "WAIT" or "MANUAL" or "RE-ARMED")
-            return planned;
-        if (status == "APPROACHING")
-            return planned is null ? null : $"Approaching {planned.TrimStart('W', 'a', 't', 'c', 'h', ' ')}";
         var hasOptionalLevel = plan.EntryPrice is > 0m || plan.TargetPrice is > 0m || plan.StopPrice is > 0m;
         return !hasOptionalLevel && plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add
             ? "Set review level"
             : "Review my plan";
-    }
-
-    private static string? PersonalPlanNextCondition(TradingDecisionPlanDto plan)
-    {
-        var action = TradingDecisionPersonalActionPolicy.Resolve(plan.ManualAction);
-        if (action is null) return null;
-        var value = action.Level switch
-        {
-            "Entry" => plan.EntryPrice,
-            "Target" => plan.TargetPrice,
-            "Stop" => plan.StopPrice,
-            _ => null,
-        };
-        if (value is not > 0m) return null;
-        var symbol = plan.Currency == "USD" ? "US$" : "C$";
-        var label = plan.Intent switch
-        {
-            TradingDecisionPlanIntents.Protect => "protective level",
-            TradingDecisionPlanIntents.Buy => "buy level",
-            TradingDecisionPlanIntents.Add => "add level",
-            TradingDecisionPlanIntents.Trim => "trim level",
-            TradingDecisionPlanIntents.Sell => "sell level",
-            _ => "personal price level",
-        };
-        return $"Watch {label} at {symbol}{value.Value:#,##0.####}";
     }
 
     private static bool IsIntradayTechnicalState(TradingDecisionMonitorState state) =>
@@ -1146,16 +1118,6 @@ public sealed class TradingDecisionsService(
     private static TradingDecisionPersonalConditionDto? BuildPersonalCondition(
         TradingDecisionMonitorState? state)
     {
-        if (state?.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-            && state.CurrentState == TradingDecisionMonitorStates.Wait
-            && state.PreviousState is TradingDecisionMonitorStates.ZoneTouched
-                or TradingDecisionMonitorStates.ConditionSatisfied)
-            return new(
-                "RE-ARMED",
-                state.LastObservedPrice,
-                state.LastQuoteTimestampUtc,
-                "The personal condition re-armed after price moved back to the monitored side.",
-                $"{PersonalLevelName(state.LevelKind).ToUpperInvariant()} RE-ARMED");
         if (state?.CurrentState is not TradingDecisionMonitorStates.ZoneTouched
             and not TradingDecisionMonitorStates.ConditionSatisfied)
             return null;

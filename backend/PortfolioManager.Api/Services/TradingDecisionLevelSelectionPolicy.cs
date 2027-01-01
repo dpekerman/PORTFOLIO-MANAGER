@@ -56,12 +56,6 @@ public static class TradingDecisionLevelSelectionPolicy
             && level.Classification == "UserEnteredPersonal");
         if (personalTarget is not null) return personalTarget;
 
-        var personalStop = levels.FirstOrDefault(level =>
-            level.AnchorPrice is > 0m
-            && level.Kind == "PersonalInvalidation"
-            && level.Classification == "UserEnteredPersonal");
-        if (personalStop is not null) return personalStop;
-
         return levels.FirstOrDefault(level =>
             level.AnchorPrice is > 0m
             && level.Source == "Risk Plan"
@@ -121,7 +115,6 @@ public static class TradingDecisionLevelSelectionPolicy
             "BREAKOUT HELD" => "Breakout held; review setup",
             "PERSONAL LEVEL REACHED" => "My price condition reached; review plan",
             "PERSONAL CONDITION SATISFIED" => "Personal condition already satisfied; no crossing claimed",
-            "RE-ARMED" => "Monitoring re-armed; watching the personal condition",
             "CONDITION FAILED" => "Reassess setup",
             "CONFIRMED" => "Review confirmed action",
             "MANUAL" => "Review my plan",
@@ -177,10 +170,6 @@ public static class TradingDecisionLevelSelectionPolicy
                 TradingDecisionMonitorStates.ConditionSatisfied when
                     state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan =>
                         "PERSONAL CONDITION SATISFIED",
-                TradingDecisionMonitorStates.Wait when
-                    state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-                    && IsTriggeredPersonalState(state.PreviousState) =>
-                        "RE-ARMED",
                 TradingDecisionMonitorStates.ConfirmationPending => "CONFIRMATION PENDING",
                 TradingDecisionMonitorStates.SupportHeld => "SUPPORT HELD",
                 TradingDecisionMonitorStates.BreakoutHeld => "BREAKOUT HELD",
@@ -196,10 +185,6 @@ public static class TradingDecisionLevelSelectionPolicy
             return "DATA ISSUE";
         return "WAIT";
     }
-
-    private static bool IsTriggeredPersonalState(string state) =>
-        state is TradingDecisionMonitorStates.ZoneTouched
-            or TradingDecisionMonitorStates.ConditionSatisfied;
 
     internal static bool HasManualDataIssue(TradingDecisionRowDto row) =>
         row.Details.ExecutionGaps?.Any(reason =>

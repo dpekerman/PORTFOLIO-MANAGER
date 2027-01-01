@@ -354,32 +354,6 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
-    public async Task StopOnlyPlan_ProjectsMyLevelDistanceAndProtectiveCondition()
-    {
-        await using var db = Db();
-        var harness = Create(db);
-        harness.Plans.Items.Add(ManualPlan(
-            84, "FFH.TO", "Non-Swing", "PROTECT", "Protect profits") with
-        {
-            StopPrice = 2920m,
-            StopDirection = TradingDecisionTriggerDirections.Down,
-            Currency = "CAD",
-            LastQuotePrice = 2996.39m,
-            LastQuoteCurrency = "CAD",
-            NextCondition = "Protect profits when price falls to C$2,920 or below.",
-        });
-
-        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
-            .Rows.Single(item => item.Symbol == "FFH.TO");
-
-        Assert.Equal("PersonalInvalidation", row.TargetTechnicalLevel?.Kind);
-        Assert.Equal(2920m, row.TargetTechnicalLevel?.AnchorPrice);
-        Assert.Equal(-2.55m, Math.Round(row.TargetTechnicalLevel!.DistancePct!.Value, 2));
-        Assert.Equal(TradingDecisionTriggerDirections.Down, row.TargetTechnicalLevel.TriggerDirection);
-        Assert.Equal("Watch protective level at C$2,920", row.ShortNextCondition);
-    }
-
-    [Fact]
     public async Task Hide_IsStableAcrossSameDaySnapshotRefresh()
     {
         await using var db = Db();
@@ -1569,9 +1543,6 @@ public sealed class TradingDecisionsServiceTests
         public Task<TradingDecisionPlanDto> CreateAsync(string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<TradingDecisionPlanDto> UpdateAsync(string userId, long id, UpdateTradingDecisionPlanRequest request, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<TradingDecisionPlanDto> ReplaceAsync(
-            string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task ArchiveAsync(string userId, long id, ArchiveTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();

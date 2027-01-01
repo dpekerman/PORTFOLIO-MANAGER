@@ -2339,11 +2339,7 @@ export interface TradingDecisionIntradayConfirmation {
 }
 
 export interface TradingDecisionPersonalCondition {
-  state:
-    | 'PERSONAL LEVEL REACHED'
-    | 'PERSONAL CONDITION SATISFIED'
-    | 'DIRECTION UNVERIFIED'
-    | 'RE-ARMED';
+  state: 'PERSONAL LEVEL REACHED' | 'PERSONAL CONDITION SATISFIED' | 'DIRECTION UNVERIFIED';
   observedPrice: number | null;
   quoteTimestampUtc: string | null;
   reason: string;
@@ -2406,7 +2402,6 @@ export interface TradingDecisionRow {
     | 'REVALIDATE'
     | 'DATA ISSUE'
     | 'DIRECTION UNVERIFIED'
-    | 'RE-ARMED'
     | 'MANUAL';
   shortNextCondition?: string | null;
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
@@ -2483,12 +2478,6 @@ export interface CreateTradingDecisionPlanRequest {
 export interface UpdateTradingDecisionPlanRequest
   extends Omit<CreateTradingDecisionPlanRequest, 'symbol'> {
   rowVersion: string;
-}
-
-export interface ReplaceTradingDecisionPlanRequest {
-  rowVersion: string;
-  archiveReason: string;
-  plan: CreateTradingDecisionPlanRequest;
 }
 
 export interface SeedTradingDecisionPlansIssue {
