@@ -20,7 +20,7 @@ Azure Static Web Apps (FREE)
     │  Angular calls https://portfolio-api.azurewebsites.net/api/*
     ▼
 Azure App Service B1 Linux  (~$18 CAD/month, always-on)
-    ASP.NET Core .NET 8
+    ASP.NET Core .NET 10
     JWT Authentication (already built)
     Rate limiting: 200 req/min per IP
     3 background services — RSI (60s), EOD 4:30 PM ET, Screener 5 PM ET
@@ -179,7 +179,7 @@ If you don't have an Azure subscription:
    - **Resource group:** `rg-portfolio-manager`
    - **Name:** `portfolio-api` (or any unique name — this becomes `portfolio-api.azurewebsites.net`)
    - **Publish:** Code
-   - **Runtime stack:** `.NET 8 (LTS)`
+   - **Runtime stack:** `.NET 10 (LTS)`
    - **Operating System:** Linux
    - **Region:** `Canada Central`
    - **Linux Plan:** select `portfolio-asp (B1)` (created in Step 4)

@@ -1,0 +1,35 @@
+<div class="abc" role="group" [attr.aria-label]="label()">
+  @if (legend().length > 0) {
+    <div class="abc-legend">
+      @for (item of legend(); track item.label) {
+        <span><i class="abc-swatch" [class]="'abc-swatch ' + item.tone"></i>{{ item.label }}</span>
+      }
+    </div>
+  }
+  @for (row of rows(); track row.label) {
+    <div class="abc-row">
+      <span class="abc-label" [matTooltip]="row.label">{{ row.label }}</span>
+      <div class="abc-tracks">
+        @for (segment of row.segments; track segment.key) {
+          <div class="abc-track">
+            @if (segment.widthPct > 0) {
+              <button
+                type="button"
+                class="abc-bar"
+                [class]="'abc-bar ' + segment.tone"
+                [class.negative]="segment.negative"
+                [style.width.%]="segment.widthPct"
+                [matTooltip]="row.label + ' — ' + segment.label + ': ' + segment.text"
+                [attr.aria-label]="row.label + ', ' + segment.label + ': ' + segment.text + '. Select to filter.'"
+                (click)="pick(row, segment)"
+              ></button>
+            }
+          </div>
+        }
+      </div>
+      <span class="abc-summary">{{ row.summary }}</span>
+    </div>
+  } @empty {
+    <p class="abc-empty">{{ emptyMessage() }}</p>
+  }
+</div>

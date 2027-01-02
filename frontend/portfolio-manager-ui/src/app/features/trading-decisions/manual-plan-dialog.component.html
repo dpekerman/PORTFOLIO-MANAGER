@@ -1,0 +1,94 @@
+<h2 mat-dialog-title>{{ editing ? 'Edit My Plan' : 'Set My Plan' }} — {{ symbol() }}</h2>
+
+<mat-dialog-content>
+  <p class="dialog-note">
+    Personal advisory plan only. Saving does not create a position, transaction, broker order,
+    or application recommendation.
+  </p>
+
+  <div class="row-context" aria-label="Plan context">
+    <span><strong>Ticker and listing:</strong> {{ symbol() }}</span>
+    <span><strong>Company:</strong> {{ companyName() }}</span>
+    <span><strong>Current comparable price:</strong> {{ displayPrice() }} · {{ currency() }}</span>
+    <span><strong>Board role:</strong> {{ role() }}</span>
+    @if (data.row.analysisSymbol && data.row.analysisSymbol !== data.row.symbol) {
+      <span><strong>Underlying analysis:</strong> {{ data.row.analysisSymbol }}</span>
+    }
+    @if (data.row.appAction !== 'No app recommendation') {
+      <span><strong>Application recommendation:</strong> {{ data.row.appAction }}</span>
+    }
+  </div>
+
+  @if (legacyPlan()) {
+    <div class="compatibility-note" role="note">
+      <mat-icon>history</mat-icon>
+      <span>
+        This plan was saved in an earlier format. Saving requires confirmation and archives the
+        original plan unchanged before creating one active simplified plan.
+      </span>
+    </div>
+  }
+
+  @if (store.manualError(); as error) {
+    <div class="form-error" role="alert">{{ error }}</div>
+  }
+
+  <div class="form-grid">
+    <mat-form-field appearance="outline">
+      <mat-label>Action</mat-label>
+      <mat-select [formField]="manualForm.action" aria-describedby="action-error">
+        <mat-option value="">Choose an action</mat-option>
+        @for (action of actions; track action.label) {
+          <mat-option [value]="action.label">{{ action.label }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+    @if (!formModel().action) {
+      <span id="action-error" class="field-error">Choose an action.</span>
+    }
+
+    <mat-form-field appearance="outline">
+      <mat-label>Price Level</mat-label>
+      <input
+        matInput
+        type="number"
+        step="any"
+        [formField]="manualForm.price"
+        aria-describedby="price-error"
+      />
+      <span matTextSuffix>{{ currency() }}</span>
+    </mat-form-field>
+    @if (formModel().price === null || !validPrice()) {
+      <span id="price-error" class="field-error">Enter a finite price greater than zero.</span>
+    }
+
+    <mat-form-field appearance="outline" class="wide">
+      <mat-label>Notes (optional)</mat-label>
+      <textarea matInput rows="3" [formField]="manualForm.notes"></textarea>
+      <mat-hint>Optional personal context; no transaction is recorded.</mat-hint>
+    </mat-form-field>
+  </div>
+
+  <section class="monitoring-preview" aria-labelledby="monitoring-condition-heading">
+    <h3 id="monitoring-condition-heading">Generated monitoring condition</h3>
+    <p>{{ condition() }}</p>
+  </section>
+
+  @if (saveDisabledReason(); as reason) {
+    <p class="save-reason" id="save-disabled-reason">{{ reason }}</p>
+  }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button type="button" (click)="cancel()">Cancel</button>
+  <button
+    mat-flat-button
+    type="button"
+    [disabled]="!valid() || store.manualSaving()"
+    [attr.aria-describedby]="saveDisabledReason() ? 'save-disabled-reason' : null"
+    (click)="save()"
+  >
+    <mat-icon>save</mat-icon>
+    {{ store.manualSaving() ? 'Saving...' : editing ? 'Update Plan' : 'Save Plan' }}
+  </button>
+</mat-dialog-actions>

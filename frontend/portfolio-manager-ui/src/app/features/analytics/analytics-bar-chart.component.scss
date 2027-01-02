@@ -1,0 +1,121 @@
+:host {
+  display: block;
+}
+
+.abc-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: var(--mat-sys-on-surface-variant);
+  margin-bottom: 8px;
+}
+
+.abc-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 5px;
+}
+
+.realized,
+.favorable {
+  background: #3f6ad8;
+}
+
+.unrealized {
+  background: #1f9d84;
+}
+
+.favorable {
+  background: #1f9d84;
+}
+
+.unfavorable {
+  background: #dc7a5a;
+}
+
+.flat {
+  background: #9aa5b4;
+}
+
+.negative.realized,
+.negative.unrealized {
+  background: #c62828;
+}
+
+.abc-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) 1fr minmax(80px, auto);
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0;
+  font-size: 0.78rem;
+}
+
+.abc-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.abc-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.abc-track {
+  display: flex;
+  height: 14px;
+  background: var(--mat-sys-surface-container, #edf0f6);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.abc-tracks:has(.favorable, .unfavorable, .flat) .abc-track {
+  display: contents;
+}
+
+.abc-tracks:has(.favorable, .unfavorable, .flat) {
+  flex-direction: row;
+  height: 14px;
+  background: var(--mat-sys-surface-container, #edf0f6);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.abc-bar {
+  height: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.abc-bar:focus-visible {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: 1px;
+}
+
+.abc-summary {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.abc-empty {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+@media (max-width: 599.98px) {
+  .abc-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .abc-summary {
+    text-align: left;
+  }
+}

@@ -1,0 +1,55 @@
+<section class="summary-cards" aria-label="Trading decision categories">
+  <button
+    type="button"
+    class="summary-card buys"
+    aria-label="BUYs"
+    [class.selected]="selected() === 'Buy'"
+    [attr.aria-pressed]="selected() === 'Buy'"
+    (click)="select('Buy')"
+    data-testid="buy-card"
+  >
+    <span class="card-icon"><mat-icon>shopping_cart</mat-icon></span>
+    <span class="card-copy">
+      <span class="card-label">BUYs</span>
+      <strong>{{ summary().buys }}</strong>
+      <span class="card-note">App entry decisions</span>
+    </span>
+    <mat-icon class="card-decoration">trending_up</mat-icon>
+  </button>
+
+  <button
+    type="button"
+    class="summary-card exits"
+    aria-label="Exits"
+    [class.selected]="selected() === 'Exit'"
+    [attr.aria-pressed]="selected() === 'Exit'"
+    (click)="select('Exit')"
+    data-testid="exit-card"
+  >
+    <span class="card-icon"><mat-icon>logout</mat-icon></span>
+    <span class="card-copy">
+      <span class="card-label">Exits</span>
+      <strong>{{ summary().exits }}</strong>
+      <span class="card-note">Trim / exit reviews</span>
+    </span>
+    <mat-icon class="card-decoration">trending_down</mat-icon>
+  </button>
+
+  <button
+    type="button"
+    class="summary-card manual"
+    aria-label="Manual Plans"
+    [class.selected]="selected() === 'Manual'"
+    [attr.aria-pressed]="selected() === 'Manual'"
+    (click)="select('Manual')"
+    data-testid="manual-card"
+  >
+    <span class="card-icon"><mat-icon>assignment</mat-icon></span>
+    <span class="card-copy">
+      <span class="card-label">Manual Plans</span>
+      <strong>{{ summary().manualPlans }}</strong>
+      <span class="card-note">Your persistent manual ideas</span>
+    </span>
+    <mat-icon class="card-decoration">layers</mat-icon>
+  </button>
+</section>

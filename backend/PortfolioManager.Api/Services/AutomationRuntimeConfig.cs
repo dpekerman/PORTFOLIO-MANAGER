@@ -7,7 +7,7 @@ namespace PortfolioManager.Api.Services;
 /// Runtime-overridable Automation settings (machine wake/keep-awake availability window) — kept
 /// completely separate from ScannerRuntimeConfig's EOD Window and ValueScreenerScheduleConfig's
 /// schedule, which represent business-time rules, not machine availability. Persisted to
-/// automation-config.json in AppContext.BaseDirectory, same pattern as ScannerRuntimeConfig.
+/// automation-config.json in <see cref="RuntimeStatePaths.StateDirectory"/> (survives rebuilds/publishes).
 /// </summary>
 public sealed class AutomationRuntimeConfig
 {
@@ -41,8 +41,7 @@ public sealed class AutomationRuntimeConfig
     /// from blocking for the rest of the trading day; it simply reports NotEligible and finalizes.</summary>
     public int MaxPollMinutes { get => _maxPollMinutes; set => _maxPollMinutes = value; }
 
-    private static readonly string ConfigFilePath =
-        Path.Combine(AppContext.BaseDirectory, "automation-config.json");
+    private static readonly string ConfigFilePath = RuntimeStatePaths.Resolve("automation-config.json");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {

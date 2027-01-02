@@ -1,0 +1,215 @@
+<section class="ap" data-testid="performance-page">
+  <div class="ap-head">
+    <div>
+      <p class="ap-kicker">Analytics / Performance</p>
+      <h2 class="ap-title">Profit &amp; Loss Summary</h2>
+      <p class="ap-hint">What did we earn? Realized and unrealized results; never avoided-loss counterfactuals.</p>
+    </div>
+    <mat-button-toggle-group
+      [value]="view()"
+      (change)="setView($event.value)"
+      hideSingleSelectionIndicator
+      aria-label="Performance view"
+      data-testid="perf-view"
+    >
+      <mat-button-toggle value="Closed">Closed</mat-button-toggle>
+      <mat-button-toggle value="Open">Open</mat-button-toggle>
+      <mat-button-toggle value="Combined">Combined</mat-button-toggle>
+    </mat-button-toggle-group>
+  </div>
+
+  <details class="app-filter-panel" data-testid="perf-filters">
+    <summary>Filters @if (activeFilterCount() > 0) { <span class="app-filter-state">Active</span> }</summary>
+    <div class="ap-filters">
+      <div class="ap-control">
+        <span class="ap-label" id="perf-role-label">Role</span>
+        <mat-button-toggle-group
+          [value]="store.query().role"
+          (change)="setRole($event.value)"
+          hideSingleSelectionIndicator
+          aria-labelledby="perf-role-label"
+        >
+          <mat-button-toggle value="All">All</mat-button-toggle>
+          <mat-button-toggle value="Swing">Swing</mat-button-toggle>
+          <mat-button-toggle value="Non-Swing">Non-Swing</mat-button-toggle>
+        </mat-button-toggle-group>
+      </div>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ap-field">
+        <mat-label>Decision Source</mat-label>
+        <mat-select [value]="store.query().source ?? ''" (selectionChange)="setField('source', $event.value)">
+          <mat-option value="">All sources</mat-option>
+          @for (s of data()?.options?.sources ?? []; track s) {
+            <mat-option [value]="s">{{ s }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ap-field">
+        <mat-label>Ticker</mat-label>
+        <mat-select [value]="store.query().ticker ?? ''" (selectionChange)="setField('ticker', $event.value)">
+          <mat-option value="">All tickers</mat-option>
+          @for (s of data()?.options?.tickers ?? []; track s) {
+            <mat-option [value]="s">{{ s }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ap-field">
+        <mat-label>Account</mat-label>
+        <mat-select [value]="store.query().account ?? ''" (selectionChange)="setField('account', $event.value)">
+          <mat-option value="">All accounts</mat-option>
+          @for (s of data()?.options?.accounts ?? []; track s) {
+            <mat-option [value]="s">{{ s }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ap-field">
+        <mat-label>Currency</mat-label>
+        <mat-select [value]="store.query().currency ?? ''" (selectionChange)="setField('currency', $event.value)">
+          <mat-option value="">All currencies</mat-option>
+          @for (s of data()?.options?.currencies ?? []; track s) {
+            <mat-option [value]="s">{{ s }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <app-analytics-date-field
+        label="Transactions from"
+        hint="Close date (closed) / open date (open)"
+        testId="perf-from"
+        [value]="store.query().from"
+        (valueChange)="setField('from', $event)"
+      />
+
+      <app-analytics-date-field
+        label="Transactions to"
+        testId="perf-to"
+        [value]="store.query().to"
+        [hint]="store.rangeInvalid() ? 'From must not be after To' : null"
+        [hintIsError]="store.rangeInvalid()"
+        (valueChange)="setField('to', $event)"
+      />
+
+      <app-analytics-date-field
+        label="Reporting date"
+        hint="Valuation date; separate from the transaction dates"
+        testId="perf-asof"
+        [value]="store.query().asOf"
+        [max]="today"
+        (valueChange)="setField('asOf', $event)"
+      />
+
+      @if (activeFilterCount() > 0) {
+        <button mat-button type="button" (click)="store.reset()" data-testid="perf-reset">
+          <mat-icon>filter_alt_off</mat-icon> Reset
+        </button>
+      }
+    </div>
+  </details>
+
+  @if (store.loading()) {
+    <p class="ap-status">Loading performance…</p>
+  }
+  @if (store.error(); as err) {
+    <p class="ap-status ap-error" role="alert" data-testid="perf-error">{{ err }}</p>
+  }
+
+  @if (data(); as d) {
+    @if (d.limitation) {
+      <p class="ap-note ap-limit" role="status" data-testid="perf-limitation">
+        <mat-icon>info</mat-icon> {{ d.limitation }}
+      </p>
+    }
+
+    <mat-expansion-panel expanded class="ap-panel" data-testid="perf-summary">
+      <mat-expansion-panel-header>
+        <mat-panel-title>Transaction Performance Summary</mat-panel-title>
+        <mat-panel-description>Reporting date {{ d.asOf }}</mat-panel-description>
+      </mat-expansion-panel-header>
+      @for (group of cards(); track group.currency) {
+        <div class="ap-currency" [attr.data-testid]="'perf-currency-' + group.currency">
+          <span class="ap-currency-tag">{{ group.currency }}</span>
+          <div class="ap-metrics">
+            @for (c of group.cards; track c.label) {
+              <div class="ap-metric" [attr.data-testid]="c.testId">
+                <span class="ap-metric-label">{{ c.label }}</span>
+                <strong [class]="c.tone" [class.demo-redact]="fmt.isBlurred()">{{ c.value }}</strong>
+                <small>{{ c.sub }}</small>
+              </div>
+            }
+          </div>
+        </div>
+      } @empty {
+        <p class="ap-status">No matching transactions.</p>
+      }
+      <p class="ap-note">{{ d.attributionPolicy }} Currencies are never added together.</p>
+    </mat-expansion-panel>
+
+    <mat-expansion-panel expanded class="ap-panel" data-testid="perf-chart-panel">
+      <mat-expansion-panel-header>
+        <mat-panel-title>Visual Performance</mat-panel-title>
+        <mat-panel-description>Same rows as the by-source grid below</mat-panel-description>
+      </mat-expansion-panel-header>
+      <h3 class="ap-chart-title">Realized vs. Unrealized P/L by Decision Source</h3>
+      @if (currencies().length > 1) {
+        <mat-button-toggle-group
+          [value]="chartCurrency()"
+          (change)="chartCurrency.set($event.value)"
+          hideSingleSelectionIndicator
+          aria-label="Chart currency"
+          data-testid="perf-chart-currency"
+        >
+          @for (c of currencies(); track c) {
+            <mat-button-toggle [value]="c">{{ c }}</mat-button-toggle>
+          }
+        </mat-button-toggle-group>
+      }
+      <div [class.demo-redact]="fmt.isDemo()" data-testid="perf-chart">
+        <app-analytics-bar-chart
+          label="Realized versus unrealized profit and loss by decision source"
+          [rows]="chartRows()"
+          [legend]="chartLegend()"
+          (segmentClick)="drillDown($event)"
+        />
+      </div>
+    </mat-expansion-panel>
+
+    <mat-expansion-panel class="ap-panel" data-testid="perf-source-section">
+      <mat-expansion-panel-header>
+        <mat-panel-title>Performance by Decision Source</mat-panel-title>
+        <mat-panel-description>{{ d.sources.length }} rows</mat-panel-description>
+      </mat-expansion-panel-header>
+      <app-analytics-grid
+        #sourceGrid
+        gridId="analytics-performance-sources"
+        label="performance by decision source"
+        exportName="performance-by-decision-source"
+        [rows]="d.sources"
+        [columns]="sourceColumns()"
+        [rowKey]="sourceKey"
+        [footer]="sourceFooter"
+        emptyMessage="No matching results."
+      />
+    </mat-expansion-panel>
+
+    <section class="ap-grid" data-testid="perf-details-section">
+      <h3 class="ap-grid-title">Performance details</h3>
+      <app-analytics-grid
+        gridId="analytics-performance-details"
+        label="performance details"
+        exportName="performance-details"
+        [rows]="d.rows"
+        [columns]="detailColumns"
+        [rowKey]="rowKey"
+        [footer]="detailFooter"
+        [initialSort]="{ active: 'transactionDate', direction: 'desc' }"
+        [showColumnFilters]="false"
+        detailsLabel="Details"
+        (details)="openDetails($event)"
+        emptyMessage="No matching transactions."
+      />
+    </section>
+  }
+</section>

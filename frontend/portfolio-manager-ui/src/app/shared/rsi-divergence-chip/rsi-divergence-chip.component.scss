@@ -1,0 +1,61 @@
+:host {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.rsi-div {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 20px;
+  border: 1px solid currentColor;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: transparent;
+
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  // Colour is evidence direction only (not a buy/sell signal): the outline style keeps it distinct from action badges.
+  &--bullish {
+    color: #1b7a3b;
+  }
+
+  &--bearish {
+    color: #b3261e;
+  }
+
+  &--pending {
+    color: #9a6700;
+    border-style: dashed;
+  }
+
+  &--ended {
+    color: #6b6b6b;
+    border-style: dotted;
+  }
+
+  &--muted {
+    color: #6b6b6b;
+    border-color: transparent;
+  }
+
+  &--stale {
+    opacity: 0.75;
+  }
+}
+
+@media (max-width: 599.98px) {
+  .rsi-div {
+    min-height: 28px;
+    padding: 4px 10px;
+  }
+}

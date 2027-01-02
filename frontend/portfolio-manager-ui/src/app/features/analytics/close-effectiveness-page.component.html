@@ -1,0 +1,212 @@
+<section class="ap" data-testid="close-effectiveness-page">
+  <div class="ap-head">
+    <div>
+      <p class="ap-kicker">Analytics / Close Decision Effectiveness</p>
+      <h2 class="ap-title">Close Decision Effectiveness</h2>
+      <p class="ap-hint">
+        Was the sale favorable relative to subsequent prices? Hypothetical price-only outcomes; not a realized P/L and
+        not a recommendation.
+      </p>
+    </div>
+  </div>
+
+  <mat-expansion-panel expanded class="ap-panel" data-testid="cde-config">
+    <mat-expansion-panel-header>
+      <mat-panel-title>Evaluation configuration</mat-panel-title>
+      <mat-panel-description>Horizon {{ store.query().period }}</mat-panel-description>
+    </mat-expansion-panel-header>
+    <div class="ap-filters">
+      <div class="ap-control">
+        <span class="ap-label" id="cde2-role-label">Role</span>
+        <mat-button-toggle-group
+          [value]="store.query().role"
+          (change)="store.setRole($event.value)"
+          hideSingleSelectionIndicator
+          aria-labelledby="cde2-role-label"
+          data-testid="cde-role"
+        >
+          <mat-button-toggle value="All">All</mat-button-toggle>
+          <mat-button-toggle value="Swing">Swing</mat-button-toggle>
+          <mat-button-toggle value="Non-Swing">Non-Swing</mat-button-toggle>
+        </mat-button-toggle-group>
+      </div>
+
+      <div class="ap-control">
+        <span class="ap-label" id="cde2-period-label">Performance after close</span>
+        <mat-button-toggle-group
+          [value]="store.query().period"
+          (change)="store.setPeriod($event.value)"
+          hideSingleSelectionIndicator
+          aria-labelledby="cde2-period-label"
+          data-testid="cde-period"
+        >
+          <mat-button-toggle value="5D">5D</mat-button-toggle>
+          <mat-button-toggle value="10D">10D</mat-button-toggle>
+          <mat-button-toggle value="30D">30D</mat-button-toggle>
+          <mat-button-toggle value="3M">3M</mat-button-toggle>
+          <mat-button-toggle value="6M">6M</mat-button-toggle>
+          <mat-button-toggle value="Custom">Custom</mat-button-toggle>
+        </mat-button-toggle-group>
+      </div>
+
+      @if (store.query().period === 'Custom') {
+        <app-analytics-date-field
+          label="Evaluate on"
+          testId="cde-custom-date"
+          [value]="store.query().customDate"
+          [max]="today"
+          [hint]="store.customDateMissing() ? 'Choose a date' : 'Latest completed session on or before this date'"
+          [hintIsError]="store.customDateMissing()"
+          (valueChange)="store.setCustomDate($event)"
+        />
+      }
+
+      <app-analytics-date-field
+        label="Evaluation to date"
+        testId="cde-to-date"
+        hint="No price after this date is used"
+        [value]="store.query().toDate ?? data()?.toDate ?? null"
+        [max]="today"
+        (valueChange)="store.setToDate($event)"
+      />
+
+      <app-analytics-date-field
+        label="Closed from"
+        testId="cde-closed-from"
+        [value]="store.query().closedFrom"
+        (valueChange)="onClosedFrom($event)"
+      />
+
+      <app-analytics-date-field
+        label="Closed to"
+        testId="cde-closed-to"
+        [value]="store.query().closedTo"
+        [hint]="store.rangeInvalid() ? 'From must not be after To' : null"
+        [hintIsError]="store.rangeInvalid()"
+        (valueChange)="onClosedTo($event)"
+      />
+    </div>
+
+    @if (data(); as cde) {
+      @let sum = cde.summary;
+      <div class="ap-metrics" data-testid="cde-metrics">
+        <div class="ap-metric" data-testid="cde-favorable">
+          <span class="ap-metric-label">Favorable closes</span>
+          <strong [class.pos]="sum.favorablePct !== null">{{ fmt.pct(sum.favorablePct, 1) }}</strong>
+          <small>{{ sum.favorableCount }} of {{ sum.eligibleCount }} eligible closes</small>
+        </div>
+        <div class="ap-metric" data-testid="cde-unfavorable">
+          <span class="ap-metric-label">Unfavorable closes</span>
+          <strong [class.neg]="sum.unfavorablePct !== null">{{ fmt.pct(sum.unfavorablePct, 1) }}</strong>
+          <small>{{ sum.unfavorableCount }} of {{ sum.eligibleCount }} eligible closes</small>
+        </div>
+        <div class="ap-metric" data-testid="cde-avoided">
+          <span class="ap-metric-label">Average avoided decline</span>
+          <strong [class.pos]="(sum.averageAvoidedDeclinePct ?? 0) > 0" [class.neg]="(sum.averageAvoidedDeclinePct ?? 0) < 0">
+            {{ fmt.pct(sum.averageAvoidedDeclinePct, 2, true) }}
+          </strong>
+          <small>Positive = stocks fell after you sold</small>
+        </div>
+      </div>
+      <p class="ap-eligibility" data-testid="cde-eligibility">
+        Eligible {{ sum.eligibleCount }} · Flat {{ sum.flatCount }} · Pending {{ sum.pendingCount }} · Unavailable
+        {{ sum.unavailableCount }}
+        @if (sum.excludedCount > 0) {
+          · Not yet observable {{ sum.excludedCount }}
+        }
+      </p>
+      @if (sum.avoidedValueByCurrency.length > 0) {
+        <p class="ap-eligibility" data-testid="cde-avoided-value">
+          Price-only avoided value:
+          @for (c of sum.avoidedValueByCurrency; track c.currency) {
+            <span [class.pos]="c.total > 0" [class.neg]="c.total < 0" [class.demo-redact]="fmt.isBlurred()">
+              {{ fmt.money(c.total, c.currency, true) }} {{ c.currency }}
+            </span>
+            @if (!$last) {
+              <span aria-hidden="true"> · </span>
+            }
+          }
+          (currencies are never added together)
+        </p>
+      }
+    }
+  </mat-expansion-panel>
+
+  @if (store.loading()) {
+    <p class="ap-status">Loading close decisions…</p>
+  }
+  @if (store.error(); as err) {
+    <p class="ap-status ap-error" role="alert" data-testid="cde-error">{{ err }}</p>
+  }
+
+  @if (data(); as cde) {
+    <mat-expansion-panel class="ap-panel" data-testid="cde-breakdown-section">
+      <mat-expansion-panel-header>
+        <mat-panel-title>Effectiveness by {{ store.query().groupBy === 'Role' ? 'Role' : 'Decision Source' }}</mat-panel-title>
+        <mat-panel-description>{{ cde.breakdown.length }} groups</mat-panel-description>
+      </mat-expansion-panel-header>
+      <div class="ap-grid-head">
+        <mat-button-toggle-group
+          [value]="store.query().groupBy"
+          (change)="store.setGroupBy($event.value)"
+          hideSingleSelectionIndicator
+          aria-label="Group effectiveness by"
+          data-testid="cde-group-by"
+        >
+          <mat-button-toggle value="Source">Decision Source</mat-button-toggle>
+          <mat-button-toggle value="Role">Role</mat-button-toggle>
+        </mat-button-toggle-group>
+      </div>
+      <app-analytics-grid
+        gridId="analytics-close-sources"
+        label="close effectiveness summary"
+        exportName="close-effectiveness-summary"
+        [rows]="cde.breakdown"
+        [columns]="breakdownColumns()"
+        [rowKey]="breakdownKey"
+        [footer]="breakdownFooter"
+        emptyMessage="No closes match the current configuration."
+      />
+    </mat-expansion-panel>
+
+    <mat-expansion-panel expanded class="ap-panel" data-testid="cde-chart-panel">
+      <mat-expansion-panel-header>
+        <mat-panel-title>Graphical view</mat-panel-title>
+        <mat-panel-description>Same rows as the individual closes grid below</mat-panel-description>
+      </mat-expansion-panel-header>
+      <h3 class="ap-chart-title">Favorable vs. Unfavorable closes by Decision Source</h3>
+      <div [class.demo-redact]="fmt.isBlurred()" data-testid="cde-chart">
+        <app-analytics-bar-chart
+          label="Favorable versus unfavorable closes by closing decision source"
+          [rows]="chartRows()"
+          [legend]="chartLegend"
+          (segmentClick)="drillDown($event)"
+        />
+      </div>
+    </mat-expansion-panel>
+
+    <section class="ap-grid" data-testid="cde-details-section">
+      <h3 class="ap-grid-title">Individual Close Decisions</h3>
+      <p class="ap-note ap-grid-note" data-testid="cde-price-note">
+        <strong>Avoided $ Impact</strong> compares the Close Price with the <strong>Price at Evaluation</strong> (the
+        session close at the chosen horizon). <strong>Diff $ vs Last Price</strong> is the Transactions page DIFF $: Close
+        Price against today's <strong>Last Price</strong>. The two are equal only when the evaluation is the latest
+        session (choose Custom and today's date).
+      </p>
+      <app-analytics-grid
+        #detailGrid
+        gridId="analytics-close-details"
+        label="individual close decisions"
+        exportName="close-decisions"
+        [rows]="cde.rows"
+        [columns]="detailColumns"
+        [rowKey]="detailKey"
+        [footer]="detailFooter"
+        [initialSort]="{ active: 'closeDate', direction: 'desc' }"
+        detailsLabel="Details"
+        (details)="openDetails($event)"
+        emptyMessage="No matching closes."
+      />
+    </section>
+  }
+</section>

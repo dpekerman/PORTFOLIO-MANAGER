@@ -1,0 +1,24 @@
+<div class="analytics-shell">
+  <app-page-header
+    icon="query_stats"
+    title="Analytics"
+    subtitle="Performance of your decisions: what you earned, and how your closing decisions played out."
+  />
+  <nav mat-tab-nav-bar [tabPanel]="panel" class="analytics-tabs" aria-label="Analytics views">
+    @for (link of links; track link.path) {
+      <a
+        mat-tab-link
+        [routerLink]="link.path"
+        routerLinkActive
+        #rla="routerLinkActive"
+        [active]="rla.isActive"
+        [attr.data-testid]="'analytics-tab-' + link.path"
+      >
+        {{ link.label }}
+      </a>
+    }
+  </nav>
+  <mat-tab-nav-panel #panel>
+    <router-outlet />
+  </mat-tab-nav-panel>
+</div>

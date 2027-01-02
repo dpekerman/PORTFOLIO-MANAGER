@@ -128,7 +128,7 @@ Open PowerShell on your local machine and run:
    - **Name** → `portfolio-manager` *(this becomes `portfolio-manager.azurewebsites.net`)*
      - If `portfolio-manager` is already taken, try `portfolio-manager-dp` and tell me — I'll update the code
    - **Publish** → **Code**
-   - **Runtime stack** → **.NET 8 (LTS)**
+   - **Runtime stack** → **.NET 10 (LTS)**
    - **Operating System** → **Linux**
    - **Region** → `Canada Central`
    - **Linux Plan** → select `portfolio-asp (B1)` from the dropdown

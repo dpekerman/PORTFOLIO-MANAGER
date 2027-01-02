@@ -8,8 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
 using PortfolioManager.Api.Models;
 using PortfolioManager.Api.Services;
-
-namespace PortfolioManager.Api.Controllers;
+using PortfolioManager.Api.Services.SwingAlerts;
 
 [ApiController]
 [Route("api/automation")]
@@ -21,13 +20,17 @@ public class AutomationController(
     ScannerRuntimeConfig scannerConfig,
     ValueScreenerPersistenceService valueScreenerPersistence,
     IMissedDataRecoveryService missedDataRecovery,
+    IAwaitingDataRetryService awaitingDataRetry,
     IAutomationRunNotificationService automationNotifications,
     IDatabaseBackupService databaseBackup,
+    PortfolioManager.Api.Services.SwingAlerts.ISwingAlertCheckRunner swingAlertRunner,
     IConfiguration configuration,
-    ILogger<AutomationController> logger) : ControllerBase
+    ILogger<AutomationController> logger,
+    TradingDecisionMonitorOptions? tradingDecisionMonitor = null) : ControllerBase
 {
     private static readonly string DefaultScriptsDir =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts"));
+        RuntimeStatePaths.FindRepoSubdirectory("scripts")
+            ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts"));
 
     private string ScriptsDirectory =>
         configuration["Automation:ScriptsDirectory"] is { Length: > 0 } configured ? configured : DefaultScriptsDir;
@@ -76,6 +79,34 @@ public class AutomationController(
 
         var runId = coordinator.StartTestWake(ReadCorrelationId());
         return Accepted(new AutomationTriggerResponseDto(runId));
+    }
+
+    // ── Scheduled-Task-facing intraday Swing STOP/TARGET check — same loopback + secret guards as /trigger ──
+    // Bounded, single-run, session-guarded. Never starts the EOD workflow, snapshot refresh or RSI scan.
+    [AllowAnonymous]
+    [HttpPost("swing-alert-check")]
+    public async Task<ActionResult<SwingAlertRunResult>> SwingAlertCheck(CancellationToken ct)
+    {
+        if (!IsLoopbackRequest()) return Forbid();
+
+        var header = Request.Headers["X-Automation-Key"].FirstOrDefault();
+        if (!await secretStore.ValidateAsync(header, ct)) return Forbid();
+
+        if (!automationConfig.Enabled)
+            return Ok(new SwingAlertRunResult(SwingAlertRunOutcomes.Disabled, null, 0, 0, 0, 0));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        try
+        {
+            var result = await swingAlertRunner.RunIntradayAsync(timeout.Token);
+            return result.Outcome == SwingAlertRunOutcomes.AlreadyRunning ? Conflict(result) : Ok(result);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("[AutomationController] /swing-alert-check exceeded its 90s bound.");
+            return StatusCode(StatusCodes.Status504GatewayTimeout);
+        }
     }
 
     // ── UI-facing (Admin only) ────────────────────────────────────────────────
@@ -178,6 +209,21 @@ public class AutomationController(
         return result.Status == "AlreadyRunning" ? Conflict(response) : Ok(response);
     }
 
+    // On-demand backup, and "Retry awaiting data": re-evaluates only what the latest run could not (see AwaitingDataRetryService).
+    [Authorize(Roles = "Admin")]
+    [HttpGet("awaiting-data")]
+    public async Task<ActionResult<AwaitingDataStatusDto>> GetAwaitingData(CancellationToken ct) =>
+        Ok(await awaitingDataRetry.GetStatusAsync(ct));
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("retry-awaiting-data")]
+    public async Task<ActionResult<AwaitingDataRetryResultDto>> RetryAwaitingData(CancellationToken ct)
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+        var result = await awaitingDataRetry.RetryAsync(ownerId, ct);
+        return result.Status is "AlreadyRunning" or "NotYet" ? Conflict(result) : Ok(result);
+    }
+
     // On-demand "Backup Now" — unlike the scheduled background timer, this always produces a new
     // backup: if today's default file already exists, a new timestamped file is added alongside it
     // instead of being skipped, so every manual click is preserved.
@@ -186,6 +232,18 @@ public class AutomationController(
     public async Task<ActionResult<object>> BackupNow(CancellationToken ct)
     {
         var result = await databaseBackup.RunManualBackupAsync(ct);
+        db.AuditLogs.Add(new AuditLog
+        {
+            UserId = User.FindFirstValue(ClaimTypes.NameIdentifier),
+            UserName = User.FindFirstValue(ClaimTypes.Name),
+            Source = AuditSources.User,
+            Category = AuditCategories.Automation,
+            Action = AuditActions.Other,
+            EntityType = "DatabaseBackup",
+            Summary = result.Ran ? "Manual database backup created" : $"Manual database backup skipped: {result.Message}",
+            CorrelationId = HttpContext.TraceIdentifier,
+        });
+        await db.SaveChangesAsync(ct);
         var operationId = Guid.NewGuid();
         await TrySendOperationEmailAsync(
             operationId,
@@ -334,6 +392,60 @@ public class AutomationController(
 
         return Ok(BuildSettingsDto());
     }
+
+    [Authorize(Roles = "Admin")]
+    [HttpGet("trading-decision-monitor-settings")]
+    public ActionResult<TradingDecisionMonitorSettingsDto> GetTradingDecisionMonitorSettings()
+    {
+        if (tradingDecisionMonitor is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        return Ok(ToTradingDecisionMonitorSettings(tradingDecisionMonitor));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPut("trading-decision-monitor-settings")]
+    public ActionResult<TradingDecisionMonitorSettingsDto> UpdateTradingDecisionMonitorSettings(
+        [FromBody] UpdateTradingDecisionMonitorSettingsRequest request)
+    {
+        if (tradingDecisionMonitor is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (request.ApproachAtrMultiple is < 0.01m or > 2m
+            || request.ConfirmationAtrMultiple is < 0.01m or > 1m
+            || request.RearmAtrMultiple is < 0.01m or > 2m
+            || request.PersonalRearmBufferPercent is < 0m or > 5m
+            || request.MaxQuoteAgeMinutes is < 1 or > 60
+            || request.MaxDeliveryAttempts is < 1 or > 10
+            || request.RetryDelayMinutes is < 1 or > 60)
+            return BadRequest(new { title = "Trading Decisions monitor settings are outside the supported safety ranges." });
+
+        tradingDecisionMonitor.Enabled = request.Enabled;
+        tradingDecisionMonitor.ApproachAtrMultiple = request.ApproachAtrMultiple;
+        tradingDecisionMonitor.ConfirmationAtrMultiple = request.ConfirmationAtrMultiple;
+        tradingDecisionMonitor.RearmAtrMultiple = request.RearmAtrMultiple;
+        tradingDecisionMonitor.PersonalRearmBufferPercent =
+            request.PersonalRearmBufferPercent ?? tradingDecisionMonitor.PersonalRearmBufferPercent;
+        tradingDecisionMonitor.MaxQuoteAgeMinutes = request.MaxQuoteAgeMinutes;
+        tradingDecisionMonitor.MaxDeliveryAttempts = request.MaxDeliveryAttempts;
+        tradingDecisionMonitor.RetryDelayMinutes = request.RetryDelayMinutes;
+        tradingDecisionMonitor.DeliveryMode = TradingDecisionNotificationModes.Shadow;
+        tradingDecisionMonitor.LiveDeliveryEnabled = false;
+        tradingDecisionMonitor.SaveToFile();
+        return Ok(ToTradingDecisionMonitorSettings(tradingDecisionMonitor));
+    }
+
+    private static TradingDecisionMonitorSettingsDto ToTradingDecisionMonitorSettings(
+        TradingDecisionMonitorOptions options) =>
+        new(
+            options.Enabled,
+            TradingDecisionNotificationModes.Shadow,
+            false,
+            options.ApproachAtrMultiple,
+            options.ConfirmationAtrMultiple,
+            options.RearmAtrMultiple,
+            options.MaxQuoteAgeMinutes,
+            options.MaxDeliveryAttempts,
+            options.RetryDelayMinutes,
+            options.PersonalRearmBufferPercent);
 
     private AutomationSettingsDto BuildSettingsDto()
     {

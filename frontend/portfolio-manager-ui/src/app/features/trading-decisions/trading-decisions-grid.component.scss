@@ -1,0 +1,461 @@
+.table-wrap {
+  max-width: 100%;
+  max-height: calc(100dvh - 56px - 24px);
+  overflow: auto;
+  scroll-padding-top: 56px;
+  border: 1px solid var(--bg-border);
+  border-radius: 12px;
+}
+
+.decisions-table {
+  min-width: 1315px;
+  width: 100%;
+  background: var(--bg-surface);
+}
+
+.symbol-cell {
+  min-width: 150px;
+}
+
+.symbol-button {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  color: var(--mat-sys-primary);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.role-chip,
+.action-chip,
+.evidence-chip,
+.status-chip {
+  display: inline-block;
+  max-width: 260px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.action-chip {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.role-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.status-chip {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  line-height: 1.25;
+  color: #5d6674;
+  background: #edf0f4;
+}
+
+.status-chip[data-status='CONFIRMED'],
+.status-chip[data-status='SUPPORT HELD'],
+.status-chip[data-status='BREAKOUT HELD'],
+.status-chip[data-status='PERSONAL LEVEL REACHED'],
+.status-chip[data-status='PERSONAL CONDITION SATISFIED'],
+.status-chip[data-status='RE-ARMED'] {
+  color: #16613f;
+  background: #d8f3e5;
+}
+
+.status-chip[data-status='TESTING'],
+.status-chip[data-status='PENDING'],
+.status-chip[data-status='CONFIRMATION PENDING'] {
+  color: #2859a7;
+  background: #e1ebff;
+}
+
+.status-chip[data-status='CONFIRMATION PENDING'] {
+  color: #236044;
+  background: #e0f3e8;
+}
+
+.status-chip[data-status='FAILED'],
+.status-chip[data-status='CONDITION FAILED'] {
+  color: #9d263b;
+  background: #fee2e8;
+}
+
+.status-chip[data-status='APPROACHING'],
+.status-chip[data-status='DATA ISSUE'],
+.status-chip[data-status='DIRECTION UNVERIFIED'],
+.status-chip[data-status='REVALIDATE'] {
+  color: #8a5200;
+  background: #fff0ce;
+}
+
+.status-kind {
+  margin-top: 3px;
+  font-size: 0.64rem;
+  white-space: nowrap;
+}
+
+.role-chip {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.decisions-table .mat-column-role .role-chip {
+  max-width: none;
+}
+
+.action-buy {
+  color: #1b6b43;
+  background: #d8f3e5;
+}
+
+.action-exit {
+  color: #9d263b;
+  background: #fee2e8;
+}
+
+.action-trim,
+.action-protect {
+  color: #8a5200;
+  background: #fff0ce;
+}
+
+.action-watch {
+  color: #244fa8;
+  background: #dce9ff;
+}
+
+.condition {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.condition-cell {
+  min-width: 190px;
+}
+
+.decisions-table td span {
+  max-width: 100%;
+}
+
+.watch-level-line {
+  display: block;
+}
+
+.row-actions {
+  width: 280px;
+  min-width: 280px;
+  white-space: nowrap;
+  text-align: center;
+  vertical-align: middle;
+
+  button {
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 8px;
+    vertical-align: middle;
+  }
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+}
+
+.row-action-list {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.review-column {
+  width: 280px;
+  min-width: 280px;
+  text-align: center;
+}
+
+.level-badge {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.level-verified {
+  color: #155c3a;
+  background: #d8f3e5;
+}
+
+.level-provisional {
+  color: #8a5200;
+  background: #fff0ce;
+}
+
+.level-personal {
+  color: #2457a7;
+  background: #e4edff;
+}
+
+.distance-line {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.level-distance {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.level-distance.distance-negative {
+  color: #b42343;
+}
+
+.level-distance.distance-positive {
+  color: #16704a;
+}
+
+:host-context(body:not(.light-theme)) .level-distance.distance-negative {
+  color: #ff8fa6;
+}
+
+:host-context(body:not(.light-theme)) .level-distance.distance-positive {
+  color: #64d6a0;
+}
+
+.secondary-level {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bg-border);
+
+  > strong {
+    color: var(--text-primary);
+  }
+}
+
+.source-label {
+  color: var(--text-muted);
+}
+
+.positive {
+  color: #1d8a57;
+}
+
+.negative {
+  color: #c02f53;
+}
+
+.quote-state,
+.provenance,
+.muted {
+  color: var(--text-muted);
+}
+
+.quote-stale {
+  color: var(--mat-sys-error);
+}
+
+.decision-row {
+  cursor: pointer;
+
+  &.is-selected {
+    background: color-mix(in srgb, var(--mat-sys-primary) 12%, var(--bg-surface));
+  }
+}
+
+.detail-row {
+  height: 0;
+}
+
+.detail-row:not(.has-expanded-content) {
+  display: none;
+}
+
+.detail-row.has-expanded-content {
+  height: auto;
+}
+
+.expanded-detail-cell {
+  padding: 0 0 14px !important;
+  border-bottom: 1px solid var(--bg-border);
+
+  app-trading-decision-details {
+    display: block;
+  }
+}
+
+.empty-state {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  align-content: center;
+  color: var(--text-muted);
+}
+
+@media (min-width: 600px) {
+  .decisions-table {
+    table-layout: fixed;
+
+    th {
+      position: sticky;
+      top: 56px;
+      z-index: 20;
+      padding: 15px 18px;
+      vertical-align: middle;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--bg-border);
+      box-shadow: 0 2px 4px color-mix(in srgb, var(--shadow-card) 70%, transparent);
+    }
+
+    td {
+      padding: 14px 14px;
+      vertical-align: middle;
+    }
+
+    th:first-child,
+    td:first-child {
+      padding-left: 22px;
+    }
+
+    th:last-child,
+    td:last-child {
+      padding-right: 12px;
+    }
+  }
+
+  .mat-column-symbol {
+    width: 150px;
+  }
+
+  .mat-column-appAction {
+    width: 150px;
+  }
+
+  .mat-column-price {
+    width: 95px;
+  }
+
+  .mat-column-trigger,
+  .mat-column-target {
+    width: 110px;
+  }
+
+  .mat-column-resistance {
+    width: 120px;
+  }
+
+  .mat-column-status {
+    width: 140px;
+  }
+
+  .decisions-table td.mat-column-status {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .mat-column-nextCondition {
+    width: 145px;
+  }
+
+  .mat-column-myPlan {
+    width: 125px;
+  }
+
+  .mat-column-actions,
+  .review-column {
+    width: 280px;
+  }
+
+  .decisions-table td.row-actions {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    vertical-align: middle;
+  }
+
+  .mat-column-colConfig {
+    width: 45px;
+  }
+}
+
+@media (max-width: 599.98px) {
+  .table-wrap {
+    max-height: none;
+    border: 0;
+    overflow: visible;
+  }
+
+  .decisions-table {
+    min-width: 0;
+  }
+
+  .decisions-table[data-responsive='cards'] .detail-row {
+    margin: -12px 0 12px;
+    padding-top: 0;
+    border-top: 0;
+    border-radius: 0 0 12px 12px;
+  }
+
+  .decisions-table[data-responsive='cards'] .expanded-detail-cell {
+    padding: 0 !important;
+    border: 0;
+  }
+
+  .decisions-table[data-responsive='cards'] app-trading-decision-details {
+    width: 100%;
+  }
+
+  .condition-cell,
+  .row-actions {
+    min-width: 0;
+    width: auto;
+  }
+
+  .row-actions button {
+    width: 44px;
+    height: 44px;
+    margin: 2px;
+    padding: 10px;
+  }
+
+  .row-action-list {
+    min-height: 44px;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .row-actions mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+}

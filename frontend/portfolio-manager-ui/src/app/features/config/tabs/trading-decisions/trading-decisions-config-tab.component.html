@@ -1,0 +1,102 @@
+<app-settings-section
+  icon="insights"
+  title="Trading Decisions Monitoring"
+  subtitle="Five-minute Shadow monitoring for verified technical and user-entered manual levels · Real email delivery remains locked off"
+>
+  <div class="section-body monitor-layout">
+    <div class="safety-banner">
+      <mat-icon>shield</mat-icon>
+      <span>
+        Delivery is locked to <strong>Shadow</strong> and live email is locked
+        <strong>off</strong>. Saving these settings can enable observation only. Five-minute
+        snapshots may miss a brief intraday touch.
+      </span>
+      <span class="safe-badge">SHADOW ONLY</span>
+    </div>
+
+    <form [formGroup]="form" id="trading-decision-monitor-form" (ngSubmit)="save()">
+      <div class="toggle-row">
+        <mat-slide-toggle formControlName="enabled" color="accent">
+          Enable Trading Decisions Shadow monitoring
+        </mat-slide-toggle>
+        <span>
+          Reuses the existing five-minute Swing/market automation cycle. Personal
+          Entry/Target/Stop and verified technical levels only; no broker or FINAL ACTION changes.
+        </span>
+      </div>
+
+      <div class="field-grid">
+        <mat-form-field appearance="outline">
+          <mat-label>Approach window (ATR)</mat-label>
+          <input matInput type="number" step="0.05" min="0.01" max="2" formControlName="approachAtrMultiple" />
+          <mat-hint>Proposed: 0.50</mat-hint>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Confirmation buffer (ATR)</mat-label>
+          <input matInput type="number" step="0.05" min="0.01" max="1" formControlName="confirmationAtrMultiple" />
+          <mat-hint>Proposed: 0.10</mat-hint>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Re-arm clearance (ATR)</mat-label>
+          <input matInput type="number" step="0.05" min="0.01" max="2" formControlName="rearmAtrMultiple" />
+          <mat-hint>Proposed: 0.25</mat-hint>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Personal re-arm recovery (%)</mat-label>
+          <input matInput type="number" step="0.1" min="0" max="5" formControlName="personalRearmBufferPercent" />
+          <mat-hint>Default: 0.5</mat-hint>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Max quote age (minutes)</mat-label>
+          <input matInput type="number" min="1" max="60" formControlName="maxQuoteAgeMinutes" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Max email attempts</mat-label>
+          <input matInput type="number" min="1" max="10" formControlName="maxDeliveryAttempts" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Retry delay (minutes)</mat-label>
+          <input matInput type="number" min="1" max="60" formControlName="retryDelayMinutes" />
+        </mat-form-field>
+      </div>
+    </form>
+  </div>
+
+  <div class="section-footer">
+    <span class="section-footer-hint">
+      Current:
+      {{
+        automationState.tradingDecisionMonitorSettings()?.enabled
+          ? 'Shadow enabled'
+          : 'Disabled'
+      }}
+      · Live delivery off · Settings survive backend restart
+    </span>
+    <button
+      mat-stroked-button
+      type="button"
+      (click)="sendTest()"
+      [disabled]="sendingTest()"
+      matTooltip="Send three clearly marked synthetic technical/manual/EOD emails to every registered recipient. No production PM-009 state is created."
+    >
+      <mat-icon>{{ sendingTest() ? 'hourglass_empty' : 'notifications_none' }}</mat-icon>
+      {{ sendingTest() ? 'Sending…' : 'Test Trading Decisions Alerts' }}
+    </button>
+    <button
+      mat-flat-button
+      type="submit"
+      form="trading-decision-monitor-form"
+      color="primary"
+      [disabled]="form.invalid || form.pristine || automationState.savingTradingDecisionMonitorSettings()"
+    >
+      <mat-icon>{{
+        automationState.savingTradingDecisionMonitorSettings() ? 'sync' : 'save'
+      }}</mat-icon>
+      {{
+        automationState.savingTradingDecisionMonitorSettings()
+          ? 'Saving…'
+          : 'Save Trading Decisions Settings'
+      }}
+    </button>
+  </div>
+</app-settings-section>

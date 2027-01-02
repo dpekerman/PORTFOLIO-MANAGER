@@ -76,7 +76,7 @@ public sealed class PortfolioActionScoreService(AppDbContext db) : IPortfolioAct
 
         // Sector actual allocation %
         var sectorActuals = openPortfolio
-            .GroupBy(p => p.Item.Sector ?? "", StringComparer.OrdinalIgnoreCase)
+            .GroupBy(p => FinalAction.AllocationSectorEvidence.Canonical(p.Item.Sector, sectorTargets), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key,
                 g => totalValue > 0 ? g.Sum(p => MarketValue(p)) / totalValue * 100m : 0m,
                 StringComparer.OrdinalIgnoreCase);
@@ -162,10 +162,11 @@ public sealed class PortfolioActionScoreService(AppDbContext db) : IPortfolioAct
     {
         if (string.IsNullOrEmpty(sector)) return 15m; // neutral when sector unknown
 
-        var target = targets.FirstOrDefault(t => string.Equals(t.Sector, sector, StringComparison.OrdinalIgnoreCase));
+        var key = FinalAction.AllocationSectorEvidence.Canonical(sector, targets);
+        var target = targets.FirstOrDefault(t => string.Equals(t.Sector, key, StringComparison.OrdinalIgnoreCase));
         if (target is null) return 10m; // no target set
 
-        sectorActuals.TryGetValue(sector, out var actual);
+        sectorActuals.TryGetValue(key, out var actual);
         var delta = actual - target.TargetPct;
 
         // Underweight = high need. Overweight = low need.
@@ -245,9 +246,10 @@ public sealed class PortfolioActionScoreService(AppDbContext db) : IPortfolioAct
         List<AllocationSectorTarget> targets)
     {
         if (string.IsNullOrEmpty(sector)) return "";
-        var target = targets.FirstOrDefault(t => string.Equals(t.Sector, sector, StringComparison.OrdinalIgnoreCase));
+        var key = FinalAction.AllocationSectorEvidence.Canonical(sector, targets);
+        var target = targets.FirstOrDefault(t => string.Equals(t.Sector, key, StringComparison.OrdinalIgnoreCase));
         if (target is null) return "";
-        actuals.TryGetValue(sector, out var actual);
+        actuals.TryGetValue(key, out var actual);
         var delta = actual - target.TargetPct;
         return delta > 2m ? "over" : delta < -2m ? "under" : "on-target";
     }

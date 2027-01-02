@@ -7,12 +7,16 @@ import {
   AutomationTaskStatusDto,
   AutomationTimezoneDiagnosticsDto,
   AutomationTriggerResponseDto,
+  AwaitingDataRetryResultDto,
+  AwaitingDataStatusDto,
   DatabaseBackupResultDto,
   MissedDataRecoveryResultDto,
   UpdateAutomationSettingsRequest,
+  TradingDecisionMonitorSettingsDto,
+  UpdateTradingDecisionMonitorSettingsRequest,
 } from '../models/portfolio.models';
 
-/** HTTP transport only, zero state — see AutomationStateService for signals/polling. */
+/** HTTP transport only, zero state — see AutomationStore for signals/polling. */
 @Injectable({ providedIn: 'root' })
 export class AutomationApiService {
   private readonly http = inject(HttpClient);
@@ -32,6 +36,25 @@ export class AutomationApiService {
 
   updateSettings(request: UpdateAutomationSettingsRequest): Observable<AutomationSettingsDto> {
     return this.withTimeout(this.http.put<AutomationSettingsDto>(`${this.base}/settings`, request));
+  }
+
+  getTradingDecisionMonitorSettings(): Observable<TradingDecisionMonitorSettingsDto> {
+    return this.withTimeout(
+      this.http.get<TradingDecisionMonitorSettingsDto>(
+        `${this.base}/trading-decision-monitor-settings`,
+      ),
+    );
+  }
+
+  updateTradingDecisionMonitorSettings(
+    request: UpdateTradingDecisionMonitorSettingsRequest,
+  ): Observable<TradingDecisionMonitorSettingsDto> {
+    return this.withTimeout(
+      this.http.put<TradingDecisionMonitorSettingsDto>(
+        `${this.base}/trading-decision-monitor-settings`,
+        request,
+      ),
+    );
   }
 
   getLastRun(): Observable<AutomationRunLogDto> {
@@ -104,6 +127,19 @@ export class AutomationApiService {
   recoverMissedData(): Observable<MissedDataRecoveryResultDto> {
     return this.withTimeout(
       this.http.post<MissedDataRecoveryResultDto>(`${this.base}/recover-missed-data`, {}),
+      this.recoveryTimeoutMs,
+    );
+  }
+
+  /** Symbols from the latest run that were left on "Awaiting Data", plus whether a retry is safe now. */
+  getAwaitingData(): Observable<AwaitingDataStatusDto> {
+    return this.withTimeout(this.http.get<AwaitingDataStatusDto>(`${this.base}/awaiting-data`));
+  }
+
+  /** Re-evaluates the latest run's awaiting-data symbols; the server refuses it until the session is final. */
+  retryAwaitingData(): Observable<AwaitingDataRetryResultDto> {
+    return this.withTimeout(
+      this.http.post<AwaitingDataRetryResultDto>(`${this.base}/retry-awaiting-data`, {}),
       this.recoveryTimeoutMs,
     );
   }

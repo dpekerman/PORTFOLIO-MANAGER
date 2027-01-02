@@ -51,7 +51,7 @@ public sealed class TransactionContextCaptureService(AppDbContext db) : ITransac
             if (!string.IsNullOrEmpty(sector))
             {
                 var target = sectorTargets.FirstOrDefault(t =>
-                    string.Equals(t.Sector, sector, StringComparison.OrdinalIgnoreCase));
+                    FinalAction.AllocationSectorEvidence.SameSector(t.Sector, sector, sectorTargets));
                 if (target is not null)
                 {
                     var portfolioItems = await db.PortfolioItems.AsNoTracking()
@@ -60,7 +60,7 @@ public sealed class TransactionContextCaptureService(AppDbContext db) : ITransac
                     var total = portfolioItems.Sum(p => p.AverageCostBasis * p.Shares);
                     var sectorPct = total > 0
                         ? portfolioItems
-                            .Where(p => string.Equals(p.Sector, sector, StringComparison.OrdinalIgnoreCase))
+                            .Where(p => FinalAction.AllocationSectorEvidence.SameSector(p.Sector, target.Sector, sectorTargets))
                             .Sum(p => p.AverageCostBasis * p.Shares) / total * 100m
                         : 0m;
                     var delta = sectorPct - target.TargetPct;

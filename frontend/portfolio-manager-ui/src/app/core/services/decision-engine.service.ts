@@ -35,6 +35,10 @@ export interface WatchlistEntryContext {
   maStructure: string | null;
   priceStructure: PriceStructureResult | null;
   chaseRisk?: boolean;
+  /** A gap-up that is holding (Strong or Weak): chasing it is the risk. A Failed gap is not a chase risk. */
+  gapChase?: boolean;
+  /** The gap-up faded (Gap Up - Failed): no entry is confirmed while it stands, but it does not mean the price is extended. */
+  gapFailed?: boolean;
   trendDamage?: boolean;
   valueTrap?: boolean;
 }
@@ -112,15 +116,19 @@ export function evaluateWatchlistEntry(context: WatchlistEntryContext): Watchlis
   const compression =
     patternType.includes('FALLING_WEDGE') &&
     ['DEVELOPING', 'TIGHTENING', 'NEAR_APEX'].includes(patternState);
-  const extended =
+  const severelyBearishMa = context.maStructure === '200 > 50 > P';
+  // Confirmed structural damage outranks a gap-driven "extended" reading: a damaged trend is never extended.
+  const damaged = context.trendDamage === true || severelyBearishMa;
+  const trendExtended =
     context.chaseRisk === true ||
     context.trendSetup === 'Constructive Extended' ||
     context.momentumShift === 'Warning — Overbought Run';
+  const extended = trendExtended || (context.gapChase === true && !damaged);
+  const gapFailed = context.gapFailed === true;
   const acceptableMa =
     !context.maStructure ||
     context.maStructure.startsWith('P >') ||
     context.maStructure === '50 > P > 200';
-  const severelyBearishMa = context.maStructure === '200 > 50 > P';
   const oversold = context.rsi !== null && context.rsi <= 35;
   const earlyReversal =
     oversold &&
@@ -144,12 +152,14 @@ export function evaluateWatchlistEntry(context: WatchlistEntryContext): Watchlis
     finalActionReason = 'Price is at active resistance without a confirmed breakout.';
   } else if (extended) {
     finalAction = resistance ? 'WATCH / NO CHASE' : 'WAIT FOR PULLBACK';
-    finalActionReason =
-      'Trend may be healthy, but current price location is extended for a new entry.';
+    finalActionReason = trendExtended
+      ? 'Trend may be healthy, but current price location is extended for a new entry.'
+      : 'Price gapped up and the gap is holding; do not chase it for a new entry.';
   } else if (declining) {
     finalAction = context.trendDamage ? 'WAIT FOR RECLAIM' : 'WAIT FOR REVERSAL';
     finalActionReason = 'Momentum is declining and reversal confirmation is not complete.';
   } else if (
+    !gapFailed &&
     confirmedConstructive &&
     accelerating &&
     (buyScore ?? 0) >= 4 &&
@@ -164,6 +174,7 @@ export function evaluateWatchlistEntry(context: WatchlistEntryContext): Watchlis
     finalActionReason =
       'Structure and momentum are confirmed with a strong Buy Score and acceptable MA structure.';
   } else if (
+    !gapFailed &&
     roleAllowsStarter &&
     (buyScore ?? 0) >= 4 &&
     (confirmedConstructive || supportConstructive) &&
@@ -174,6 +185,7 @@ export function evaluateWatchlistEntry(context: WatchlistEntryContext): Watchlis
     finalActionReason =
       'Constructive support and momentum allow a staged initial position for this role.';
   } else if (
+    !gapFailed &&
     (buyScore ?? 0) >= 4 &&
     (supportConstructive || compression || confirmedConstructive) &&
     !context.trendDamage
@@ -351,7 +363,14 @@ export interface PageDecision extends DecisionResult {
   watchlistDiagnostics?: WatchlistEntryDecision;
 }
 
-const ROLE_VALUES = ['Core', 'Strategic', 'Swing', 'Speculative', 'Options'] as const;
+const ROLE_VALUES = [
+  'Core',
+  'Strategic',
+  'Strategic-Income',
+  'Swing',
+  'Speculative',
+  'Options',
+] as const;
 export type InvestmentRole = (typeof ROLE_VALUES)[number];
 
 /** Optional Value Screener context for enhanced Watchlist FINAL ACTION logic. */
@@ -398,6 +417,7 @@ export interface PortfolioItemContext {
   decisionSource?: string | null;
 }
 
+/** Pure decision rules engine — plain service, not a store: no state, only calculations. */
 @Injectable({ providedIn: 'root' })
 export class DecisionEngineService {
   calculateDecision(r: RsiScanResult, role?: string | null, page = 'Unknown'): DecisionResult {
@@ -504,7 +524,9 @@ export class DecisionEngineService {
       momentumState: dec.momentumShift,
       maStructure,
       priceStructure: r.priceStructure,
-      chaseRisk: !!r.chaseRisk || gap.status !== 'No Gap',
+      chaseRisk: !!r.chaseRisk,
+      gapChase: gap.status === 'Gap Up - Strong' || gap.status === 'Gap Up - Weak',
+      gapFailed: gap.status === 'Gap Up - Failed',
       trendDamage: r.fibZone === 'Trend Damage',
       valueTrap: isValueTrap,
     });
@@ -602,6 +624,9 @@ export class DecisionEngineService {
     );
     finalAction = this.applyGapRules(finalAction, gap, null, null);
     finalAction = this.applyFibonacciModifier(finalAction, r, role);
+    if (effectiveRole === 'Strategic-Income') {
+      finalAction = this.guardStrategicIncomeAdd(finalAction, dec.baseAction, gap, r, role);
+    }
     return {
       ...dec,
       finalAction,
@@ -912,8 +937,14 @@ export class DecisionEngineService {
     if (oversoldContext && topHalfClose && (highVolume || macdImproving) && !waterfallBlock)
       return 'Active Buy Trigger';
 
-    // 2. Active Sell Trigger: OverboughtContext AND BottomHalfClose AND (HighVol OR MACDWeakening)
-    if (overboughtContext && bottomHalfClose && (highVolume || macdWeakening))
+    // 2. Active Sell Trigger: OverboughtContext AND BottomHalfClose AND bearish confirmation.
+    //    Volume alone is not confirmation: a high-volume breakout day can close low in its range while RSI is still rising.
+    //    Confirmation = MACD weakening, or high volume with RSI at/below its signal line.
+    if (
+      overboughtContext &&
+      bottomHalfClose &&
+      (macdWeakening || (highVolume && rsiAvail && rsi <= sig))
+    )
       return 'Active Sell Trigger';
 
     // 3. Warning (oversold, knife still falling)
@@ -1091,6 +1122,31 @@ export class DecisionEngineService {
    * Uses Fib levels as supporting context to upgrade/downgrade an existing action.
    * Does NOT replace the existing RSI/momentum engine — only refines it.
    */
+  /**
+   * Strategic-Income used the gap- and Fibonacci-guarded base action before it had its own mapping.
+   * Its role labels must not turn an add those guards stopped into an actionable one.
+   */
+  private guardStrategicIncomeAdd(
+    action: string,
+    baseAction: BaseAction,
+    gap: ReturnType<typeof calcGapStatus>,
+    r: RsiScanResult,
+    role: string | null,
+  ): string {
+    if (action !== 'Add / Staged Entry' && action !== 'Add on Pullback') return action;
+    const guarded = this.applyFibonacciModifier(
+      this.applyGapRules(baseAction, gap, null, null),
+      r,
+      role,
+    );
+    const blocked =
+      guarded === 'Wait' ||
+      guarded === 'Avoid / Trend Damage' ||
+      guarded === 'Watch / Starter Only (Gap Weak)' ||
+      guarded.startsWith('Watch / Gap');
+    return blocked ? 'Hold / No Add' : action;
+  }
+
   private applyFibonacciModifier(action: string, r: RsiScanResult, role: string | null): string {
     const fib61_8 = r.fib61_8 ?? 0;
     const fib78_6 = r.fib78_6 ?? 0;
@@ -1410,6 +1466,8 @@ export class DecisionEngineService {
         return this.corePortfolioAction(ts, ms, r);
       case 'Strategic':
         return this.strategicPortfolioAction(ts, ms, r);
+      case 'Strategic-Income':
+        return this.strategicIncomePortfolioAction(ts, ms);
       case 'Swing':
         return this.swingPortfolioAction(ts, ms, r);
       case 'Options':
@@ -1436,6 +1494,8 @@ export class DecisionEngineService {
     if (ts === 'Technical Caution' || ms === 'Breakdown' || ms === 'Active Sell Trigger')
       return 'Hold / Review';
     if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Hold / Risk Review';
+    if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
+      return 'Hold / Overbought Caution — No Add';
     if (ms === 'Uptrend') return 'Hold / No Chase';
     return 'Hold';
   }
@@ -1455,6 +1515,24 @@ export class DecisionEngineService {
     if (ts === 'Technical Caution' || ms === 'Breakdown') return 'Hold / Technical Caution';
     if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Hold / Risk Review';
     if (ms === 'Active Sell Trigger') return 'Trim / Review';
+    if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
+      return 'Hold / Overbought Caution — No Add';
+    if (ms === 'Uptrend') return 'Hold / No Chase';
+    return 'Hold';
+  }
+
+  // No "Quality Trend Entry" branch: that trend setup is never produced for this role.
+  private strategicIncomePortfolioAction(ts: TrendSetup, ms: MomentumShift): string {
+    if (ts === 'Confirmed Constructive' && ms === 'Uptrend') return 'Hold / No Chase';
+    if (ms === 'Active Buy Trigger') return 'Add / Staged Entry';
+    if (ms === 'Consolidation / Dip-Buy') return 'Add on Pullback';
+    if (ms === 'Bullish Shift') return 'Hold / Watch for Add';
+    if (ts === 'Cooling') return 'Hold / No Add';
+    if (ms === 'Active Sell Trigger') return 'Hold / Review';
+    if (ts === 'Technical Caution' || ms === 'Breakdown') return 'Hold / Technical Caution';
+    if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Hold / Risk Review';
+    if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
+      return 'Hold / Overbought Caution — No Add';
     if (ms === 'Uptrend') return 'Hold / No Chase';
     return 'Hold';
   }
@@ -1472,7 +1550,7 @@ export class DecisionEngineService {
     }
     if (ms === 'Consolidation / Dip-Buy') return 'Hold / Trail Stop';
     if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
-      return 'Trail Stop / Trim';
+      return 'Hold / Trail Stop — No Add';
     if (ts === 'Cooling' || ms === 'Breakdown') return 'Exit / Cut Loss';
     if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Cut Loss / Exit';
     if (ms === 'Uptrend') return 'Hold / Trail Stop';
@@ -1486,7 +1564,7 @@ export class DecisionEngineService {
     if ((ts === 'Confirmed Constructive' || ts === 'Quality Trend Entry') && ms === 'Uptrend')
       return 'Hold Spec / Trail Stop';
     if (ts === 'Constructive Extended' || ms === 'Warning — Overbought Run')
-      return 'Trim / Trail Stop';
+      return 'Hold Spec / Trail Stop — No Add';
     if (ts === 'Cooling' || ms === 'Breakdown') return 'Cut Loss / Thesis Review';
     if (ts === 'Waterfall / Falling Knife' || ms === 'Warning') return 'Cut Loss / Exit';
     if (ms === 'Uptrend') return 'Hold Spec / Trail Stop';
@@ -1638,6 +1716,7 @@ export class DecisionEngineService {
   private finalActionClass(action: string): string {
     const a = action.toLowerCase();
     if (a.includes('stand by') && a.includes('no add')) return 'ma-standby-no-add';
+    if (a.startsWith('hold') && a.includes('no add')) return 'ma-hold';
     // TFSA profit-taking rule gets its own amber class
     if (a.includes('partial profit') || a.includes('profit watch') || a.includes('protect gain'))
       return 'ma-tfsa-profit';

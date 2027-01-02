@@ -1,0 +1,148 @@
+<div class="ag-toolbar">
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ag-search">
+    <mat-label>Search {{ label() }}</mat-label>
+    <input
+      matInput
+      type="search"
+      [ngModel]="search()"
+      (ngModelChange)="search.set($event)"
+      data-testid="ag-search"
+      autocomplete="off"
+    />
+    <mat-icon matSuffix>search</mat-icon>
+  </mat-form-field>
+  <span class="ag-count" data-testid="ag-count" aria-live="polite">
+    {{ filtered().length }} of {{ rows().length }} records
+  </span>
+  @if (hasFilters()) {
+    <button mat-button type="button" (click)="clearFilters()" data-testid="ag-clear">
+      <mat-icon>filter_alt_off</mat-icon> Clear filters
+    </button>
+  }
+  <span class="ag-spacer"></span>
+  @if (!isHandset()) {
+    <button
+      mat-stroked-button
+      type="button"
+      (click)="filtersOpen.set(!filtersOpen())"
+      [attr.aria-pressed]="filtersOpen()"
+      data-testid="ag-toggle-filters"
+    >
+      <mat-icon>filter_alt</mat-icon> {{ filtersOpen() ? 'Hide column filters' : 'Column filters' }}
+    </button>
+  }
+  <button mat-stroked-button type="button" [matMenuTriggerFor]="exportMenu" data-testid="ag-export">
+    <mat-icon>download</mat-icon> Export
+  </button>
+  <mat-menu #exportMenu="matMenu">
+    <button mat-menu-item type="button" (click)="exportCsv()"><mat-icon>description</mat-icon> CSV</button>
+    <button mat-menu-item type="button" (click)="exportXlsx()"><mat-icon>table_chart</mat-icon> Excel</button>
+  </mat-menu>
+</div>
+
+<app-mobile-table-controls [sort]="sort" [gridId]="gridId()" [label]="label()" />
+
+<div class="ag-scroll">
+  <table
+    mat-table
+    appResponsiveTable
+    matSort
+    #sort="matSort"
+    [dataSource]="pageRows()"
+    [matSortActive]="sortState().active"
+    [matSortDirection]="sortState().direction"
+    (matSortChange)="onSort($event)"
+    [trackBy]="trackRow"
+    class="ag-table"
+    [class.ag-no-footer]="!footer()"
+    [class.ag-filters-hidden]="!filtersOpen()"
+    [attr.aria-label]="label()"
+    [attr.data-testid]="'ag-' + gridId()"
+  >
+    @for (col of columns(); track col.key) {
+      <ng-container [matColumnDef]="col.key">
+        <th mat-header-cell *matHeaderCellDef mat-sort-header [class.ag-num]="align(col) !== ''">{{ col.label }}</th>
+        <td
+          mat-cell
+          *matCellDef="let row"
+          [class]="align(col) + ' ' + tone(col, row)"
+          [class.demo-redact]="isBlurred(col)"
+          [matTooltip]="col.tooltip ? col.tooltip(row) : ''"
+        >
+          {{ cellText(col, row) }}
+        </td>
+        <td mat-footer-cell *matFooterCellDef [class.ag-num]="align(col) !== ''">
+          @if (footerText(col.key); as text) {
+            <strong>{{ text }}</strong>
+          }
+          @for (amount of footerAmounts(col.key); track amount.text) {
+            <div [class]="'ag-foot-amount ' + amount.tone" [class.demo-redact]="isMasked()">{{ amount.text }}</div>
+          }
+        </td>
+      </ng-container>
+      <ng-container [matColumnDef]="'filter_' + col.key">
+        <th mat-header-cell *matHeaderCellDef class="ag-filter-cell">
+          <input
+            class="ag-filter"
+            type="search"
+            [ngModel]="columnFilters()[col.key] ?? ''"
+            (ngModelChange)="setColumnFilter(col.key, $event)"
+            [attr.aria-label]="'Filter ' + col.label"
+            [placeholder]="align(col) !== '' ? '> 0, 1..10' : 'Filter'"
+            [attr.data-testid]="'ag-filter-' + col.key"
+          />
+        </th>
+      </ng-container>
+    }
+
+    <ng-container [matColumnDef]="detailsKey">
+      <th mat-header-cell *matHeaderCellDef></th>
+      <td mat-cell *matCellDef="let row">
+        <button
+          mat-button
+          type="button"
+          class="ag-details-btn"
+          [attr.aria-label]="detailsLabel() + ' for ' + rowLabel(row)"
+          data-testid="ag-details"
+          (click)="details.emit(row)"
+        >
+          <mat-icon>open_in_new</mat-icon> {{ detailsLabel() }}
+        </button>
+      </td>
+      <td mat-footer-cell *matFooterCellDef></td>
+    </ng-container>
+    <ng-container [matColumnDef]="'filter_' + detailsKey">
+      <th mat-header-cell *matHeaderCellDef></th>
+    </ng-container>
+
+    <ng-container [matColumnDef]="configKey" stickyEnd>
+      <th mat-header-cell *matHeaderCellDef class="col-config-th">
+        <app-grid-column-btn [gridId]="gridId()" />
+      </th>
+      <td mat-cell *matCellDef="let row"></td>
+      <td mat-footer-cell *matFooterCellDef></td>
+    </ng-container>
+    <ng-container [matColumnDef]="'filter_' + configKey" stickyEnd>
+      <th mat-header-cell *matHeaderCellDef></th>
+    </ng-container>
+
+    <tr mat-header-row *matHeaderRowDef="displayedColumns(); sticky: true"></tr>
+    <tr mat-header-row *matHeaderRowDef="filterRowColumns()" class="ag-filter-row"></tr>
+    <tr mat-row *matRowDef="let row; columns: displayedColumns()"></tr>
+    <tr mat-footer-row *matFooterRowDef="displayedColumns(); sticky: true"></tr>
+  </table>
+</div>
+
+@if (filtered().length === 0) {
+  <p class="ag-empty" data-testid="ag-empty">{{ emptyMessage() }}</p>
+}
+
+<mat-paginator
+  [length]="filtered().length"
+  [pageSize]="pageSize()"
+  [pageIndex]="pageIndex()"
+  [pageSizeOptions]="pageSizeOptions()"
+  (page)="onPage($event)"
+  showFirstLastButtons
+  aria-label="Select page"
+/>
