@@ -7,6 +7,7 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSortModule, Sort } from '@angular/material/sort';
@@ -38,6 +39,7 @@ export const TRADING_DECISIONS_GRID_ID = 'trading-decisions';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     ...ROW_SELECTION,
+    DatePipe,
     MatButtonModule,
     MatIconModule,
     MatSortModule,

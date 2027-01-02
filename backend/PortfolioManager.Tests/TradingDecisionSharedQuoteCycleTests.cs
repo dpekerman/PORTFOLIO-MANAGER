@@ -21,7 +21,7 @@ public sealed class TradingDecisionSharedQuoteCycleTests
         var swing = new FakeSwing();
         var monitor = new FakeMonitor();
         var runner = new SwingAlertCheckRunner(
-            db, swing, new FakeGuard(tradingDay: false), new FakeOwner(), new FakeOps(),
+            db, swing, new FakeOwner(), new FakeOps(),
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [SwingAlertCheckRunner.EnabledConfigKey] = "true",
@@ -115,14 +115,6 @@ public sealed class TradingDecisionSharedQuoteCycleTests
             "ListingComparable", 1m, TradingDecisionTriggerDirections.Down,
             new DateOnly(2026, 12, 11), TradingDecisionMonitorPolicy.PolicyVersion,
             null, null, null, null, null, null, null, false);
-
-    private sealed class FakeGuard(bool tradingDay = true) : ITradingSessionGuard
-    {
-        public Task<bool> IsTodayATradingDayAsync(CancellationToken ct = default) =>
-            Task.FromResult(tradingDay);
-        public Task<DateOnly?> GetLatestTradingDateAsync(CancellationToken ct = default) =>
-            Task.FromResult<DateOnly?>(new DateOnly(2026, 12, 11));
-    }
 
     private sealed class FakeOwner : IAutomationOwnerResolver
     {

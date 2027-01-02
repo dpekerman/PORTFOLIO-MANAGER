@@ -210,7 +210,12 @@ public sealed class PortfolioActionsService(AppDbContext db, IFinalActionService
     {
         var source = isHolding ? SignalSources.Portfolio : SignalSources.Watchlist;
         var results = isHolding ? snapshot?.Portfolio : snapshot?.Watchlist;
-        var canonical = results?.Where(r => string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
+        var forSymbol = results?.Where(r => string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+        // A newer publication for this holding outranks the cached evaluation.
+        if (isHolding && pos is not null && forSymbol?.Any(r => r.ItemId == pos.Item.Id
+                && FinalActionService.IsSupersededByPublication(r, pos.Item)) == true)
+            forSymbol = null;
+        var canonical = forSymbol?
             .OrderBy(r => r.EvaluationState == nameof(EffectiveState.AwaitingData) ? 1 : 0).FirstOrDefault();
 
         if (canonical is { EvaluationState: nameof(EffectiveState.CurrentValid) })

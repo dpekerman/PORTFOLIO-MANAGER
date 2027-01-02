@@ -106,7 +106,8 @@ public sealed class TradingDecisionNotificationOutbox(
                 monitorEvent.TriggerDirection,
                 Math.Round(monitorEvent.AnchorPrice, 4)
                     .ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture),
-                monitorEvent.EpisodeSequence);
+                // A level set back to an earlier value starts a new state, whose sequence repeats; the key does not.
+                monitorEvent.EpisodeKey);
 
         return string.Join('|',
             monitorEvent.UserId,
@@ -169,8 +170,19 @@ public sealed class TradingDecisionNotificationOutbox(
         var completed = 0;
         foreach (var row in rows)
         {
-            if (await ClaimAsync(row, now, ct))
-                completed += await SendAsync(row, ct) ? 1 : 0;
+            // The process stopped while sending. The email may have left, so it is reported instead of sent again.
+            var interrupted = row.Status == TradingDecisionDeliveryStates.Claimed;
+            if (!await ClaimAsync(row, now, ct))
+                continue;
+            if (interrupted)
+            {
+                row.Status = TradingDecisionDeliveryStates.Uncertain;
+                row.LastError = "Interrupted while sending; not resent. Check the mailbox before acting.";
+                row.LeaseUntilUtc = null;
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
+            completed += await SendAsync(row, ct) ? 1 : 0;
         }
         return completed;
     }

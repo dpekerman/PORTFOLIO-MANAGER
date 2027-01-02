@@ -258,7 +258,7 @@ public sealed class CloseDecisionEffectivenessService(
         .ToList();
         var excluded = rows.Count - evaluated.Count;
 
-        var lastCompleted = TradingCalendar.LastCompletedSession(now, MarketExchange.Tsx);
+        var lastCompleted = TradingCalendar.LatestCompletedSession(now);
         var toDate = q.ToDate is { } td && td < lastCompleted ? td : lastCompleted;
 
         var ids = evaluated.Select(x => x.Row.Id).ToList();

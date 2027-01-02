@@ -17,6 +17,7 @@ public sealed class TradingDecisionPlanService(
 {
     public const string ApprovedOwnerConfigurationKey = "TradingDecisions:ApprovedPlanOwnerUserId";
     private const string ApprovedRotationKey = "pm009-approved-rotation-cp-cnr";
+    private const string ActivePlanExists = "An active manual plan already exists for this ticker/listing. Edit that plan instead.";
     // One active plan per ticker is checked in code (the unique index also includes the action), so the check and the
     // save that activates a plan must not interleave. The API is single-instance.
     private static readonly SemaphoreSlim ActivationGate = new(1, 1);
@@ -101,8 +102,7 @@ public sealed class TradingDecisionPlanService(
         }
         catch (DbUpdateException ex) when (IsDuplicate(ex))
         {
-            throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker, role, intent and action.");
+            throw new TradingDecisionPlanConflictException(ActivePlanExists, ex);
         }
         return ToDto(plan);
     }
@@ -152,8 +152,7 @@ public sealed class TradingDecisionPlanService(
         }
         catch (DbUpdateException ex) when (IsDuplicate(ex))
         {
-            throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker, role, intent and action.");
+            throw new TradingDecisionPlanConflictException(ActivePlanExists, ex);
         }
         return ToDto(plan);
     }
@@ -212,8 +211,7 @@ public sealed class TradingDecisionPlanService(
         }
         catch (DbUpdateException ex) when (IsDuplicate(ex))
         {
-            throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker/listing.", ex);
+            throw new TradingDecisionPlanConflictException(ActivePlanExists, ex);
         }
         return ToDto(replacement);
     }
@@ -289,8 +287,7 @@ public sealed class TradingDecisionPlanService(
         }
         catch (DbUpdateException ex) when (IsDuplicate(ex))
         {
-            throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker, role, intent and action.");
+            throw new TradingDecisionPlanConflictException(ActivePlanExists, ex);
         }
         return ToDto(plan);
     }
@@ -387,6 +384,11 @@ public sealed class TradingDecisionPlanService(
                 await db.SaveChangesAsync(ct);
             }
             if (transaction is not null) await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsDuplicate(ex))
+        {
+            if (transaction is not null) await transaction.RollbackAsync(CancellationToken.None);
+            throw new TradingDecisionPlanConflictException(ActivePlanExists, ex);
         }
         catch
         {
@@ -503,8 +505,7 @@ public sealed class TradingDecisionPlanService(
         if (await db.TradingDecisionPlans.AnyAsync(
             p => p.UserId == userId && p.IsActive && p.Symbol == symbol
                 && (!excludeId.HasValue || p.Id != excludeId.Value), ct))
-            throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker/listing. Edit that plan instead.");
+            throw new TradingDecisionPlanConflictException(ActivePlanExists);
     }
 
     private static void ValidateRequestShape(CreateTradingDecisionPlanRequest request)

@@ -401,7 +401,7 @@ try
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
+    await StartupMigrations.ApplyAsync(db, app.Logger);
     await scope.ServiceProvider.GetRequiredService<IAccountTypeService>().InitializeAsync(CancellationToken.None);
 }
 catch (Exception ex)

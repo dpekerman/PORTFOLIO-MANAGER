@@ -7,7 +7,8 @@
     The backend fetches fresh listing quotes, evaluates planned stops, broker stops and targets, and sends at most one
     email per breach. It never starts the EOD workflow, snapshot refresh or RSI scan.
 
-    This script starts the published backend (hidden) when it is not reachable on the default local URL, then runs the check.
+    This script starts the local build last run by start-backend.bat (hidden, without building or publishing) when the API
+    is not reachable on the default local URL, then runs the check.
     If it cannot be started the check is logged as missed, and the EOD coverage check reports a session without a healthy
     check. Silence is never "healthy". The task's execution limit (4 min) covers the startup wait.
 
@@ -53,16 +54,19 @@ if ($BaseUrl -eq "http://localhost:5000") {
 }
 
 if (-not (Test-Healthy)) {
-    # Start the PUBLISHED build hidden and detached (same approach as the EOD trigger). Development environment is required so
-    # user-secrets (Jwt, SwingAlerts:Enabled) load. Only for the local default backend; a custom BaseUrl is never started.
-    $dll = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) "backend\PortfolioManager.Api\publish\PortfolioManager.Api.dll"
-    if ($BaseUrl -ne "http://localhost:5000" -or -not (Test-Path $dll)) {
+    # Start the local build last run by start-backend.bat, hidden and detached (same approach as the EOD trigger).
+    # Only for the local default backend; a custom BaseUrl is never started.
+    if ($BaseUrl -ne "http://localhost:5000") {
         Write-Log "ERROR: backend not reachable at $BaseUrl and it cannot be started automatically. Check missed."
         exit 1
     }
-    Write-Log "Backend not reachable - starting the published build."
-    $env:ASPNETCORE_ENVIRONMENT = "Development"
-    Start-Process -FilePath "dotnet" -ArgumentList "`"$dll`"" -WorkingDirectory (Split-Path -Parent $dll) -WindowStyle Hidden
+    Write-Log "Backend not reachable - starting it."
+    try {
+        Start-PortfolioManagerBackend -ProjectDir (Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) "backend\PortfolioManager.Api")
+    } catch {
+        Write-Log "ERROR: backend could not be started: $($_.Exception.Message) Check missed."
+        exit 1
+    }
     $deadline = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $deadline -and -not (Test-Healthy)) { Start-Sleep -Seconds 3 }
     if (-not (Test-Healthy)) {

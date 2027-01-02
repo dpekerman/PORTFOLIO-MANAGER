@@ -62,7 +62,16 @@
         <small [class.positive]="(row.quote.changePct ?? 0) > 0" [class.negative]="(row.quote.changePct ?? 0) < 0">
           {{ percent(row.quote.changePct) }}
         </small>
-        <small class="quote-state">{{ row.quote.currency ?? 'Currency unknown' }}</small>
+        <small class="quote-state">
+          {{ row.quote.currency ?? 'Currency unknown' }}
+          @if (row.quote.freshness === 'Stale') {
+            <span
+              class="quote-stale"
+              [matTooltip]="'Price observed ' + (row.quote.providerPriceAtUtc ?? row.quote.fetchedAtUtc | date: 'medium') + '; a newer session has completed.'"
+              >· Stale</span
+            >
+          }
+        </small>
       </td>
     </ng-container>
 

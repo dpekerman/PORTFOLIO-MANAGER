@@ -44,7 +44,7 @@ public static class TradingDecisionApplicationRecommendations
         foreach (var lot in portfolio.Where(p => SameSymbol(p.Item.Symbol, symbol) && IsOpenHolding(p.Item)))
         {
             var canonical = cached?.Portfolio.FirstOrDefault(r => r.ItemId == lot.Item.Id);
-            if (canonical is not null && !IsSupersededByPublication(canonical, lot.Item))
+            if (canonical is not null && !FinalActionService.IsSupersededByPublication(canonical, lot.Item))
             {
                 result.Add(FromResult(canonical));
                 continue;
@@ -54,7 +54,7 @@ public static class TradingDecisionApplicationRecommendations
                 ?? scanCopies.FirstOrDefault(d => d.ItemId is null && d.Role == lot.Item.HoldingRole);
             var publishedAt = lot.Item.FinalActionUpdatedAt;
             var usePublished = !string.IsNullOrWhiteSpace(lot.Item.FinalAction)
-                && (copy is null || (publishedAt is not null && publishedAt >= (EvaluatedAt(copy) ?? DateTime.MinValue)));
+                && (copy is null || (publishedAt is not null && publishedAt >= (FinalActionService.EvaluatedAt(copy) ?? DateTime.MinValue)));
             if (usePublished)
                 result.Add(Published(lot.Item, copy));
             else if (copy is not null)
@@ -75,19 +75,6 @@ public static class TradingDecisionApplicationRecommendations
             ?? detail?.Decisions.FirstOrDefault(d => d.Source == SignalSources.Watchlist);
         return result is null ? null : FromResult(result);
     }
-
-    // The cache is per process and lives up to ten minutes; a headless run can publish a newer, different action meanwhile.
-    private static bool IsSupersededByPublication(FinalActionResultDto cached, PortfolioItemDto item) =>
-        !string.IsNullOrWhiteSpace(item.FinalAction)
-        && item.FinalAction != cached.FinalAction
-        && item.FinalActionUpdatedAt > EvaluatedAt(cached);
-
-    // The published stamp is an evaluation time. An Awaiting Data copy carries the previous published stamp as its last
-    // successful evaluation, so its own attempt time (the scan) decides whether it is newer.
-    private static DateTime? EvaluatedAt(FinalActionResultDto copy) =>
-        copy.EvaluationState == nameof(EffectiveState.AwaitingData)
-            ? copy.EvidenceAsOfUtc
-            : copy.LastSuccessfulEvaluationUtc ?? copy.EvidenceAsOfUtc;
 
     private static bool IsOpenHolding(PortfolioItemDto item) =>
         !item.IsManual && !string.Equals(item.TransactionType, "CLOSE", StringComparison.OrdinalIgnoreCase);

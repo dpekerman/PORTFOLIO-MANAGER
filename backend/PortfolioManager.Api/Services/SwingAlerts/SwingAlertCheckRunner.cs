@@ -39,7 +39,6 @@ public interface ISwingAlertCheckRunner
 public sealed class SwingAlertCheckRunner(
     AppDbContext db,
     ISwingPriceAlertService alerts,
-    ITradingSessionGuard sessionGuard,
     IAutomationOwnerResolver ownerResolver,
     IAutomationRunNotificationService operationalNotifications,
     IConfiguration config,
@@ -75,9 +74,8 @@ public sealed class SwingAlertCheckRunner(
         var sessionDate = DateOnly.FromDateTime(et);
         var anyRelevantExchangeOpen = TradingCalendar.IsTradingDay(sessionDate, MarketExchange.Tsx)
             || TradingCalendar.IsTradingDay(sessionDate, MarketExchange.Nyse);
-        if (!MarketHoursGate.IsMarketHours(et)
-            || (monitorEnabled ? !anyRelevantExchangeOpen
-                : !await sessionGuard.IsTodayATradingDayAsync(ct)))
+        // Per-symbol quote evidence already rejects a closed market, so one open exchange is enough to run.
+        if (!MarketHoursGate.IsMarketHours(et) || !anyRelevantExchangeOpen)
             return new(SwingAlertRunOutcomes.NotTradingSession, null, 0, 0, 0, 0);
 
         if (!await RunLock.WaitAsync(0, ct)) return new(SwingAlertRunOutcomes.AlreadyRunning, null, 0, 0, 0, 0);

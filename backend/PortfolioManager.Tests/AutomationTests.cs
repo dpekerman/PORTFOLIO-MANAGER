@@ -36,50 +36,60 @@ public sealed class AutomationRuntimeConfigTests
 
 public sealed class TradingSessionGuardTests
 {
-    [Fact]
-    public async Task IsTodayATradingDayAsync_LatestBarMatchesToday_ReturnsTrue()
+    private sealed class Clock(DateTime utc) : TimeProvider
     {
-        var todayEt = TodayEtDate();
-        var guard = new TradingSessionGuard(new StubMarketData(todayEt), NullLogger<TradingSessionGuard>.Instance);
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(utc, DateTimeKind.Utc));
+    }
 
-        (await guard.IsTodayATradingDayAsync()).Should().Be(!IsWeekendEt());
+    [Theory]
+    // US-only holiday (Independence Day observed): the TSX traded, so it is a trading day.
+    [InlineData("2027-07-05", "2027-07-02", "2027-07-05", true)]
+    // Canada-only holiday (Victoria Day): NYSE traded.
+    [InlineData("2027-05-24", "2027-05-24", "2027-05-21", true)]
+    // Christmas: both closed, even if a provider still reports a bar.
+    [InlineData("2026-12-25", "2026-12-25", "2026-12-25", false)]
+    // Both calendars open but no session happened (unannounced closure).
+    [InlineData("2027-03-10", "2027-03-09", "2027-03-09", false)]
+    // Weekend.
+    [InlineData("2027-03-13", "2027-03-12", "2027-03-12", false)]
+    public async Task IsTodayATradingDayAsync_FollowsEachExchange(
+        string today, string usBar, string caBar, bool expected)
+    {
+        var guard = Guard(today, DateOnly.Parse(usBar), DateOnly.Parse(caBar));
+
+        (await guard.IsTodayATradingDayAsync()).Should().Be(expected);
     }
 
     [Fact]
-    public async Task IsTodayATradingDayAsync_LatestBarIsStale_ReturnsFalse()
+    public async Task IsTodayATradingDayAsync_NoDataReturned_FailsOpenOnATradingDayOnly()
     {
-        // Simulates a weekday market holiday: the reference symbol's last bar is still Friday's,
-        // not today — this is exactly the pre-existing gap this guard was added to close.
-        var staleDate = TodayEtDate().AddDays(-3);
-        var guard = new TradingSessionGuard(new StubMarketData(staleDate), NullLogger<TradingSessionGuard>.Instance);
-
-        (await guard.IsTodayATradingDayAsync()).Should().BeFalse();
+        (await Guard("2027-03-10", null, null).IsTodayATradingDayAsync()).Should().BeTrue();
+        (await Guard("2027-03-13", null, null).IsTodayATradingDayAsync()).Should().BeFalse();
     }
 
     [Fact]
-    public async Task IsTodayATradingDayAsync_NoDataReturned_FailsOpen()
+    public async Task GetLatestTradingDateAsync_IsTheLaterOfBothExchanges()
     {
-        var guard = new TradingSessionGuard(new StubMarketData(bar: null), NullLogger<TradingSessionGuard>.Instance);
+        var latest = await Guard("2027-07-05", new DateOnly(2027, 7, 2), new DateOnly(2027, 7, 5))
+            .GetLatestTradingDateAsync();
 
-        // Fails open on weekdays, but a weekend is never a trading day even without data.
-        (await guard.IsTodayATradingDayAsync()).Should().Be(!IsWeekendEt());
+        latest.Should().Be(new DateOnly(2027, 7, 5));
     }
 
-    private static bool IsWeekendEt() => TodayEtDate().DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+    private static TradingSessionGuard Guard(string today, DateOnly? usBar, DateOnly? caBar) =>
+        new(new StubMarketData(usBar, caBar), NullLogger<TradingSessionGuard>.Instance,
+            new Clock(DateOnly.Parse(today).ToDateTime(new TimeOnly(18, 0))));
 
-    private static DateOnly TodayEtDate()
-    {
-        var tz = MarketHoursGate.GetEasternTimeZone()!;
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
-    }
-
-    private sealed class StubMarketData(DateOnly? bar) : IMarketDataProvider
+    private sealed class StubMarketData(DateOnly? usBar, DateOnly? caBar) : IMarketDataProvider
     {
         public Task<StockQuote?> GetQuoteAsync(string symbol, CancellationToken ct = default) =>
             Task.FromResult<StockQuote?>(null);
 
-        public Task<IReadOnlyList<MarketDailyClose>?> GetDailyClosesAsync(string symbol, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<MarketDailyClose>?>(bar is null ? null : [new MarketDailyClose(bar.Value, 100m)]);
+        public Task<IReadOnlyList<MarketDailyClose>?> GetDailyClosesAsync(string symbol, CancellationToken ct = default)
+        {
+            var bar = symbol == "^GSPTSE" ? caBar : usBar;
+            return Task.FromResult<IReadOnlyList<MarketDailyClose>?>(bar is null ? null : [new MarketDailyClose(bar.Value, 100m)]);
+        }
 
         public Task<Dictionary<string, StockQuote>> GetBatchQuotesAsync(IEnumerable<string> symbols, CancellationToken ct = default) =>
             Task.FromResult(new Dictionary<string, StockQuote>());

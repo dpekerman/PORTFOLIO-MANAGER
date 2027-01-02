@@ -446,7 +446,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(e => e.RowVersion).IsRowVersion();
             entity.HasIndex(e => new { e.UserId, e.IsActive, e.UpdatedAtUtc });
             entity.HasIndex(e => new { e.UserId, e.RelationshipKey });
-            entity.HasIndex(e => new { e.UserId, e.Symbol, e.Role, e.Intent, e.ManualAction })
+            // One active plan per user and listing; the symbol keeps its exchange suffix, so a CDR and its underlying differ.
+            entity.HasIndex(e => new { e.UserId, e.Symbol })
                 .IsUnique()
                 .HasFilter("[IsActive] = 1");
             entity.HasOne(e => e.RelatedPlan)

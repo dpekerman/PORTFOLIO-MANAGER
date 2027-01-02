@@ -1,29 +1,27 @@
 namespace PortfolioManager.Api.Services;
 
 /// <summary>
-/// Determines whether "today" (Eastern Time) is a real trading day by checking whether the latest
-/// available daily bar for a reference symbol actually dates to today, rather than assuming every
-/// weekday is a trading day. This closes a pre-existing gap: PortfolioValueEodBackgroundService only
-/// checked DayOfWeek, so on a weekday market holiday it could record a snapshot mislabeled with
-/// today's date using stale (last-traded) quotes. RSI/EOD signals were already safe by construction
-/// (TradingDate is derived from the actual last completed bar, not from DateTime.Now).
+/// Whether "today" (Eastern Time) is a trading day on the TSX or the NYSE. The exchange calendar decides which markets
+/// should be open; each open market's reference index confirms a session actually happened (an unannounced closure leaves
+/// its latest bar behind). A holiday in one country never hides the other country's session.
 /// </summary>
 public interface ITradingSessionGuard
 {
     Task<bool> IsTodayATradingDayAsync(CancellationToken ct = default);
 
-    /// <summary>Returns the actual date of the latest completed daily bar (Eastern Time), regardless
+    /// <summary>Returns the actual date of the latest completed daily bar (Eastern Time) on either exchange, regardless
     /// of what "today" currently is — safe to call from any timezone/time-of-day.</summary>
     Task<DateOnly?> GetLatestTradingDateAsync(CancellationToken ct = default);
 }
 
 public sealed class TradingSessionGuard(
     IMarketDataProvider marketData,
-    ILogger<TradingSessionGuard> logger) : ITradingSessionGuard
+    ILogger<TradingSessionGuard> logger,
+    TimeProvider? clock = null) : ITradingSessionGuard
 {
-    /// <summary>S&P 500 index — already used elsewhere in this codebase (Dashboard/Scanner/Performance
-    /// Summary market indices) as an always-available, already-warm Yahoo symbol.</summary>
-    private const string ReferenceSymbol = "^GSPC";
+    /// <summary>Always-available Yahoo index symbols, already used by the market index strip.</summary>
+    private static readonly (MarketExchange Exchange, string Symbol)[] References =
+        [(MarketExchange.Nyse, "^GSPC"), (MarketExchange.Tsx, "^GSPTSE")];
 
     public async Task<bool> IsTodayATradingDayAsync(CancellationToken ct = default)
     {
@@ -33,21 +31,33 @@ public sealed class TradingSessionGuard(
             logger.LogWarning("[TradingSessionGuard] Eastern time zone unavailable; failing open (treating as a trading day).");
             return true;
         }
-        var todayEt = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var todayEt = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, tz));
 
-        // Weekends are never trading days, even when market data is unavailable and the check would otherwise fail open.
-        if (todayEt.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return false;
-
-        var latestBarDate = await GetLatestTradingDateAsync(ct);
-        return latestBarDate is null || latestBarDate == todayEt;
+        foreach (var (exchange, symbol) in References)
+        {
+            if (!TradingCalendar.IsTradingDay(todayEt, exchange)) continue;
+            var latestBarDate = await LatestBarDateAsync(symbol, ct);
+            if (latestBarDate is null || latestBarDate == todayEt) return true;
+        }
+        return false;
     }
 
     public async Task<DateOnly?> GetLatestTradingDateAsync(CancellationToken ct = default)
     {
-        var closes = await marketData.GetDailyClosesAsync(ReferenceSymbol, ct);
+        DateOnly? latest = null;
+        foreach (var (_, symbol) in References)
+            if (await LatestBarDateAsync(symbol, ct) is { } date && (latest is null || date > latest))
+                latest = date;
+        return latest;
+    }
+
+    private async Task<DateOnly?> LatestBarDateAsync(string symbol, CancellationToken ct)
+    {
+        var closes = await marketData.GetDailyClosesAsync(symbol, ct);
         if (closes is null || closes.Count == 0)
         {
-            logger.LogWarning("[TradingSessionGuard] No daily closes returned for {Symbol}; cannot determine latest trading date.", ReferenceSymbol);
+            logger.LogWarning("[TradingSessionGuard] No daily closes returned for {Symbol}; cannot determine latest trading date.", symbol);
             return null;
         }
         return closes[^1].Date;
