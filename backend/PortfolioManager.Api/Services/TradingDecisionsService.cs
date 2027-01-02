@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PortfolioManager.Api.Data;
@@ -22,7 +23,8 @@ public sealed class TradingDecisionsService(
     IMarketDataProvider marketData,
     AppDbContext db,
     ILogger<TradingDecisionsService> logger,
-    TradingDecisionMonitorOptions? monitorOptions = null) : ITradingDecisionsService
+    TradingDecisionMonitorOptions? monitorOptions = null,
+    IFinalActionService? finalActions = null) : ITradingDecisionsService
 {
     public const string HiddenPreferenceKey = "tradingDecisions.hidden.v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -137,6 +139,11 @@ public sealed class TradingDecisionsService(
             .GroupBy(d => d.Row.Symbol, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var quotes = BuildStoredQuotes(portfolio, watchlist);
+        var cachedActions = finalActions?.TryGetCached(userId);
+        IReadOnlyList<TradingDecisionApplicationRecommendation> HoldingsFor(string symbol) =>
+            TradingDecisionApplicationRecommendations.Holdings(
+                symbol, portfolio, cachedActions, detailBySymbol.GetValueOrDefault(symbol),
+                opportunityBySymbol.GetValueOrDefault(symbol)?.Owned == true);
         var rows = new List<TradingDecisionRowDto>();
 
         foreach (var decision in open.Items)
@@ -145,8 +152,9 @@ public sealed class TradingDecisionsService(
             detailBySymbol.TryGetValue(decision.Symbol, out var opportunityDetail);
             var role = decision.Role ?? opportunity?.WatchlistRole ?? opportunity?.Roles.FirstOrDefault();
             var candidate = PickCandidate(opportunity, role);
-            rows.Add(BuildActionRow(
-                decision, opportunity, opportunityDetail, candidate, snapshot.SnapshotId, quotes, risk.Rows));
+            rows.Add(WithCurrentHoldingNote(BuildActionRow(
+                    decision, opportunity, opportunityDetail, candidate, snapshot.SnapshotId, quotes, risk.Rows),
+                MostSignificant(HoldingsFor(decision.Symbol))));
         }
 
         var actionableSymbols = rows.Select(r => r.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -155,18 +163,24 @@ public sealed class TradingDecisionsService(
             if (opportunity.RowStatus != "Ok" || actionableSymbols.Contains(opportunity.Symbol))
                 continue;
             detailBySymbol.TryGetValue(opportunity.Symbol, out var opportunityDetail);
-            var advisory = SelectManagementAdvisory(opportunity, opportunityDetail);
-            if (advisory is not null)
+            var advisories = HoldingsFor(opportunity.Symbol)
+                .Where(item => item.Category == "Advisory" && IsManagementAdvisory(item.Action))
+                .OrderBy(item => AdvisorySeverity(item.Action))
+                .ThenBy(item => item.Role, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (advisories.Count > 0)
             {
                 // Advisory visibility neither adds nor removes PM-009 technical monitoring.
                 rows.Add(BuildAdvisoryRow(
-                    opportunity, opportunityDetail, advisory, snapshot.SnapshotId, quotes, risk.Rows) with
+                    opportunity, opportunityDetail, advisories[0], advisories.Skip(1), snapshot.SnapshotId,
+                    quotes, risk.Rows) with
                 {
                     TechnicalMonitoringEligible = PickWatchCandidate(opportunity) is not null,
                 });
                 actionableSymbols.Add(opportunity.Symbol);
                 continue;
-            }            var watch = PickWatchCandidate(opportunity);
+            }
+            var watch = PickWatchCandidate(opportunity);
             if (watch is null) continue;
             rows.Add(BuildWatchRow(
                 opportunity, opportunityDetail, watch.Value.Candidate, watch.Value.Score,
@@ -234,9 +248,17 @@ public sealed class TradingDecisionsService(
             {
                 opportunityBySymbol.TryGetValue(plan.Symbol, out var opportunity);
                 detailBySymbol.TryGetValue(plan.Symbol, out var detail);
+                var holdings = HoldingsFor(plan.Symbol);
+                var held = portfolio.Count > 0
+                    ? TradingDecisionApplicationRecommendations.HasOpenLot(portfolio, plan.Symbol)
+                    : opportunity?.Owned == true;
+                var recommendation = MostSignificant(holdings);
+                if (!held && TradingDecisionApplicationRecommendations.Watchlist(plan.Symbol, cachedActions, detail)
+                        is { Category: "Advisory" } watchContext)
+                    recommendation = watchContext;
                 return BuildManualRow(
                     plan, manualTechnical.GetValueOrDefault(plan.Symbol),
-                    quotes.GetValueOrDefault(plan.Symbol), opportunity, detail);
+                    quotes.GetValueOrDefault(plan.Symbol), opportunity, detail, recommendation, held);
             })
             .ToList();
         var visible = combinedSystem.Concat(manualOnly)
@@ -250,6 +272,7 @@ public sealed class TradingDecisionsService(
             var states = await db.TradingDecisionMonitorStates.AsNoTracking()
                 .Where(state => state.UserId == userId && visibleSymbols.Contains(state.Symbol))
                 .OrderByDescending(state => state.UpdatedAtUtc)
+                .ThenByDescending(state => state.LastQuoteTimestampUtc)
                 .ToListAsync(ct);
             var confirmations = await db.TradingDecisionMonitorEvents.AsNoTracking()
                 .Where(e => e.UserId == userId
@@ -257,6 +280,11 @@ public sealed class TradingDecisionsService(
                             && e.EventType == TradingDecisionMonitorEventTypes.ConfirmedEntry)
                 .OrderByDescending(e => e.CreatedAtUtc)
                 .ToListAsync(ct);
+            var recoveryReasons = await db.TradingDecisionMonitorEvents.AsNoTracking()
+                .Where(e => e.UserId == userId
+                            && visibleSymbols.Contains(e.Symbol)
+                            && e.ObservedReason.StartsWith(TradingDecisionMonitorPolicy.MonitoringResumedPrefix))
+                .ToDictionaryAsync(e => e.EventKey, e => e.ObservedReason, ct);
             visible = visible.Select(row =>
             {
                 var quoteState = states.FirstOrDefault(s =>
@@ -285,17 +313,18 @@ public sealed class TradingDecisionsService(
                     ?? states.FirstOrDefault(s =>
                         string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
                         && IsPhase7TechnicalState(s));
-                var personalState = states.FirstOrDefault(s =>
-                    string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
-                    && s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-                    && s.PolicyVersion == TradingDecisionMonitorPolicy.PersonalPolicyVersion
-                    && (currentRow.TechnicalLevels ?? []).Any(level =>
+                var personalState = states
+                    .Where(s => string.Equals(s.Symbol, currentRow.Symbol, StringComparison.OrdinalIgnoreCase)
+                        && s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+                        && s.PolicyVersion == TradingDecisionMonitorPolicy.PersonalPolicyVersion)
+                    // States are newest first: an older configuration of the same level must not resurface.
+                    .DistinctBy(s => s.LevelKey)
+                    .FirstOrDefault(s => (currentRow.TechnicalLevels ?? []).Any(level =>
                         level.Classification == "UserEnteredPersonal"
                         && level.LevelKey == s.LevelKey
                         && level.AnchorPrice == s.AnchorPrice
                         && string.Equals(level.TriggerDirection, s.TriggerDirection,
-                            StringComparison.Ordinal))
-                    && s.CurrentState != TradingDecisionMonitorStates.Wait);
+                            StringComparison.Ordinal)));
                 var state = technicalState is not null
                             && technicalState.CurrentState != TradingDecisionMonitorStates.Wait
                     ? technicalState
@@ -321,13 +350,15 @@ public sealed class TradingDecisionsService(
                 if (directionUnverified && !confirmed
                     && (technicalState is null || technicalState.CurrentState == TradingDecisionMonitorStates.Wait))
                     status = "DIRECTION UNVERIFIED";
+                var statusSource = StatusSource(status, state);
                 return currentRow with
                 {
                     DecisionStatus = status,
+                    StatusSource = statusSource,
                     ShortNextCondition = directionUnverified && status == "DIRECTION UNVERIFIED"
                         ? (currentRow.Category == "Exit" ? "EXIT remains active; " : "")
                             + $"{PersonalLevelName(personalLevel!.Kind)} direction unverified; review plan"
-                        : ManualNextCondition(currentRow, status, personalState)
+                        : ManualNextCondition(currentRow, status, statusSource, personalState)
                         ?? (currentRow.ActionProvenance == "AppAdvisory"
                             ? PortfolioEvidenceGate.BlocksAdd(currentRow.AppAction)
                                 ? "Do not add; review position"
@@ -342,7 +373,10 @@ public sealed class TradingDecisionsService(
                         ? new TradingDecisionPersonalConditionDto(
                             "DIRECTION UNVERIFIED", null, null,
                             $"{PersonalLevelName(personalLevel!.Kind)} direction is not recorded; no crossing can be verified.")
-                        : currentQuoteAvailable ? BuildPersonalCondition(personalState) : null,
+                        : currentQuoteAvailable
+                            ? BuildPersonalCondition(personalState, recoveryReasons.GetValueOrDefault(
+                                personalState?.LastEventKey ?? string.Empty))
+                            : null,
                 };
             }).ToList();
         }
@@ -362,7 +396,9 @@ public sealed class TradingDecisionsService(
         TradingDecisionTechnicalEvidenceSnapshotDto? technical,
         StockQuote? quote,
         OpportunityRowDto? opportunity,
-        OpportunityDetailDto? opportunityDetail)
+        OpportunityDetailDto? opportunityDetail,
+        TradingDecisionApplicationRecommendation? recommendation,
+        bool held)
     {
         var direction = plan.Intent is TradingDecisionPlanIntents.Sell or TradingDecisionPlanIntents.Trim
             or TradingDecisionPlanIntents.Protect
@@ -401,11 +437,12 @@ public sealed class TradingDecisionsService(
             plan.AnalysisSymbol,
             !string.Equals(plan.AnalysisSymbol, plan.Symbol, StringComparison.OrdinalIgnoreCase),
             plan.Role,
-            false,
+            held,
             direction,
-            "No app recommendation",
-            null,
-            "ManualPlan",
+            recommendation?.Action ?? "No app recommendation",
+            recommendation?.ActionId,
+            recommendation is null ? "ManualPlan"
+                : recommendation.Source == SignalSources.Portfolio ? "PortfolioHolding" : "WatchlistFinalAction",
             null,
             null,
             null,
@@ -415,15 +452,17 @@ public sealed class TradingDecisionsService(
             levels,
             plan.NextCondition,
             null,
-            null,
+            recommendation?.EvaluatedAtUtc,
             null,
             plan.LastQuoteFetchedAtUtc,
             null,
             plan.IsIllustrative ? "Illustrative / unvalidated" : "Manual",
             2,
             new TradingDecisionDetailsDto(
-                null, null, [], [],
-                [], "User-created manual plan — advisory, not an authoritative app recommendation",
+                recommendation?.Reason, null, recommendation?.ReasonCodes ?? [], [],
+                [], recommendation is null
+                    ? "User-created manual plan — advisory, not an authoritative app recommendation"
+                    : $"Personal plan (advisory). Application recommendation read from {recommendation.Source} FINAL ACTION; it does not change your plan.",
                 balancedEvidence.For, balancedEvidence.Against,
                 [
                     .. (plan.IsIllustrative
@@ -531,26 +570,40 @@ public sealed class TradingDecisionsService(
         });
     }
 
-    private static FinalActionResultDto? SelectManagementAdvisory(
-        OpportunityRowDto opportunity, OpportunityDetailDto? detail)
-    {
-        if (!opportunity.Owned || detail is null)
-            return null;
-        return ManagementAdvisories(detail)
-            .OrderBy(decision => AdvisorySeverity(decision.FinalAction))
-            .ThenBy(decision => decision.Role, StringComparer.OrdinalIgnoreCase)
+    // Actionable holding results first, then management advisories by severity, then ordinary holds.
+    private static TradingDecisionApplicationRecommendation? MostSignificant(
+        IReadOnlyList<TradingDecisionApplicationRecommendation> holdings) =>
+        holdings
+            .OrderBy(item => item.Category is "Advisory" ? 1 : 0)
+            .ThenBy(item => AdvisorySeverity(item.Action))
+            .ThenBy(item => item.Role, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
+
+    private static TradingDecisionRowDto WithCurrentHoldingNote(
+        TradingDecisionRowDto row, TradingDecisionApplicationRecommendation? holding)
+    {
+        if (holding is null || string.Equals(holding.Action, row.AppAction, StringComparison.OrdinalIgnoreCase))
+            return row;
+        var asOf = holding.EvaluatedAtUtc is { } at ? $" (evaluated {at:yyyy-MM-dd HH:mm} UTC)" : "";
+        return row with
+        {
+            Details = row.Details with
+            {
+                ExecutionGaps =
+                [
+                    .. row.Details.ExecutionGaps ?? [],
+                    $"Current Portfolio FINAL ACTION: {holding.Action}{asOf}. The tracked recommendation above is retained.",
+                ],
+            },
+        };
     }
 
-    private static IEnumerable<FinalActionResultDto> ManagementAdvisories(OpportunityDetailDto detail) =>
-        detail.Decisions.Where(decision =>
-            decision.Source == SignalSources.Portfolio
-            && !decision.IsActionable
-            && string.Equals(decision.Category, "Advisory", StringComparison.OrdinalIgnoreCase)
-            && IsManagementAdvisory(decision.FinalAction));
-
-    // Ordinary holds ("Hold / No Chase", "Hold / Trail Stop") stay off the board.
-    private static bool IsManagementAdvisory(string action) => AdvisorySeverity(action) < int.MaxValue;
+    // Only meaningful holding concerns are added automatically: profit protection, stop breach and risk review.
+    // Generic technical caution, overbought readings, add restrictions and ordinary holds stay off the board
+    // (they remain visible on Portfolio, and on a row that has a personal plan).
+    private static bool IsManagementAdvisory(string action) =>
+        AdvisorySeverity(action) <= 1
+        && !action.Contains("TECHNICAL CAUTION", StringComparison.OrdinalIgnoreCase);
 
     private static int AdvisorySeverity(string action)
     {
@@ -565,13 +618,14 @@ public sealed class TradingDecisionsService(
     private TradingDecisionRowDto BuildAdvisoryRow(
         OpportunityRowDto opportunity,
         OpportunityDetailDto? detail,
-        FinalActionResultDto decision,
+        TradingDecisionApplicationRecommendation decision,
+        IEnumerable<TradingDecisionApplicationRecommendation> otherAdvisories,
         int? snapshotId,
         IReadOnlyDictionary<string, StockQuote> storedQuotes,
         IReadOnlyList<SwingTradeRowDto> riskRows)
     {
         opportunity = NormalizeLegacyIdentity(opportunity)!;
-        var stable = $"advisory:{opportunity.Symbol.ToUpperInvariant()}:{decision.FinalActionId}";
+        var stable = $"advisory:{opportunity.Symbol.ToUpperInvariant()}:{decision.ActionId}";
         var quote = ToQuoteDto(storedQuotes.GetValueOrDefault(opportunity.Symbol), "StoredSnapshot",
             sourceAlternative: opportunity.UsesUnderlying ? null : opportunity.Indicators.Price,
             sourceCurrency: opportunity.UsesUnderlying ? null : opportunity.Currency,
@@ -583,12 +637,10 @@ public sealed class TradingDecisionsService(
         technicalLevels = AddRiskTargetLevel(
             opportunity.Symbol, technicalLevels, riskRows, true, decision.Role, quote);
         var evidence = BalancedEvidence(null, opportunity, null, false, decision.Role);
-        var reason = string.IsNullOrWhiteSpace(decision.Reason)
-            ? decision.HoverDescription
-            : decision.Reason;
-        var otherLots = ManagementAdvisories(detail!)
-            .Where(other => other.Role != decision.Role || other.FinalAction != decision.FinalAction)
-            .Select(other => $"{other.Role ?? "Unassigned"} lot: {other.FinalAction}")
+        var reason = decision.Reason;
+        var otherLots = otherAdvisories
+            .Where(other => other.Role != decision.Role || other.Action != decision.Action)
+            .Select(other => $"{other.Role ?? "Unassigned"} lot: {other.Action}")
             .Distinct()
             .ToArray();
 
@@ -604,8 +656,8 @@ public sealed class TradingDecisionsService(
             decision.Role,
             true,
             "Sell",
-            decision.FinalAction,
-            decision.FinalActionId,
+            decision.Action,
+            decision.ActionId,
             "AppAdvisory",
             null,
             null,
@@ -616,7 +668,7 @@ public sealed class TradingDecisionsService(
             ToLevels(opportunity, null),
             reason,
             opportunity.Freshness.DataAsOfDate,
-            decision.EvidenceAsOfUtc,
+            decision.EvaluatedAtUtc,
             snapshotId,
             opportunity.Freshness.ScannedAtUtc,
             opportunity.Freshness.DataAsOfDate,
@@ -625,14 +677,17 @@ public sealed class TradingDecisionsService(
             new TradingDecisionDetailsDto(
                 reason,
                 null,
-                decision.ReasonCodes ?? [],
+                decision.ReasonCodes,
                 DistinctReasons(opportunity, null),
                 BuildSavedRisk(opportunity.Symbol, riskRows),
                 "FINAL ACTION + Trading Opportunities",
                 evidence.For,
                 evidence.Against,
-                [.. ExecutionGaps(opportunity, decision.ReasonCodes ?? [], role: decision.Role),
+                [.. ExecutionGaps(opportunity, decision.ReasonCodes, role: decision.Role),
                  .. otherLots,
+                 .. string.IsNullOrWhiteSpace(reason)
+                     ? new[] { "No explanation was stored with this advisory; open Portfolio for the current analysis." }
+                     : [],
                  "Authoritative advisory only; it is not an actionable BUY, TRIM, or SELL recommendation."]),
             false,
             null,
@@ -943,13 +998,18 @@ public sealed class TradingDecisionsService(
         var status = TradingDecisionLevelSelectionPolicy.InitialStatus(
             row.Category, row.HasManualPlan, row.UsesUnderlying, row.TechnicalEvidenceState, trigger,
             TradingDecisionLevelSelectionPolicy.HasManualDataIssue(row));
-        return row with
+        var statusSource = StatusSource(status, null);
+        var summarized = row with
         {
             PrimaryTechnicalLevel = trigger,
             TargetTechnicalLevel = target,
             ResistanceTechnicalLevel = resistance,
             DecisionStatus = status,
-            ShortNextCondition = ManualNextCondition(row, status)
+            StatusSource = statusSource,
+        };
+        return summarized with
+        {
+            ShortNextCondition = ManualNextCondition(summarized, status, statusSource)
                 ?? TradingDecisionLevelSelectionPolicy.ShortNextCondition(
                     status, trigger, row.Category, row.UsesUnderlying, row.Quote.Currency, row.AppAction),
         };
@@ -999,6 +1059,7 @@ public sealed class TradingDecisionsService(
     private static string? ManualNextCondition(
         TradingDecisionRowDto row,
         string status,
+        string? statusSource,
         TradingDecisionMonitorState? personalState = null)
     {
         if (status is "PERSONAL LEVEL REACHED" or "PERSONAL CONDITION SATISFIED")
@@ -1038,14 +1099,59 @@ public sealed class TradingDecisionsService(
                     : "My price condition reached; review plan",
             };
         }
-        if (row.Category != "Manual" || status != "MANUAL") return null;
         var plan = row.ManualPlans?.FirstOrDefault();
         if (plan is null) return null;
+        if (PersonalPlanCondition(row, plan) is { } condition)
+        {
+            var exitPrefix = row.Category == "Exit" ? "EXIT remains active; " : "";
+            if (status is "WAIT" or "MANUAL" or "RE-ARMED")
+                return $"{exitPrefix}Watch {condition}";
+            if (status == "APPROACHING" && statusSource == TradingDecisionStatusSources.Personal)
+                return $"{exitPrefix}Approaching {condition}";
+            // A failed application setup says nothing about the independent personal plan.
+            if (status == "CONDITION FAILED" && row.Category != "Exit")
+                return $"Watch {condition}";
+        }
+        if (row.Category != "Manual" || status != "MANUAL") return null;
         var hasOptionalLevel = plan.EntryPrice is > 0m || plan.TargetPrice is > 0m || plan.StopPrice is > 0m;
         return !hasOptionalLevel && plan.Intent is TradingDecisionPlanIntents.Buy or TradingDecisionPlanIntents.Add
             ? "Set review level"
             : "Review my plan";
     }
+
+    /// <summary>"protective stop at C$2,920" from the persisted personal level, whatever the plan's saved wording.</summary>
+    private static string? PersonalPlanCondition(TradingDecisionRowDto row, TradingDecisionPlanDto plan)
+    {
+        if (row.TargetTechnicalLevel is not { Classification: "UserEnteredPersonal", AnchorPrice: > 0m } level
+            || level.TriggerDirection is not TradingDecisionTriggerDirections.Up
+                and not TradingDecisionTriggerDirections.Down)
+            return null;
+        var label = level.Kind == "PersonalInvalidation"
+            ? "protective stop"
+            : plan.Intent switch
+            {
+                TradingDecisionPlanIntents.Protect => "protective level",
+                TradingDecisionPlanIntents.Buy => "buy level",
+                TradingDecisionPlanIntents.Add => "add level",
+                TradingDecisionPlanIntents.Trim => "trim level",
+                TradingDecisionPlanIntents.Sell => "sell level",
+                _ => "price level",
+            };
+        var symbol = level.Currency == "USD" ? "US$" : "C$";
+        return $"{label} at {symbol}{level.AnchorPrice.Value.ToString("#,##0.####", CultureInfo.InvariantCulture)}";
+    }
+
+    private static string? StatusSource(string status, TradingDecisionMonitorState? state) => status switch
+    {
+        "MANUAL" or "DIRECTION UNVERIFIED" or "PERSONAL LEVEL REACHED" or "PERSONAL CONDITION SATISFIED"
+            or "RE-ARMED" => TradingDecisionStatusSources.Personal,
+        "DATA ISSUE" or "REVALIDATE" => TradingDecisionStatusSources.Data,
+        "CONFIRMED" => TradingDecisionStatusSources.Technical,
+        _ when state is null || state.CurrentState == TradingDecisionMonitorStates.Wait => null,
+        _ => state.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+            ? TradingDecisionStatusSources.Personal
+            : TradingDecisionStatusSources.Technical,
+    };
 
     private static bool IsIntradayTechnicalState(TradingDecisionMonitorState state) =>
         state.SourceType == TradingDecisionMonitorSourceTypes.Technical
@@ -1116,24 +1222,33 @@ public sealed class TradingDecisionsService(
     }
 
     private static TradingDecisionPersonalConditionDto? BuildPersonalCondition(
-        TradingDecisionMonitorState? state)
+        TradingDecisionMonitorState? state, string? recoveryReason)
     {
+        if (state?.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
+            && state.CurrentState == TradingDecisionMonitorStates.Wait
+            && state.PreviousState is TradingDecisionMonitorStates.ZoneTouched
+                or TradingDecisionMonitorStates.ConditionSatisfied)
+            return new(
+                "RE-ARMED",
+                state.LastObservedPrice,
+                state.LastQuoteTimestampUtc,
+                "The personal condition re-armed after price moved back to the monitored side.",
+                $"{PersonalLevelName(state.LevelKind).ToUpperInvariant()} RE-ARMED");
         if (state?.CurrentState is not TradingDecisionMonitorStates.ZoneTouched
             and not TradingDecisionMonitorStates.ConditionSatisfied)
             return null;
         var reason = state.LevelKind switch
         {
             "PersonalTarget" => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
-                ? "Saved personal target was already satisfied on the initial valid observation; no new crossing is claimed."
+                ? "Saved personal target was already satisfied when observed; no new crossing is claimed."
                 : "Saved personal target condition was reached.",
             "PersonalInvalidation" => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
-                ? "Personal stop was already satisfied on the initial valid observation; no new crossing is claimed."
+                ? "Personal stop was already satisfied when observed; no new crossing is claimed."
                 : "Personal stop or invalidation condition was reached.",
             _ => state.ManualIntent switch
             {
-                TradingDecisionPlanIntents.Buy => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
-                    ? "My buy price was already satisfied on the initial valid observation; no new crossing is claimed."
-                    : "My buy price condition was reached.",
+                TradingDecisionPlanIntents.Buy => PersonalConditionReason(
+                    "buy price", state.CurrentState),
                 TradingDecisionPlanIntents.Add => PersonalConditionReason(
                     "add price", state.CurrentState),
                 TradingDecisionPlanIntents.Sell => PersonalConditionReason(
@@ -1145,7 +1260,7 @@ public sealed class TradingDecisionsService(
                 TradingDecisionPlanIntents.Watch => PersonalConditionReason(
                     "watched personal price", state.CurrentState),
                 _ => state.CurrentState == TradingDecisionMonitorStates.ConditionSatisfied
-                    ? "The personal condition was already satisfied on the initial valid observation; no new crossing is claimed."
+                    ? "The personal condition was already satisfied when observed; no new crossing is claimed."
                     : "A personal price condition was reached.",
             },
         };
@@ -1154,14 +1269,14 @@ public sealed class TradingDecisionsService(
             initiallySatisfied ? "PERSONAL CONDITION SATISFIED" : "PERSONAL LEVEL REACHED",
             state.LastObservedPrice,
             state.LastQuoteTimestampUtc,
-            reason,
+            initiallySatisfied ? reason : recoveryReason ?? reason,
             $"{PersonalLevelName(state.LevelKind).ToUpperInvariant()} "
                 + (initiallySatisfied ? "ALREADY SATISFIED" : "REACHED"));
     }
 
     private static string PersonalConditionReason(string condition, string state) =>
         state == TradingDecisionMonitorStates.ConditionSatisfied
-            ? $"My {condition} was already satisfied on the initial valid observation; no new crossing is claimed."
+            ? $"My {condition} was already satisfied when observed; no new crossing is claimed."
             : $"My {condition} condition was reached.";
 
     private static string PersonalLevelName(string kind) => kind switch

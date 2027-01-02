@@ -75,6 +75,57 @@ public sealed class TradingDecisionMonitorPolicyTests
     }
 
     [Fact]
+    public void RearmedPersonalCondition_CanCrossAgainWithoutNewThreshold()
+    {
+        var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
+        {
+            ManualIntent = "TRIM",
+            TriggerDirection = TradingDecisionTriggerDirections.Up,
+        };
+        var touched = State();
+        touched.CurrentState = TradingDecisionMonitorStates.ZoneTouched;
+        touched.LastObservedPrice = 50.1m;
+        var away = TradingDecisionMonitorPolicy.Evaluate(
+            target, touched, 49.7m, Options(),
+            touched.LastQuoteTimestampUtc!.Value.AddMinutes(5));
+        Assert.True(away.Rearmed);
+        Assert.Equal(TradingDecisionMonitorStates.Wait, away.CurrentState);
+        var waiting = State();
+        waiting.PreviousState = away.PreviousState;
+        waiting.CurrentState = away.CurrentState;
+        waiting.LastObservedPrice = 49.7m;
+        waiting.LastQuoteTimestampUtc = touched.LastQuoteTimestampUtc.Value.AddMinutes(5);
+        var second = TradingDecisionMonitorPolicy.Evaluate(
+            target, waiting, 50.01m, Options(),
+            waiting.LastQuoteTimestampUtc.Value.AddMinutes(5));
+
+        Assert.True(second.ShouldPersistEvent);
+        Assert.Equal(TradingDecisionMonitorStates.ZoneTouched, second.CurrentState);
+    }
+
+    // Level 50 with the default 0.5% recovery buffer: boundaries are 49.75 (Up) and 50.25 (Down).
+    [Theory]
+    [InlineData("Up", 49.9, false)]
+    [InlineData("Up", 49.76, false)]
+    [InlineData("Up", 49.75, true)]
+    [InlineData("Down", 50.1, false)]
+    [InlineData("Down", 50.24, false)]
+    [InlineData("Down", 50.25, true)]
+    public void PersonalLevel_RearmsOnlyAfterTheRecoveryBuffer(string direction, double price, bool rearmed)
+    {
+        var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
+        {
+            TriggerDirection = direction,
+        };
+        var touched = State();
+        touched.CurrentState = TradingDecisionMonitorStates.ZoneTouched;
+
+        var result = TradingDecisionMonitorPolicy.Evaluate(target, touched, (decimal)price, Options());
+
+        Assert.Equal(rearmed, result.Rearmed);
+    }
+
+    [Fact]
     public void ManualInitialTargetObservation_DoesNotGenerateCrossing()
     {
         var target = Target("ManualPlan", "PersonalTarget", "UserEnteredPersonal") with
@@ -95,7 +146,7 @@ public sealed class TradingDecisionMonitorPolicyTests
     [Theory]
     [InlineData("Down", 51, 49)]
     [InlineData("Up", 49, 51)]
-    public void ExplicitDirection_RequiresDistinctRecentProviderObservations(
+    public void ExplicitDirection_RequiresDistinctProviderObservationsFromThisOrThePreviousSession(
         string direction, decimal before, decimal after)
     {
         var target = Target("ManualPlan", "PersonalEntry", "UserEnteredPersonal") with
@@ -109,7 +160,7 @@ public sealed class TradingDecisionMonitorPolicyTests
         Assert.False(TradingDecisionMonitorPolicy.Evaluate(
             target, state, after, Options(), previousAt).ShouldPersistEvent);
         Assert.False(TradingDecisionMonitorPolicy.Evaluate(
-            target, state, after, Options(), previousAt.AddMinutes(11)).ShouldPersistEvent);
+            target, state, after, Options(), previousAt.AddDays(6)).ShouldPersistEvent); // two sessions later
         Assert.False(TradingDecisionMonitorPolicy.Evaluate(
             target, state, after, Options(), null).ShouldPersistEvent);
         Assert.True(TradingDecisionMonitorPolicy.Evaluate(

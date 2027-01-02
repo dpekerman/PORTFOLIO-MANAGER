@@ -1029,6 +1029,7 @@ export interface TradingDecisionMonitorSettingsDto {
   maxQuoteAgeMinutes: number;
   maxDeliveryAttempts: number;
   retryDelayMinutes: number;
+  personalRearmBufferPercent: number;
 }
 
 export interface UpdateTradingDecisionMonitorSettingsRequest {
@@ -1039,6 +1040,7 @@ export interface UpdateTradingDecisionMonitorSettingsRequest {
   maxQuoteAgeMinutes: number;
   maxDeliveryAttempts: number;
   retryDelayMinutes: number;
+  personalRearmBufferPercent: number;
 }
 
 export interface AutomationTaskStatusDto {
@@ -2339,7 +2341,11 @@ export interface TradingDecisionIntradayConfirmation {
 }
 
 export interface TradingDecisionPersonalCondition {
-  state: 'PERSONAL LEVEL REACHED' | 'PERSONAL CONDITION SATISFIED' | 'DIRECTION UNVERIFIED';
+  state:
+    | 'PERSONAL LEVEL REACHED'
+    | 'PERSONAL CONDITION SATISFIED'
+    | 'DIRECTION UNVERIFIED'
+    | 'RE-ARMED';
   observedPrice: number | null;
   quoteTimestampUtc: string | null;
   reason: string;
@@ -2402,11 +2408,14 @@ export interface TradingDecisionRow {
     | 'REVALIDATE'
     | 'DATA ISSUE'
     | 'DIRECTION UNVERIFIED'
+    | 'RE-ARMED'
     | 'MANUAL';
   shortNextCondition?: string | null;
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
   personalCondition?: TradingDecisionPersonalCondition | null;
   historicalRange?: HistoricalPriceEvidence | null;
+  /** Whether the displayed status describes the application technical setup, the personal plan, or data quality. */
+  statusSource?: 'Technical' | 'Personal' | 'Data' | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';
@@ -2478,6 +2487,12 @@ export interface CreateTradingDecisionPlanRequest {
 export interface UpdateTradingDecisionPlanRequest
   extends Omit<CreateTradingDecisionPlanRequest, 'symbol'> {
   rowVersion: string;
+}
+
+export interface ReplaceTradingDecisionPlanRequest {
+  rowVersion: string;
+  archiveReason: string;
+  plan: CreateTradingDecisionPlanRequest;
 }
 
 export interface SeedTradingDecisionPlansIssue {

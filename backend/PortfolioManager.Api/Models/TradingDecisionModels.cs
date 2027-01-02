@@ -149,11 +149,19 @@ public sealed record TradingDecisionRowDto(
     string? ShortNextCondition = null,
     TradingDecisionIntradayConfirmationDto? IntradayConfirmation = null,
     TradingDecisionPersonalConditionDto? PersonalCondition = null,
-    HistoricalPriceEvidence? HistoricalRange = null)
+    HistoricalPriceEvidence? HistoricalRange = null,
+    string? StatusSource = null)
 {
     /// <summary>False for advisory rows that add no new PM-009 technical monitoring.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool TechnicalMonitoringEligible { get; init; } = true;
+}
+
+public static class TradingDecisionStatusSources
+{
+    public const string Technical = "Technical";
+    public const string Personal = "Personal";
+    public const string Data = "Data";
 }
 
 public sealed record TradingDecisionsResponse(
@@ -263,6 +271,11 @@ public sealed record UpdateTradingDecisionPlanRequest(
     string? EntryDirection = null,
     string? TargetDirection = null,
     string? StopDirection = null);
+
+public sealed record ReplaceTradingDecisionPlanRequest(
+    string RowVersion,
+    string ArchiveReason,
+    CreateTradingDecisionPlanRequest Plan);
 
 public sealed record ArchiveTradingDecisionPlanRequest(string Reason, string RowVersion);
 public sealed record RestoreTradingDecisionPlanRequest(string RowVersion);

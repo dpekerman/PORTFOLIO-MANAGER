@@ -111,7 +111,7 @@ public sealed class Pm024Stage2WatchlistPrecedenceTests
 
     // ── D: BIP-UN.TO control ─────────────────────────────────────────────────
 
-    private static FinalActionInput BipLike(Func<FinalActionInput, FinalActionInput>? f = null) => Base(i =>
+    internal static FinalActionInput BipLike(Func<FinalActionInput, FinalActionInput>? f = null) => Base(i =>
     {
         i = i with
         {

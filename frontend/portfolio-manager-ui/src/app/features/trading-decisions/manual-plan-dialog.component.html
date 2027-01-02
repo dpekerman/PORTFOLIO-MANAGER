@@ -1,33 +1,31 @@
-<h2 mat-dialog-title>
-  {{ editing ? 'Edit My Plan' : 'Set My Plan' }}@if (formModel().symbol) { — {{ formModel().symbol }} }
-</h2>
+<h2 mat-dialog-title>{{ editing ? 'Edit My Plan' : 'Set My Plan' }} — {{ symbol() }}</h2>
 
 <mat-dialog-content>
   <p class="dialog-note">
-    User-owned plan · Advisory only · Not a broker order. Saving never creates positions, transactions,
-    Watchlist rows, broker orders or FINAL ACTION recommendations.
+    Personal advisory plan only. Saving does not create a position, transaction, broker order,
+    or application recommendation.
   </p>
 
-  @if (contextRow; as row) {
-    <div class="row-context">
-      <span><strong>App FINAL ACTION:</strong> {{ row.appAction }}</span>
-      <span><strong>Identity:</strong> {{ row.symbol }} · {{ row.companyName }}</span>
-      <span><strong>Role / currency:</strong> {{ row.role ?? 'Non-Swing' }} · {{ row.quote.currency ?? 'unknown' }}</span>
-      @if (row.analysisSymbol && row.analysisSymbol !== row.symbol) {
-        <span><strong>Underlying:</strong> {{ row.analysisSymbol }}</span>
-      }
-      <div class="technical-references" aria-label="Technical references">
-        <span><strong>Current listing price:</strong> {{ referencePrice(row.quote.price) }} {{ row.quote.currency ?? '' }}</span>
-        @if (technicalReference(row, 'Support'); as support) {
-          <span><strong>Structural support:</strong> {{ referencePrice(support.anchorPrice) }}</span>
-        }
-        @if (technicalResistance(row); as resistance) {
-          <span><strong>Technical resistance:</strong> {{ referencePrice(resistance.anchorPrice) }}</span>
-        }
-        @if (technicalTrigger(row); as trigger) {
-          <span><strong>Technical trigger:</strong> {{ referencePrice(trigger.anchorPrice) }}</span>
-        }
-      </div>
+  <div class="row-context" aria-label="Plan context">
+    <span><strong>Ticker and listing:</strong> {{ symbol() }}</span>
+    <span><strong>Company:</strong> {{ companyName() }}</span>
+    <span><strong>Current comparable price:</strong> {{ displayPrice() }} · {{ currency() }}</span>
+    <span><strong>Board role:</strong> {{ role() }}</span>
+    @if (data.row.analysisSymbol && data.row.analysisSymbol !== data.row.symbol) {
+      <span><strong>Underlying analysis:</strong> {{ data.row.analysisSymbol }}</span>
+    }
+    @if (data.row.appAction !== 'No app recommendation') {
+      <span><strong>Application recommendation:</strong> {{ data.row.appAction }}</span>
+    }
+  </div>
+
+  @if (legacyPlan()) {
+    <div class="compatibility-note" role="note">
+      <mat-icon>history</mat-icon>
+      <span>
+        This plan was saved in an earlier format. Saving requires confirmation and archives the
+        original plan unchanged before creating one active simplified plan.
+      </span>
     </div>
   }
 
@@ -36,163 +34,60 @@
   }
 
   <div class="form-grid">
-    <mat-form-field appearance="outline" class="wide">
-      <mat-label>Plan template</mat-label>
-      <mat-select [value]="template()" (valueChange)="applyTemplate($event)">
-        @for (item of templates; track item.label) {
-          <mat-option [value]="item.label">{{ item.label }}</mat-option>
-        }
-      </mat-select>
-      <mat-hint>Templates prefill intent and wording only; they never create prices, sizes or recommendations.</mat-hint>
-    </mat-form-field>
-
     <mat-form-field appearance="outline">
-      <mat-label>Ticker</mat-label>
-      @if (editing) {
-        <input matInput [value]="formModel().symbol" disabled />
-      } @else {
-        <input
-          matInput
-          [formField]="manualForm.symbol"
-          [matAutocomplete]="symbolAuto"
-          (input)="onSymbolInput($event)"
-          autocomplete="off"
-        />
-      }
-      <mat-autocomplete #symbolAuto="matAutocomplete" (optionSelected)="selectSymbol($event.option.value)">
-        @for (result of searchResults(); track result.symbol) {
-          <mat-option [value]="result">
-            <strong>{{ result.symbol }}</strong>
-            <span>{{ result.description }}</span>
-          </mat-option>
-        }
-      </mat-autocomplete>
-      @if (searching()) {
-        <mat-hint>Verifying symbols...</mat-hint>
-      }
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Company / security</mat-label>
-      <input matInput [value]="formModel().companyName" disabled />
-      <mat-hint>Select the exact provider result before saving.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Role</mat-label>
-      <mat-select [formField]="manualForm.role">
-        @for (role of roles; track role) {
-          <mat-option [value]="role">{{ role }}</mat-option>
+      <mat-label>Action</mat-label>
+      <mat-select [formField]="manualForm.action" aria-describedby="action-error">
+        <mat-option value="">Choose an action</mat-option>
+        @for (action of actions; track action.label) {
+          <mat-option [value]="action.label">{{ action.label }}</mat-option>
         }
       </mat-select>
     </mat-form-field>
+    @if (!formModel().action) {
+      <span id="action-error" class="field-error">Choose an action.</span>
+    }
 
     <mat-form-field appearance="outline">
-      <mat-label>Intent</mat-label>
-      <mat-select [formField]="manualForm.intent">
-        @for (intent of intents; track intent) {
-          <mat-option [value]="intent">{{ intent }}</mat-option>
-        }
-      </mat-select>
+      <mat-label>Price Level</mat-label>
+      <input
+        matInput
+        type="number"
+        step="any"
+        [formField]="manualForm.price"
+        aria-describedby="price-error"
+      />
+      <span matTextSuffix>{{ currency() }}</span>
     </mat-form-field>
+    @if (formModel().price === null || !validPrice()) {
+      <span id="price-error" class="field-error">Enter a finite price greater than zero.</span>
+    }
 
     <mat-form-field appearance="outline" class="wide">
-      <mat-label>Manual action</mat-label>
-      <input matInput [formField]="manualForm.manualAction" />
-      <mat-hint>Example: TRIM 25%, WATCH RETEST, BUY REPLACEMENT</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Entry / personal level</mat-label>
-      <input matInput type="number" [formField]="manualForm.entryPrice" />
-      <mat-hint>Shown in My Level on Trading Decisions.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Entry monitoring condition</mat-label>
-      <mat-select [formField]="manualForm.entryDirection">
-        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
-        @for (direction of directions; track direction.value) {
-          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
-        }
-      </mat-select>
-      <mat-hint>Monitoring starts only after you confirm a direction.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Target</mat-label>
-      <input matInput type="number" [formField]="manualForm.targetPrice" />
-      <mat-hint>Separate profit or saved target condition; retained as entered.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Target monitoring condition</mat-label>
-      <mat-select [formField]="manualForm.targetDirection">
-        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
-        @for (direction of directions; track direction.value) {
-          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
-        }
-      </mat-select>
-      <mat-hint>Choose whether this level is met at or above or at or below.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Stop (manual plan only)</mat-label>
-      <input matInput type="number" [formField]="manualForm.stopPrice" />
-      <mat-hint>This does not create or change a broker order.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Stop monitoring condition</mat-label>
-      <mat-select [formField]="manualForm.stopDirection">
-        <mat-option [value]="null">Monitoring off — direction unconfirmed</mat-option>
-        @for (direction of directions; track direction.value) {
-          <mat-option [value]="direction.value">{{ direction.label }}</mat-option>
-        }
-      </mat-select>
-      <mat-hint>An already-satisfied initial stop is displayed without claiming a crossing.</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Currency</mat-label>
-      <mat-select [formField]="manualForm.currency">
-        <mat-option value="CAD">CAD</mat-option>
-        <mat-option value="USD">USD</mat-option>
-      </mat-select>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Percentage</mat-label>
-      <input matInput type="number" [formField]="manualForm.percentage" />
-      <mat-hint>Optional</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline">
-      <mat-label>Quantity / shares</mat-label>
-      <input matInput type="number" [formField]="manualForm.quantity" />
-      <mat-hint>Optional</mat-hint>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline" class="wide">
-      <mat-label>Next condition</mat-label>
-      <textarea matInput rows="2" [formField]="manualForm.nextCondition"></textarea>
-    </mat-form-field>
-
-    <mat-form-field appearance="outline" class="wide">
-      <mat-label>Notes</mat-label>
+      <mat-label>Notes (optional)</mat-label>
       <textarea matInput rows="3" [formField]="manualForm.notes"></textarea>
+      <mat-hint>Optional personal context; no transaction is recorded.</mat-hint>
     </mat-form-field>
   </div>
 
-  <label class="illustrative">
-    <input type="checkbox" [formField]="manualForm.isIllustrative" />
-    Mark as illustrative / unvalidated
-  </label>
+  <section class="monitoring-preview" aria-labelledby="monitoring-condition-heading">
+    <h3 id="monitoring-condition-heading">Generated monitoring condition</h3>
+    <p>{{ condition() }}</p>
+  </section>
+
+  @if (saveDisabledReason(); as reason) {
+    <p class="save-reason" id="save-disabled-reason">{{ reason }}</p>
+  }
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">
   <button mat-button type="button" (click)="cancel()">Cancel</button>
-  <button mat-flat-button type="button" [disabled]="!valid() || store.manualSaving()" (click)="save()">
+  <button
+    mat-flat-button
+    type="button"
+    [disabled]="!valid() || store.manualSaving()"
+    [attr.aria-describedby]="saveDisabledReason() ? 'save-disabled-reason' : null"
+    (click)="save()"
+  >
     <mat-icon>save</mat-icon>
     {{ store.manualSaving() ? 'Saving...' : editing ? 'Update Plan' : 'Save Plan' }}
   </button>

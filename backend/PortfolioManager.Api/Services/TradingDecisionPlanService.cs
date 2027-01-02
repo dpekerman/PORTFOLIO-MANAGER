@@ -17,6 +17,9 @@ public sealed class TradingDecisionPlanService(
 {
     public const string ApprovedOwnerConfigurationKey = "TradingDecisions:ApprovedPlanOwnerUserId";
     private const string ApprovedRotationKey = "pm009-approved-rotation-cp-cnr";
+    // One active plan per ticker is checked in code (the unique index also includes the action), so the check and the
+    // save that activates a plan must not interleave. The API is single-instance.
+    private static readonly SemaphoreSlim ActivationGate = new(1, 1);
     private static readonly Regex SymbolPattern =
         new(@"^[A-Z0-9][A-Z0-9.\-^=]{0,19}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -34,19 +37,25 @@ public sealed class TradingDecisionPlanService(
             .ToListAsync(ct))
         .Select(ToDto).ToArray();
 
-    public async Task<TradingDecisionPlanDto> CreateAsync(
+    public Task<TradingDecisionPlanDto> CreateAsync(
+        string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => CreateCoreAsync(userId, request, ct), ct);
+
+    private async Task<TradingDecisionPlanDto> CreateCoreAsync(
         string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct)
     {
-        ValidateTextAndSizing(
-            request.Role, request.Intent, request.ManualAction, request.EntryPrice, request.TargetPrice,
-            request.StopPrice, request.Percentage, request.Quantity, request.NextCondition, request.Notes);
-        ValidateDirections(request.EntryPrice, request.EntryDirection, request.TargetPrice,
-            request.TargetDirection, request.StopPrice, request.StopDirection);
+        ValidateRequestShape(request);
         var identity = await ResolveIdentityAsync(request.Symbol, userId, ct);
         var currency = ValidateCurrency(request.Currency ?? identity.Currency);
         if (!string.Equals(currency, identity.Currency, StringComparison.OrdinalIgnoreCase))
             throw new TradingDecisionPlanValidationException(
                 $"Currency must match the verified listing currency ({identity.Currency}).");
+        request = ApplyApprovedAction(request, currency);
+        ValidateTextAndSizing(
+            request.Role, request.Intent, request.ManualAction, request.EntryPrice, request.TargetPrice,
+            request.StopPrice, request.Percentage, request.Quantity, request.NextCondition, request.Notes);
+        ValidateDirections(request.EntryPrice, request.EntryDirection, request.TargetPrice,
+            request.TargetDirection, request.StopPrice, request.StopDirection);
         await RejectActiveDuplicateAsync(
             userId, identity.Symbol, request.Role.Trim(), request.Intent.Trim().ToUpperInvariant(),
             request.ManualAction.Trim(), excludeId: null, ct);
@@ -101,15 +110,15 @@ public sealed class TradingDecisionPlanService(
     public async Task<TradingDecisionPlanDto> UpdateAsync(
         string userId, long id, UpdateTradingDecisionPlanRequest request, CancellationToken ct)
     {
+        var plan = await OwnedActiveAsync(userId, id, ct);
+        CheckVersion(plan, request.RowVersion);
+        var currency = ValidateCurrency(request.Currency ?? plan.Currency);
+        request = ApplyApprovedAction(request, currency);
         ValidateTextAndSizing(
             request.Role, request.Intent, request.ManualAction, request.EntryPrice, request.TargetPrice,
             request.StopPrice, request.Percentage, request.Quantity, request.NextCondition, request.Notes);
         ValidateDirections(request.EntryPrice, request.EntryDirection, request.TargetPrice,
             request.TargetDirection, request.StopPrice, request.StopDirection);
-        var plan = await OwnedActiveAsync(userId, id, ct);
-        CheckVersion(plan, request.RowVersion);
-
-        var currency = ValidateCurrency(request.Currency ?? plan.Currency);
         if (!string.Equals(currency, plan.Currency, StringComparison.OrdinalIgnoreCase))
             throw new TradingDecisionPlanValidationException(
                 $"Currency must remain {plan.Currency} because changing the security identity is not supported by edit.");
@@ -149,6 +158,66 @@ public sealed class TradingDecisionPlanService(
         return ToDto(plan);
     }
 
+    public Task<TradingDecisionPlanDto> ReplaceAsync(
+        string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => ReplaceCoreAsync(userId, id, request, ct), ct);
+
+    private async Task<TradingDecisionPlanDto> ReplaceCoreAsync(
+        string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct)
+    {
+        var existing = await OwnedActiveAsync(userId, id, ct);
+        CheckVersion(existing, request.RowVersion);
+        var reason = request.ArchiveReason.Trim();
+        if (reason.Length is < 2 or > 500)
+            throw new TradingDecisionPlanValidationException("Archive reason must be 2–500 characters.");
+        if (!string.Equals(request.Plan.Symbol.Trim(), existing.Symbol, StringComparison.OrdinalIgnoreCase))
+            throw new TradingDecisionPlanValidationException(
+                "A legacy plan can only be replaced with a plan for the same ticker/listing.");
+
+        ValidateRequestShape(request.Plan);
+        var identity = await ResolveIdentityAsync(request.Plan.Symbol, userId, ct);
+        var currency = ValidateCurrency(request.Plan.Currency ?? identity.Currency);
+        if (!string.Equals(currency, identity.Currency, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(currency, existing.Currency, StringComparison.OrdinalIgnoreCase))
+            throw new TradingDecisionPlanValidationException(
+                $"Replacement currency must remain {existing.Currency} for the existing listing.");
+        var replacementRequest = ApplyApprovedAction(request.Plan, currency);
+        ValidateTextAndSizing(
+            replacementRequest.Role, replacementRequest.Intent, replacementRequest.ManualAction,
+            replacementRequest.EntryPrice, replacementRequest.TargetPrice, replacementRequest.StopPrice,
+            replacementRequest.Percentage, replacementRequest.Quantity, replacementRequest.NextCondition,
+            replacementRequest.Notes);
+        ValidateDirections(
+            replacementRequest.EntryPrice, replacementRequest.EntryDirection,
+            replacementRequest.TargetPrice, replacementRequest.TargetDirection,
+            replacementRequest.StopPrice, replacementRequest.StopDirection);
+        await RejectActiveDuplicateAsync(
+            userId, identity.Symbol, replacementRequest.Role.Trim(), replacementRequest.Intent.Trim(),
+            replacementRequest.ManualAction.Trim(), existing.Id, ct);
+
+        existing.IsActive = false;
+        existing.ArchivedAtUtc = DateTime.UtcNow;
+        existing.ArchiveReason = reason;
+        existing.UpdatedAtUtc = DateTime.UtcNow;
+        var replacement = NewPlan(userId, identity, replacementRequest, currency);
+        db.TradingDecisionPlans.Add(replacement);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new TradingDecisionPlanConflictException(
+                "The legacy plan changed in another window. Reload it before replacing it.", ex);
+        }
+        catch (DbUpdateException ex) when (IsDuplicate(ex))
+        {
+            throw new TradingDecisionPlanConflictException(
+                "An active manual plan already exists for this ticker/listing.", ex);
+        }
+        return ToDto(replacement);
+    }
+
     public async Task ArchiveAsync(
         string userId, long id, ArchiveTradingDecisionPlanRequest request, CancellationToken ct)
     {
@@ -172,7 +241,24 @@ public sealed class TradingDecisionPlanService(
         }
     }
 
-    public async Task<TradingDecisionPlanDto> RestoreAsync(
+    public Task<TradingDecisionPlanDto> RestoreAsync(
+        string userId, long id, RestoreTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => RestoreCoreAsync(userId, id, request, ct), ct);
+
+    private static async Task<T> OneActivationAtATimeAsync<T>(Func<Task<T>> activate, CancellationToken ct)
+    {
+        await ActivationGate.WaitAsync(ct);
+        try
+        {
+            return await activate();
+        }
+        finally
+        {
+            ActivationGate.Release();
+        }
+    }
+
+    private async Task<TradingDecisionPlanDto> RestoreCoreAsync(
         string userId, long id, RestoreTradingDecisionPlanRequest request, CancellationToken ct)
     {
         var plan = await db.TradingDecisionPlans.SingleOrDefaultAsync(
@@ -187,6 +273,11 @@ public sealed class TradingDecisionPlanService(
         plan.ArchivedAtUtc = null;
         plan.ArchiveReason = null;
         plan.UpdatedAtUtc = DateTime.UtcNow;
+        // The plan was not monitored while archived, so nothing observed before can prove a crossing now.
+        foreach (var state in await db.TradingDecisionMonitorStates
+                     .Where(s => s.UserId == userId && s.ManualPlanId == plan.Id)
+                     .ToListAsync(ct))
+            TradingDecisionMonitorService.StartOver(state, plan.UpdatedAtUtc);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -204,7 +295,10 @@ public sealed class TradingDecisionPlanService(
         return ToDto(plan);
     }
 
-    public async Task<SeedTradingDecisionPlansResult> ReconcileApprovedAsync(string userId, CancellationToken ct)
+    public Task<SeedTradingDecisionPlansResult> ReconcileApprovedAsync(string userId, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => ReconcileApprovedCoreAsync(userId, ct), ct);
+
+    private async Task<SeedTradingDecisionPlansResult> ReconcileApprovedCoreAsync(string userId, CancellationToken ct)
     {
         var approvedOwner = configuration[ApprovedOwnerConfigurationKey]?.Trim();
         if (string.IsNullOrWhiteSpace(approvedOwner) ||
@@ -264,6 +358,14 @@ public sealed class TradingDecisionPlanService(
                 {
                     issues.Add(new(spec.Symbol, "ARCHIVED",
                         "A matching archived plan exists; it was not reactivated. Restore it explicitly after review."));
+                    continue;
+                }
+
+                if (await db.TradingDecisionPlans.AnyAsync(
+                        p => p.UserId == userId && p.Symbol == spec.Symbol && p.IsActive, ct))
+                {
+                    issues.Add(new(spec.Symbol, "NEWER_USER_DATA",
+                        "A different active plan exists for this ticker; it was not changed."));
                     continue;
                 }
 
@@ -399,11 +501,16 @@ public sealed class TradingDecisionPlanService(
         long? excludeId, CancellationToken ct)
     {
         if (await db.TradingDecisionPlans.AnyAsync(
-            p => p.UserId == userId && p.IsActive && p.Symbol == symbol && p.Role == role
-                && p.Intent == intent && p.ManualAction == manualAction
+            p => p.UserId == userId && p.IsActive && p.Symbol == symbol
                 && (!excludeId.HasValue || p.Id != excludeId.Value), ct))
             throw new TradingDecisionPlanConflictException(
-                "An active manual plan already exists for this ticker, role, intent and action.");
+                "An active manual plan already exists for this ticker/listing. Edit that plan instead.");
+    }
+
+    private static void ValidateRequestShape(CreateTradingDecisionPlanRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Symbol))
+            throw new TradingDecisionPlanValidationException("Ticker is required.");
     }
 
     private static void ValidateTextAndSizing(
@@ -474,6 +581,70 @@ public sealed class TradingDecisionPlanService(
         };
     }
 
+    private static CreateTradingDecisionPlanRequest ApplyApprovedAction(
+        CreateTradingDecisionPlanRequest request, string currency)
+    {
+        var action = TradingDecisionPersonalActionPolicy.Resolve(request.ManualAction);
+        if (action is null) return request;
+        var selectedPrice = action.Level switch
+        {
+            "Entry" => request.EntryPrice,
+            "Target" => request.TargetPrice,
+            "Stop" => request.StopPrice,
+            _ => null,
+        };
+        if (selectedPrice is null or <= 0m)
+            throw new TradingDecisionPlanValidationException(
+                $"{action.Action} requires a positive price level.");
+        if ((action.Level != "Entry" && request.EntryPrice is not null)
+            || (action.Level != "Target" && request.TargetPrice is not null)
+            || (action.Level != "Stop" && request.StopPrice is not null))
+            throw new TradingDecisionPlanValidationException(
+                $"{action.Action} can monitor only its derived {action.Level.ToLowerInvariant()} level.");
+        return request with
+        {
+            Intent = action.Intent,
+            ManualAction = action.Action,
+            EntryDirection = action.Level == "Entry" ? action.Direction : null,
+            TargetDirection = action.Level == "Target" ? action.Direction : null,
+            StopDirection = action.Level == "Stop" ? action.Direction : null,
+            NextCondition = TradingDecisionPersonalActionPolicy.NextCondition(
+                action, selectedPrice.Value, currency),
+        };
+    }
+
+    private static UpdateTradingDecisionPlanRequest ApplyApprovedAction(
+        UpdateTradingDecisionPlanRequest request, string currency)
+    {
+        var action = TradingDecisionPersonalActionPolicy.Resolve(request.ManualAction);
+        if (action is null) return request;
+        var selectedPrice = action.Level switch
+        {
+            "Entry" => request.EntryPrice,
+            "Target" => request.TargetPrice,
+            "Stop" => request.StopPrice,
+            _ => null,
+        };
+        if (selectedPrice is null or <= 0m)
+            throw new TradingDecisionPlanValidationException(
+                $"{action.Action} requires a positive price level.");
+        if ((action.Level != "Entry" && request.EntryPrice is not null)
+            || (action.Level != "Target" && request.TargetPrice is not null)
+            || (action.Level != "Stop" && request.StopPrice is not null))
+            throw new TradingDecisionPlanValidationException(
+                $"{action.Action} can monitor only its derived {action.Level.ToLowerInvariant()} level.");
+        return request with
+        {
+            Intent = action.Intent,
+            ManualAction = action.Action,
+            EntryDirection = action.Level == "Entry" ? action.Direction : null,
+            TargetDirection = action.Level == "Target" ? action.Direction : null,
+            StopDirection = action.Level == "Stop" ? action.Direction : null,
+            NextCondition = TradingDecisionPersonalActionPolicy.NextCondition(
+                action, selectedPrice.Value, currency),
+        };
+    }
+
     private static void CheckVersion(TradingDecisionPlan plan, string supplied)
     {
         if (string.IsNullOrWhiteSpace(supplied) || !Convert.TryFromBase64String(supplied, stackalloc byte[64], out _))
@@ -508,6 +679,46 @@ public sealed class TradingDecisionPlanService(
             plan.EntryDirection,
             plan.TargetDirection,
             plan.StopDirection);
+
+    private static TradingDecisionPlan NewPlan(
+        string userId,
+        ResolvedManualIdentity identity,
+        CreateTradingDecisionPlanRequest request,
+        string currency) =>
+        new()
+        {
+            UserId = userId,
+            Symbol = identity.Symbol,
+            CompanyName = identity.CompanyName,
+            AnalysisSymbol = identity.AnalysisSymbol,
+            AnalysisMarket = identity.AnalysisMarket,
+            AnalysisCurrency = identity.AnalysisCurrency,
+            IdentityStatus = identity.IdentityStatus,
+            IdentityDetail = identity.IdentityDetail,
+            Role = request.Role.Trim(),
+            Intent = request.Intent.Trim().ToUpperInvariant(),
+            ManualAction = request.ManualAction.Trim(),
+            EntryPrice = request.EntryPrice,
+            EntryDirection = NormalizeDirection(request.EntryDirection),
+            TargetPrice = request.TargetPrice,
+            TargetDirection = NormalizeDirection(request.TargetDirection),
+            StopPrice = request.StopPrice,
+            StopDirection = NormalizeDirection(request.StopDirection),
+            Currency = currency,
+            Percentage = request.Percentage,
+            Quantity = request.Quantity,
+            NextCondition = NormalizeOptional(request.NextCondition),
+            Notes = NormalizeOptional(request.Notes),
+            IsIllustrative = request.IsIllustrative,
+            LastQuotePrice = identity.Quote.CurrentPrice,
+            LastQuoteChangePct = identity.Quote.ChangePercent,
+            LastQuoteCurrency = identity.Currency,
+            LastQuoteMarketState = identity.Quote.MarketState,
+            LastQuoteFetchedAtUtc = identity.Quote.Timestamp > 0 ? ToUtc(identity.Quote.Timestamp) : null,
+            LastQuoteProviderAtUtc = identity.Quote.SourcePriceTimestamp is { } unix ? ToUtc(unix) : null,
+            CreatedAtUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow,
+        };
 
     private static decimal? DistancePct(decimal? current, decimal? level) =>
         current is > 0 && level is { } value

@@ -6,6 +6,7 @@ public static class TradingDecisionMonitorPolicy
 {
     public const string PolicyVersion = "pm009-monitor-v2";
     public const string PersonalPolicyVersion = "pm009-personal-v3";
+    public const string MonitoringResumedPrefix = "Detected after monitoring resumed:";
     public const int RequiredConfirmationObservations = 3;
     public const int RequiredConfirmationElapsedMinutes = 10;
     public static readonly TimeSpan ExpectedObservationInterval = TimeSpan.FromMinutes(5);
@@ -75,7 +76,7 @@ public static class TradingDecisionMonitorPolicy
 
         if (IsTriggeredState(previous)
             && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-                ? IsOutsidePersonalCondition(direction, currentPrice, trigger)
+                ? IsOutsidePersonalCondition(direction, currentPrice, trigger, options.PersonalRearmBufferPercent)
                 : IsRearmed(direction, currentPrice, trigger, rearm)))
             return new(previous, TradingDecisionMonitorStates.Wait, null, null,
                 "Rearmed after a valid move away from the level.", false, true,
@@ -139,11 +140,27 @@ public static class TradingDecisionMonitorPolicy
         var requiresObservedBreakout = technicalConfirmation
             && direction == TradingDecisionTriggerDirections.Up;
         var requiresObservedPersonalCrossing = target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan;
-        if (requiresObservedPersonalCrossing && touched && !IsTriggeredState(previous)
-            && (state?.LastObservedPrice is null || state.LastQuoteTimestampUtc is null))
-            return new(previous, TradingDecisionMonitorStates.ConditionSatisfied, null, null,
-                "The initial observation already satisfies the condition; no crossing was observed.",
-                false);
+        // A personal crossing may be proven by an earlier observation of this session (recovery after a monitoring
+        // interruption) or of the previous one (gap). Older evidence is never used.
+        var acrossSessions = requiresObservedPersonalCrossing
+            && state?.LastQuoteTimestampUtc is { } priorQuote
+            && providerAt is { } thisQuote
+            && IsPreviousSession(priorQuote, thisQuote, target.Symbol);
+        var sameSession = state?.LastQuoteTimestampUtc is { } sessionQuote
+            && providerAt is { } sessionNow
+            && TradingCalendar.TorontoDate(sessionQuote) == TradingCalendar.TorontoDate(sessionNow);
+        if (requiresObservedPersonalCrossing && touched && !IsTriggeredState(previous))
+        {
+            if (state?.LastObservedPrice is null || state.LastQuoteTimestampUtc is null)
+                return new(previous, TradingDecisionMonitorStates.ConditionSatisfied, null, null,
+                    "The initial observation already satisfies the condition; no crossing was observed.",
+                    false);
+            // Never leave a met condition shown as waiting when no crossing can be proven for it.
+            if (IsTouched(direction, state.LastObservedPrice.Value, trigger))
+                return new(previous, TradingDecisionMonitorStates.ConditionSatisfied, null, null,
+                    "The condition is already satisfied; no crossing was observed.",
+                    false);
+        }
 
         var shouldTrigger = touched
             && (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
@@ -157,7 +174,7 @@ public static class TradingDecisionMonitorPolicy
                     && state.LastQuoteTimestampUtc is { } previousAt
                     && providerAt is { } observedAt
                     && observedAt > previousAt
-                    && observedAt - previousAt <= MaximumObservationGap
+                    && (sameSession || acrossSessions)
                     && (direction == TradingDecisionTriggerDirections.Up
                         ? previousPrice < trigger
                         : previousPrice > trigger)));
@@ -165,8 +182,13 @@ public static class TradingDecisionMonitorPolicy
         if (shouldTrigger && !IsTriggeredState(previous))
         {
             var (nextState, eventType, severity) = TriggeredState(target);
+            DateTime? resumedAfter = requiresObservedPersonalCrossing && sameSession
+                && providerAt - state!.LastQuoteTimestampUtc > MaximumObservationGap
+                    ? state.LastQuoteTimestampUtc
+                    : null;
             var reason = target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan
-                ? ManualConditionReason(target, state?.LastObservedPrice, currentPrice, trigger, direction)
+                ? ManualConditionReason(target, state?.LastObservedPrice, currentPrice, trigger, direction,
+                    acrossSessions, resumedAfter)
                 : GapReason(direction, state?.LastObservedPrice, currentPrice, trigger);
             return new(previous, nextState, eventType, severity, reason, true,
                 IsQualifyingObservation: technicalConfirmation
@@ -282,11 +304,17 @@ public static class TradingDecisionMonitorPolicy
             ? current <= threshold - clearance
             : current >= threshold + clearance;
 
+    // A personal level re-arms only after a real recovery, so a price flapping around it raises one event.
     private static bool IsOutsidePersonalCondition(
-        string direction, decimal current, decimal threshold) =>
+        string direction, decimal current, decimal threshold, decimal recoveryPercent) =>
         direction == TradingDecisionTriggerDirections.Up
-            ? current < threshold
-            : current > threshold;
+            ? current < threshold && current <= threshold * (1m - recoveryPercent / 100m)
+            : current > threshold && current >= threshold * (1m + recoveryPercent / 100m);
+
+    /// <summary>True when the earlier observation belongs to the listing's trading session just before the later one.</summary>
+    public static bool IsPreviousSession(DateTime earlierUtc, DateTime laterUtc, string symbol) =>
+        TradingCalendar.TorontoDate(earlierUtc) == TradingCalendar.PreviousTradingDay(
+            TradingCalendar.TorontoDate(laterUtc), TradingCalendar.ExchangeFor(symbol));
 
     private static bool IsMovingToward(
         string direction, decimal previous, decimal current, decimal threshold) =>
@@ -308,7 +336,7 @@ public static class TradingDecisionMonitorPolicy
 
     private static string ManualConditionReason(
         TradingDecisionMonitorTarget target, decimal? previous, decimal current,
-        decimal threshold, string direction)
+        decimal threshold, string direction, bool acrossSessions, DateTime? resumedAfter)
     {
         var level = target.LevelKind == "PersonalTarget"
             ? "Personal target"
@@ -323,8 +351,12 @@ public static class TradingDecisionMonitorPolicy
         var crossed = direction == TradingDecisionTriggerDirections.Up
             ? previous < threshold && current >= threshold
             : previous > threshold && current <= threshold;
+        if (crossed && resumedAfter is { } lastSeen)
+            return $"{MonitoringResumedPrefix} {level} {threshold:0.####} condition is now met. The last observation before the interruption was at {lastSeen:HH:mm} UTC; the time and price of the crossing are unknown.";
         if (crossed)
-            return $"{level} crossed the {threshold:0.####} condition; the exact intervening touch is unavailable.";
+            return acrossSessions
+                ? $"{level} crossed the {threshold:0.####} condition between trading sessions; the price and time of the crossing are unavailable."
+                : $"{level} crossed the {threshold:0.####} condition; the exact intervening touch is unavailable.";
         return $"{level} is {comparison} {threshold:0.####} at the validated observation.";
     }
 }

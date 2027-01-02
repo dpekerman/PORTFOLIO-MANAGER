@@ -354,6 +354,151 @@ public sealed class TradingDecisionsServiceTests
     }
 
     [Fact]
+    public async Task StopOnlyPlan_ProjectsMyLevelDistanceAndProtectiveCondition()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(
+            84, "FFH.TO", "Non-Swing", "PROTECT", "Protect profits") with
+        {
+            StopPrice = 2920m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+            Currency = "CAD",
+            LastQuotePrice = 2996.39m,
+            LastQuoteCurrency = "CAD",
+            NextCondition = "Protect profits when price falls to C$2,920 or below.",
+        });
+
+        var row = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == "FFH.TO");
+
+        Assert.Equal("PersonalInvalidation", row.TargetTechnicalLevel?.Kind);
+        Assert.Equal(2920m, row.TargetTechnicalLevel?.AnchorPrice);
+        Assert.Equal(-2.55m, Math.Round(row.TargetTechnicalLevel!.DistancePct!.Value, 2));
+        Assert.Equal(TradingDecisionTriggerDirections.Down, row.TargetTechnicalLevel.TriggerDirection);
+        Assert.Equal("Watch protective stop at C$2,920", row.ShortNextCondition);
+        Assert.Equal(TradingDecisionStatusSources.Personal, row.StatusSource);
+    }
+
+    [Fact]
+    public async Task NewerPublishedPortfolioAction_ReplacesOlderScanCopy_AndKeepsTheIndependentPlan()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Opportunities.AdvisoryDecision = Advisory(
+            "FFH.TO", "Hold / Overbought Caution — No Add", itemId: 579, DateTime.UtcNow.AddDays(-1));
+        harness.Portfolio.Items.Add(Holding(579, "FFH.TO", "Core", "Profit Protection Watch", DateTime.UtcNow));
+        harness.Plans.Items.Add(ManualPlan(85, "FFH.TO", "Non-Swing", "PROTECT", "Protect profits") with
+        {
+            StopPrice = 2920m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+        });
+
+        var row = Assert.Single((await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "FFH.TO");
+
+        Assert.Equal("Profit Protection Watch", row.AppAction);
+        Assert.Equal("AppAdvisory", row.ActionProvenance);
+        Assert.Equal("PersonalInvalidation", row.TargetTechnicalLevel?.Kind);
+        Assert.Equal("Protect profits", row.ManualPlans!.Single().ManualAction);
+    }
+
+    [Fact]
+    public async Task ScanCopyEvaluatedAfterThePublishedAction_Wins_EvenOnOlderEvidence()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var now = DateTime.UtcNow;
+        harness.Opportunities.AdvisoryDecision = Advisory("FFH.TO", "Hold / Risk Review", 579, now.AddHours(-3))
+            with { LastSuccessfulEvaluationUtc = now.AddHours(-1) };
+        harness.Portfolio.Items.Add(Holding(579, "FFH.TO", "Core", "Profit Protection Watch", now.AddHours(-2)));
+
+        var row = Assert.Single((await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "FFH.TO");
+
+        Assert.Equal("Hold / Risk Review", row.AppAction);
+    }
+
+    [Theory]
+    [InlineData(-1, "Profit Protection Watch", "Profit Protection Watch")]  // published after the cache: wins
+    [InlineData(-3, "Profit Protection Watch", "Hold / Risk Review")]       // published before the cache
+    [InlineData(-1, "Hold / Risk Review", "Hold / Risk Review")]            // same action: the cache has the evidence
+    public void CachedAction_IsReplacedOnlyByANewerDifferentPublication(
+        int publishedHours, string published, string expected)
+    {
+        var now = DateTime.UtcNow;
+        var cached = Advisory("FFH.TO", "Hold / Risk Review", 579, now.AddHours(-2));
+
+        var result = Assert.Single(TradingDecisionApplicationRecommendations.Holdings(
+            "FFH.TO", [Holding(579, "FFH.TO", "Core", published, now.AddHours(publishedHours))],
+            new FinalActionSnapshotDto([], [cached], now), detail: null, opportunityOwned: true));
+
+        Assert.Equal(expected, result.Action);
+    }
+
+    [Fact]
+    public async Task RoutineHold_IsExcludedWithoutPlan_ButShownOnThePlanRow()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Portfolio.Items.Add(Holding(505, "RCI-B.TO", "Strategic", "Hold / Catalyst Monitoring", DateTime.UtcNow));
+
+        var without = (await harness.Service.GetAsync(UserId, CancellationToken.None)).Rows;
+        Assert.DoesNotContain(without, item => item.Symbol == "RCI-B.TO");
+
+        harness.Plans.Items.Add(ManualPlan(86, "RCI-B.TO", "Non-Swing", "PROTECT", "Protect profits") with
+        {
+            StopPrice = 54m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+        });
+        var row = Assert.Single((await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "RCI-B.TO");
+
+        Assert.Equal("Hold / Catalyst Monitoring", row.AppAction);
+        Assert.Equal("PortfolioHolding", row.ActionProvenance);
+        Assert.True(row.Owned);
+        Assert.Equal("Manual", row.Category);
+        Assert.Equal("Watch protective stop at C$54", row.ShortNextCondition);
+    }
+
+    [Theory]
+    [InlineData("SETUP_FAILED", "CONDITION FAILED", "Watch trim level at C$137")]
+    [InlineData("APPROACHING", "APPROACHING", "Watch technical level")]
+    public async Task TechnicalState_IsLabelledTechnical_AndNeverRenamesThePersonalPlan(
+        string monitorState, string status, string nextCondition)
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(87, "CP.TO", "Non-Swing", "TRIM", "Trim on strength") with
+        {
+            TargetPrice = 137m,
+            TargetDirection = TradingDecisionTriggerDirections.Up,
+            LastQuoteProviderAtUtc = DateTime.UtcNow,
+            LastQuoteMarketState = "REGULAR",
+        });
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "cp-technical", UserId = UserId, Symbol = "CP.TO", CompanyName = "CP",
+            Exchange = "Tsx", Currency = "CAD", SourceType = TradingDecisionMonitorSourceTypes.Technical,
+            LevelKey = "cp-support", LevelKind = "Support", Classification = "VerifiedStructural",
+            Label = "Support", LowerPrice = 132m, UpperPrice = 132m, AnchorPrice = 132m,
+            PriceBasis = "ListingComparable", TriggerDirection = TradingDecisionTriggerDirections.Down,
+            EvidenceSession = new DateOnly(2026, 12, 31),
+            PolicyVersion = $"{TradingDecisionMonitorPolicy.PolicyVersion}|test",
+            EpisodeKey = "cp", CurrentState = monitorState, PreviousState = monitorState,
+            LastObservedPrice = 132m, LastQuoteTimestampUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var row = Assert.Single((await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "CP.TO");
+
+        Assert.Equal(status, row.DecisionStatus);
+        Assert.Equal(TradingDecisionStatusSources.Technical, row.StatusSource);
+        Assert.Equal(nextCondition, row.ShortNextCondition);
+    }
+
+    [Fact]
     public async Task Hide_IsStableAcrossSameDaySnapshotRefresh()
     {
         await using var db = Db();
@@ -574,6 +719,9 @@ public sealed class TradingDecisionsServiceTests
     [InlineData("Hold", "HOLD")]
     [InlineData("Hold / No Chase", "HOLD/NO CHASE")]     // healthy Core/Strategic uptrend
     [InlineData("Hold / Trail Stop", "HOLD/TRAIL STOP")] // healthy Swing uptrend
+    [InlineData("Hold / Technical Caution", "HOLD/TECHNICAL CAUTION")]
+    [InlineData("Hold / Overbought Caution — No Add", "HOLD/OVERBOUGHT CAUTION — NO ADD")]
+    [InlineData("Hold / No Add", "HOLD/NO ADD")]
     public async Task OrdinaryHold_IsNotFloodedIntoTradingDecisions(string action, string actionId)
     {
         await using var db = Db();
@@ -1162,7 +1310,23 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal("PERSONAL CONDITION SATISFIED", row.DecisionStatus);
         Assert.Equal("STOP ALREADY SATISFIED", row.PersonalCondition?.DisplayLabel);
         Assert.Contains("no new crossing", row.ShortNextCondition, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("initial valid observation", row.PersonalCondition?.Reason);
+        Assert.Contains("no new crossing is claimed", row.PersonalCondition?.Reason);
+
+        // A crossing recovered after an interruption says so in Review.
+        var state = await db.TradingDecisionMonitorStates.SingleAsync();
+        state.CurrentState = TradingDecisionMonitorStates.ZoneTouched;
+        state.LastEventKey = "recovered";
+        db.TradingDecisionMonitorEvents.Add(new TradingDecisionMonitorEvent
+        {
+            EventKey = "recovered", UserId = UserId, Symbol = plan.Symbol,
+            ObservedReason = $"{TradingDecisionMonitorPolicy.MonitoringResumedPrefix} stop condition is now met.",
+        });
+        await db.SaveChangesAsync();
+
+        var recovered = (await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows.Single(item => item.Symbol == plan.Symbol);
+
+        Assert.StartsWith(TradingDecisionMonitorPolicy.MonitoringResumedPrefix, recovered.PersonalCondition?.Reason);
     }
 
     [Fact]
@@ -1311,14 +1475,15 @@ public sealed class TradingDecisionsServiceTests
         return new AppDbContext(options);
     }
 
-    private static (
+    internal static (
         TradingDecisionsService Service,
         FakeOpportunityService Opportunities,
         FakeMarketDataProvider Market,
         FakeTradingDecisionPlanService Plans,
         FakeOpenDecisionsService Open,
         FakeSwingTradingService Swing,
-        FakeTechnicalEvidenceService Technical) Create(AppDbContext db)
+        FakeTechnicalEvidenceService Technical,
+        FakePortfolioSnapshotService Portfolio) Create(AppDbContext db, IOpenDecisionsService? openDecisions = null)
     {
         var open = new FakeOpenDecisionsService();
         var opportunities = new FakeOpportunityService();
@@ -1326,10 +1491,11 @@ public sealed class TradingDecisionsServiceTests
         var plans = new FakeTradingDecisionPlanService();
         var swing = new FakeSwingTradingService();
         var technical = new FakeTechnicalEvidenceService();
+        var portfolio = new FakePortfolioSnapshotService();
         var service = new TradingDecisionsService(
-            open,
+            openDecisions ?? open,
             opportunities,
-            new FakePortfolioSnapshotService(),
+            portfolio,
             new FakeWatchlistSnapshotService(),
             swing,
             plans,
@@ -1337,10 +1503,23 @@ public sealed class TradingDecisionsServiceTests
             market,
             db,
             NullLogger<TradingDecisionsService>.Instance);
-        return (service, opportunities, market, plans, open, swing, technical);
+        return (service, opportunities, market, plans, open, swing, technical, portfolio);
     }
 
-    private static TradingDecisionPlanDto ManualPlan(
+    private static FinalActionResultDto Advisory(string symbol, string action, int itemId, DateTime evidenceAt) =>
+        new(
+            symbol, SignalSources.Portfolio, itemId, "Core", action, action.ToUpperInvariant(), "Advisory",
+            "Sell", "hold", "INFORMATIONAL", "ma-hold", "Uptrend", "Neutral", "Hold", "No Gap", "Protect",
+            "Scan copy.", false, 20m, symbol, "CAD", EvidenceAsOfUtc: evidenceAt);
+
+    private static PortfolioSummaryDto Holding(
+        int id, string symbol, string role, string finalAction, DateTime publishedAt) =>
+        new(new PortfolioItemDto(
+            id, symbol, $"{symbol} Company", 10m, 10m, "Financials", "Insurance", false, false, null,
+            DateTime.UtcNow.AddDays(-30), "OPEN", HoldingRole: role, FinalAction: finalAction,
+            FinalActionUpdatedAt: publishedAt), null);
+
+    internal static TradingDecisionPlanDto ManualPlan(
         long id, string symbol, string role, string intent, string action) =>
         new(
             id, symbol, $"{symbol} Company", role, intent, action, null, null, null, "CAD",
@@ -1364,7 +1543,7 @@ public sealed class TradingDecisionsServiceTests
             stop, target, "Fixed", false, null, null, null, null, [], null, "Unknown", "Advisory", [],
             "Normal", 4, false, null, null, "PlannedStop", null, "Clear");
 
-    private sealed class FakeOpenDecisionsService : IOpenDecisionsService
+    internal sealed class FakeOpenDecisionsService : IOpenDecisionsService
     {
         public string? BuyContextJson { get; set; }
         public string? ExitContextJson { get; set; }
@@ -1390,7 +1569,7 @@ public sealed class TradingDecisionsServiceTests
                 new ValidationStatusDto("Validated", DateTime.UtcNow, DateTime.UtcNow, 0)));
     }
 
-    private sealed class FakeOpportunityService : IOpportunityService
+    internal sealed class FakeOpportunityService : IOpportunityService
     {
         public int SnapshotId { get; set; } = 42;
         public int RefreshCalls { get; private set; }
@@ -1504,10 +1683,11 @@ public sealed class TradingDecisionsServiceTests
         }
     }
 
-    private sealed class FakePortfolioSnapshotService : IPortfolioSnapshotService
+    internal sealed class FakePortfolioSnapshotService : IPortfolioSnapshotService
     {
+        public List<PortfolioSummaryDto> Items { get; } = [];
         public Task<IReadOnlyList<PortfolioSummaryDto>?> GetLatestAsync(string userId, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<PortfolioSummaryDto>?>([]);
+            Task.FromResult<IReadOnlyList<PortfolioSummaryDto>?>(Items);
         public Task SaveAsync(string userId, IReadOnlyList<PortfolioSummaryDto> data, CancellationToken ct = default) => Task.CompletedTask;
         public Task PatchHoldingRoleAsync(string userId, int itemId, string holdingRole, CancellationToken ct = default) => Task.CompletedTask;
         public Task PatchFinalActionsAsync(string userId, IReadOnlyList<FinalActionSyncItem> items, CancellationToken ct = default) => Task.CompletedTask;
@@ -1522,7 +1702,7 @@ public sealed class TradingDecisionsServiceTests
         public Task SaveAsync(string userId, IReadOnlyList<WatchlistSummaryDto> data, CancellationToken ct = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeSwingTradingService : ISwingTradingService
+    internal sealed class FakeSwingTradingService : ISwingTradingService
     {
         public List<SwingTradeRowDto> Rows { get; } = [];
 
@@ -1533,7 +1713,7 @@ public sealed class TradingDecisionsServiceTests
             Task.FromResult<IReadOnlyList<JournalRowDto>>([]);
     }
 
-    private sealed class FakeTradingDecisionPlanService : ITradingDecisionPlanService
+    internal sealed class FakeTradingDecisionPlanService : ITradingDecisionPlanService
     {
         public List<TradingDecisionPlanDto> Items { get; } = [];
         public Task<IReadOnlyList<TradingDecisionPlanDto>> GetActiveAsync(string userId, CancellationToken ct) =>
@@ -1543,6 +1723,9 @@ public sealed class TradingDecisionsServiceTests
         public Task<TradingDecisionPlanDto> CreateAsync(string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<TradingDecisionPlanDto> UpdateAsync(string userId, long id, UpdateTradingDecisionPlanRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<TradingDecisionPlanDto> ReplaceAsync(
+            string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task ArchiveAsync(string userId, long id, ArchiveTradingDecisionPlanRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
@@ -1555,7 +1738,7 @@ public sealed class TradingDecisionsServiceTests
             Task.CompletedTask;
     }
 
-    private sealed class FakeTechnicalEvidenceService : ITradingDecisionTechnicalEvidenceService
+    internal sealed class FakeTechnicalEvidenceService : ITradingDecisionTechnicalEvidenceService
     {
         public int EnsureCalls { get; private set; }
         public string? LastSymbol { get; private set; }
@@ -1579,7 +1762,7 @@ public sealed class TradingDecisionsServiceTests
         }
     }
 
-    private sealed class FakeMarketDataProvider : IMarketDataProvider
+    internal sealed class FakeMarketDataProvider : IMarketDataProvider
     {
         public int BatchCalls { get; private set; }
         public Task<Dictionary<string, StockQuote>> GetBatchQuotesAsync(IEnumerable<string> symbols, CancellationToken ct = default)

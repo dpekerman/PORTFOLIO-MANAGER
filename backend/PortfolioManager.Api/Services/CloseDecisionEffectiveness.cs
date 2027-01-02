@@ -120,6 +120,11 @@ public static class CloseOutcomeCalculator
     private const decimal SplitRatioTolerance = 0.12m;
     private static readonly decimal[] SplitFactors = [1.5m, 2m, 3m, 4m, 5m, 8m, 10m, 15m, 20m];
 
+    /// <summary>True when two prices that should be close differ by a common split ratio.</summary>
+    public static bool IsSplitLikeRatio(decimal ratio) =>
+        SplitFactors.Any(f => Math.Abs(ratio / f - 1m) <= SplitRatioTolerance
+            || Math.Abs(ratio * f - 1m) <= SplitRatioTolerance);
+
     /// <summary>Null when the execution price is demonstrably on the provider's price basis; otherwise the reason it is not.</summary>
     public static string? AssessBasis(decimal executionPrice, MarketDailyClose reference)
     {
@@ -130,10 +135,7 @@ public static class CloseOutcomeCalculator
             var high = Math.Max(reference.Low, reference.High) * (1m + RangeSlack);
             if (executionPrice >= low && executionPrice <= high) return null;
         }
-        var ratio = reference.Close / executionPrice;
-        var splitLike = SplitFactors.Any(f => Math.Abs(ratio / f - 1m) <= SplitRatioTolerance
-            || Math.Abs(ratio * f - 1m) <= SplitRatioTolerance);
-        return splitLike ? "PriceBasisMismatch" : "PriceBasisUncertain";
+        return IsSplitLikeRatio(reference.Close / executionPrice) ? "PriceBasisMismatch" : "PriceBasisUncertain";
     }
 
     private static CloseOutcomePlan Terminal(MarketExchange ex, string status, string? reason) =>

@@ -10,7 +10,7 @@ namespace PortfolioManager.Tests;
 
 public sealed partial class SignalsAuditServiceTests
 {
-    private const string User = "user-1";
+    internal const string User = "user-1";
 
     private static ActionScoreDto Score(string symbol, decimal total, decimal price = 50m, string role = "Strategic") => new(
         symbol, symbol, role, "Strategic", 10m, 20m, 15m, 10m, total, "WATCH", "Bullish Shift", 45m, "under", price);
@@ -1545,7 +1545,7 @@ public sealed partial class SignalsAuditServiceTests
 
     // â”€â”€ Test doubles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    private sealed class Harness
+    internal sealed class Harness
     {
         public AppDbContext Db { get; } = new(new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -1618,7 +1618,7 @@ public sealed partial class SignalsAuditServiceTests
         }
     }
 
-    private sealed class FakeScores : IPortfolioActionScoreService
+    internal sealed class FakeScores : IPortfolioActionScoreService
     {
         public List<ActionScoreDto> Items { get; set; } = [];
         public Task<IReadOnlyList<ActionScoreDto>> GetScoresAsync(string userId, CancellationToken ct = default) =>
@@ -1629,7 +1629,7 @@ public sealed partial class SignalsAuditServiceTests
     /// Every scored symbol gets a watchlist decision of BUY WATCH (Priority-eligible, not in the default audited
     /// list) unless overridden, so Priority tests are not polluted by Final Action events.
     /// </summary>
-    private sealed class FakeFinalActions(FakeScores scores) : IFinalActionService
+    internal sealed class FakeFinalActions(FakeScores scores) : IFinalActionService
     {
         public Dictionary<string, string> WatchlistAction { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<FinalActionResultDto> Portfolio { get; } = [];
@@ -1684,7 +1684,7 @@ public sealed partial class SignalsAuditServiceTests
             string? symbol = null, CancellationToken ct = default, string? changesJson = null) => Task.CompletedTask;
     }
 
-    private sealed class FakeMarket : IMarketDataProvider
+    internal sealed class FakeMarket : IMarketDataProvider
     {
         public Dictionary<string, List<MarketDailyClose>> Series { get; } = new(StringComparer.OrdinalIgnoreCase);
 

@@ -5,6 +5,7 @@ import {
   inject,
   input,
   output,
+  signal,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -25,6 +26,8 @@ import { MobileTableControlsComponent } from '../../shared/responsive-table/mobi
 import { ResponsiveTableDirective } from '../../shared/responsive-table/responsive-table.directive';
 import { ROW_SELECTION } from '../../shared/row-selection/row-selection.directive';
 import { TradingDecisionDetailsComponent } from './trading-decision-details.component';
+import { SwingClosePositionService } from '../../core/services/swing-close-position.service';
+import { statusKind, statusLabel, statusTooltip } from './trading-decision-status';
 
 type TradingDecisionSortDirection = 'asc' | 'desc';
 
@@ -51,6 +54,7 @@ export const TRADING_DECISIONS_GRID_ID = 'trading-decisions';
 export class TradingDecisionsGridComponent {
   private readonly demo = inject(DemoModeStore);
   private readonly gridColumns = inject(GridColumnStore);
+  private readonly closePositions = inject(SwingClosePositionService);
 
   readonly rows = input.required<TradingDecisionRow[]>();
   readonly selectedRowKey = input<string | null>(null);
@@ -64,9 +68,11 @@ export class TradingDecisionsGridComponent {
   readonly manualPlanSet = output<TradingDecisionRow>();
   readonly openTradeWorkflow = output<TradingDecisionRow>();
   readonly openRiskWorkflow = output<TradingDecisionRow>();
+  readonly closePositionWorkflow = output<TradingDecisionRow>();
   readonly sortChanged = output<{ key: TradingDecisionSortKey; direction: TradingDecisionSortDirection }>();
 
   protected readonly gridId = TRADING_DECISIONS_GRID_ID;
+  protected readonly positionRowKey = signal<string | null>(null);
   protected readonly columns = computed(() =>
     this.gridColumns.getResponsiveColumnKeys(TRADING_DECISIONS_GRID_ID)(),
   );
@@ -152,6 +158,38 @@ export class TradingDecisionsGridComponent {
     } as Record<TradingDecisionPlanIntent, string>)[intent ?? 'WATCH'];
   }
 
+  protected hasReviewAction(row: TradingDecisionRow): boolean {
+    return row.actionProvenance !== 'ManualPlan'
+      || row.owned
+      || !!row.primaryTechnicalLevel
+      || row.details.savedRisk.length > 0;
+  }
+
+  protected canHide(row: TradingDecisionRow): boolean {
+    return row.source !== 'ManualPlan' && row.appAction !== 'No app recommendation';
+  }
+
+  /** Position Details and Close Position follow actual open lots, whatever the recommendation is. */
+  protected hasPosition(row: TradingDecisionRow): boolean {
+    return this.closePositions.hasEligibleLotForSymbol(row.symbol);
+  }
+
+  protected showPosition(row: TradingDecisionRow): void {
+    this.positionRowKey.set(row.rowKey);
+    if (this.selectedRowKey() !== row.rowKey) this.rowSelected.emit(row.rowKey);
+  }
+
+  protected conditionTooltip(row: TradingDecisionRow): string {
+    const technical = row.technicalWatchNextCondition;
+    return row.manualPlans?.length && technical && technical !== row.shortNextCondition
+      ? `Technical: ${technical}`
+      : '';
+  }
+
+  protected readonly statusLabel = statusLabel;
+  protected readonly statusKind = statusKind;
+  protected readonly statusTooltip = statusTooltip;
+
   protected isTrimOrProtect(action: string): boolean {
     return /TRIM|PROTECT/i.test(action);
   }
@@ -178,6 +216,8 @@ export class TradingDecisionsGridComponent {
       CandidateAction: 'Candidate Action',
       AppAdvisory: 'App Advisory',
       ManualPlan: 'Manual Plan',
+      PortfolioHolding: 'Portfolio FINAL ACTION',
+      WatchlistFinalAction: 'Watchlist FINAL ACTION',
     } as Record<string, string>)[value] ?? value;
   }
 
@@ -194,6 +234,7 @@ export class TradingDecisionsGridComponent {
   }
 
   protected toggle(row: TradingDecisionRow): void {
+    this.positionRowKey.set(null);
     this.rowSelected.emit(this.selectedRowKey() === row.rowKey ? null : row.rowKey);
   }
 

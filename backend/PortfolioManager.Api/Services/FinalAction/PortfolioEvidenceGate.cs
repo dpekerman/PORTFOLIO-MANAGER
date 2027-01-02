@@ -218,7 +218,7 @@ public static class PortfolioEvidenceGate
 
         var deteriorating = d.TrendSetup is "Technical Caution" or "Cooling" || d.MomentumShift is "Bearish Shift" or "Breakdown";
         var context = historicalHigh && e.HistoricalRange is { } range
-            ? $"provider-history high {range.HighPrice:0.####} on {range.HighDate:yyyy-MM-dd}"
+            ? $"adjusted daily closing high {range.HighPrice:0.####} on {range.HighDate:yyyy-MM-dd}"
             : $"technical state {d.TrendSetup} / {d.MomentumShift}";
         var signal = sellTrigger
             ? "A sell trigger is present but is not by itself an exit reason for this long-term holding"

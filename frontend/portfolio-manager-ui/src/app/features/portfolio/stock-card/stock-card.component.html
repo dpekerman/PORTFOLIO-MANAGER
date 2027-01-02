@@ -160,27 +160,27 @@
       </div>
       @if (summary().quote!.historicalRange; as historical) {
         <div class="range-row">
-          <span class="range-label">History:</span>
+          <span class="range-label">Closing range:</span>
           @if (historical.coverage !== 'Unavailable') {
             <span>
               {{ historicalPrice(historical.lowPrice) | currency: holdingCurrency() : 'symbol-narrow' : '1.2-2' }}
               –
               {{ historicalPrice(historical.highPrice) | currency: holdingCurrency() : 'symbol-narrow' : '1.2-2' }}
               @if (historical.distanceFromHighPct !== null) {
-                <small>({{ historicalPercent(historical.distanceFromHighPct) | number: '1.1-1' }}% from high)</small>
+                <small>({{ historicalPercent(historical.distanceFromHighPct) | number: '1.1-1' }}% from closing high)</small>
               }
               @if (historical.distanceFromLowPct !== null) {
-                <small>({{ historicalPercent(historical.distanceFromLowPct) | number: '1.1-1' }}% from low)</small>
+                <small>({{ historicalPercent(historical.distanceFromLowPct) | number: '1.1-1' }}% from closing low)</small>
               }
-              @if (historical.isNewHigh) { <small>· New provider-history high</small> }
-              @if (historical.isNewLow) { <small>· New provider-history low</small> }
+              @if (historical.isNewHigh) { <small>· New closing high</small> }
+              @if (historical.isNewLow) { <small>· New closing low</small> }
             </span>
-            <small>{{ historical.firstDate ?? '—' }} to {{ historical.lastDate ?? '—' }} · adjusted close</small>
+            <small>{{ historical.firstDate ?? '—' }} to {{ historical.lastDate ?? '—' }} · adjusted daily closes, not intraday</small>
             @if (historical.coverage === 'PartialProviderHistory') {
               <small class="muted">Partial history — {{ historical.limitation ?? 'not a verified all-time range' }}</small>
             }
           } @else {
-            <span class="muted">{{ historical.limitation ?? 'Historical high/low unavailable' }}</span>
+            <span class="muted">{{ historical.limitation ?? 'Historical closing range unavailable' }}</span>
           }
         </div>
       }

@@ -412,6 +412,7 @@ public class AutomationController(
         if (request.ApproachAtrMultiple is < 0.01m or > 2m
             || request.ConfirmationAtrMultiple is < 0.01m or > 1m
             || request.RearmAtrMultiple is < 0.01m or > 2m
+            || request.PersonalRearmBufferPercent is < 0m or > 5m
             || request.MaxQuoteAgeMinutes is < 1 or > 60
             || request.MaxDeliveryAttempts is < 1 or > 10
             || request.RetryDelayMinutes is < 1 or > 60)
@@ -421,6 +422,8 @@ public class AutomationController(
         tradingDecisionMonitor.ApproachAtrMultiple = request.ApproachAtrMultiple;
         tradingDecisionMonitor.ConfirmationAtrMultiple = request.ConfirmationAtrMultiple;
         tradingDecisionMonitor.RearmAtrMultiple = request.RearmAtrMultiple;
+        tradingDecisionMonitor.PersonalRearmBufferPercent =
+            request.PersonalRearmBufferPercent ?? tradingDecisionMonitor.PersonalRearmBufferPercent;
         tradingDecisionMonitor.MaxQuoteAgeMinutes = request.MaxQuoteAgeMinutes;
         tradingDecisionMonitor.MaxDeliveryAttempts = request.MaxDeliveryAttempts;
         tradingDecisionMonitor.RetryDelayMinutes = request.RetryDelayMinutes;
@@ -441,7 +444,8 @@ public class AutomationController(
             options.RearmAtrMultiple,
             options.MaxQuoteAgeMinutes,
             options.MaxDeliveryAttempts,
-            options.RetryDelayMinutes);
+            options.RetryDelayMinutes,
+            options.PersonalRearmBufferPercent);
 
     private AutomationSettingsDto BuildSettingsDto()
     {

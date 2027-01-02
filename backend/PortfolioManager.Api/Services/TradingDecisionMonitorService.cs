@@ -116,8 +116,12 @@ public sealed class TradingDecisionMonitorService(
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             run.SymbolsRequested = symbols.Length;
             var keys = targets.Select(MonitorKey).ToArray();
+            var personalLevels = targets
+                .Where(t => t.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan)
+                .Select(t => t.LevelKey).ToArray();
             var states = await db.TradingDecisionMonitorStates
-                .Where(s => s.UserId == userId && keys.Contains(s.MonitorKey))
+                .Where(s => s.UserId == userId && (keys.Contains(s.MonitorKey)
+                    || s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan && personalLevels.Contains(s.LevelKey)))
                 .ToDictionaryAsync(s => s.MonitorKey, StringComparer.Ordinal, ct);
             var transitions = 0;
             var events = 0;
@@ -139,6 +143,8 @@ public sealed class TradingDecisionMonitorService(
                 }
                 var monitorKey = MonitorKey(target);
                 states.TryGetValue(monitorKey, out var state);
+                if (target.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan)
+                    state = ResumePersonalState(target, direction, state, states.Values, now);
                 if (!quotes.TryGetValue(target.Symbol, out var quote))
                 {
                     warnings.Add($"{target.Symbol}: no quote in shared observation cycle.");
@@ -172,11 +178,13 @@ public sealed class TradingDecisionMonitorService(
                 }
                 usable.Add(target.Symbol);
                 state ??= CreateState(target, direction, monitorKey, now);
-                if (state.CurrentState == TradingDecisionMonitorStates.Wait
-                    && state.LastObservedPrice is null)
+                if (db.Entry(state).State == EntityState.Detached)
                     db.TradingDecisionMonitorStates.Add(state);
 
-                ResetForNewSessionIfNeeded(state, quality.ProviderTimestampUtc, now);
+                if (target.SourceType != TradingDecisionMonitorSourceTypes.ManualPlan)
+                    ResetForNewSessionIfNeeded(state, quality.ProviderTimestampUtc, now);
+                else if (DiscardIncomparablePriorObservation(state, quality, quote.PreviousClose) is { } discarded)
+                    warnings.Add($"{target.Symbol}: {discarded}");
                 var transition = TradingDecisionMonitorPolicy.Evaluate(
                     target with { TriggerDirection = direction }, state, quality.Price, options,
                     quality.ProviderTimestampUtc);
@@ -324,6 +332,49 @@ public sealed class TradingDecisionMonitorService(
         return created;
     }
 
+    /// <summary>
+    /// A personal level keeps its state as long as what is monitored is unchanged, whatever else about the plan was
+    /// edited. The state key carries the edit date, so the latest state of the level is matched on its configuration.
+    /// After a change, an older state with this key starts over: nothing observed before applies to the new level.
+    /// </summary>
+    private static TradingDecisionMonitorState? ResumePersonalState(
+        TradingDecisionMonitorTarget target, string direction, TradingDecisionMonitorState? sameKey,
+        IEnumerable<TradingDecisionMonitorState> history, DateTime now)
+    {
+        var latest = history
+            .Where(s => s.SourceType == TradingDecisionMonitorSourceTypes.ManualPlan && s.LevelKey == target.LevelKey)
+            .MaxBy(s => (s.UpdatedAtUtc, s.LastQuoteTimestampUtc));
+        if (latest is null)
+            return sameKey;
+        if (string.Equals(latest.Symbol, target.Symbol, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(latest.Currency, target.Currency, StringComparison.OrdinalIgnoreCase)
+            && latest.AnchorPrice == target.AnchorPrice
+            && latest.TriggerDirection == direction
+            && latest.PolicyVersion == CombinedPolicyVersion(target))
+            return latest;
+        if (sameKey is not null)
+            StartOver(sameKey, now);
+        return sameKey;
+    }
+
+    /// <summary>
+    /// Forgets what was observed and begins a new episode, so a later event can never reuse an earlier event's identity
+    /// (the idempotency key is unique in the database).
+    /// </summary>
+    public static void StartOver(TradingDecisionMonitorState state, DateTime now)
+    {
+        state.EpisodeSequence++;
+        state.EpisodeKey = Hash(string.Join('|', state.MonitorKey, state.EvidenceSession,
+            state.EpisodeSequence, now.Ticks));
+        state.PreviousState = state.CurrentState = TradingDecisionMonitorStates.Wait;
+        state.StateEnteredAtUtc = now;
+        state.FirstTouchedAtUtc = null;
+        state.FirstCrossedAtUtc = null;
+        state.LastObservedPrice = null;
+        state.LastQuoteTimestampUtc = null;
+        state.LastEventKey = null;
+    }
+
     private static TradingDecisionMonitorState CreateState(
         TradingDecisionMonitorTarget target, string direction, string monitorKey, DateTime now) =>
         new()
@@ -382,7 +433,8 @@ public sealed class TradingDecisionMonitorService(
             state.FirstTouchedAtUtc = null;
             state.FirstCrossedAtUtc = null;
         }
-        state.PreviousState = transition.PreviousState;
+        if (transition.PreviousState != transition.CurrentState || transition.Rearmed)
+            state.PreviousState = transition.PreviousState;
         state.CurrentState = transition.CurrentState;
         if (transition.PreviousState != transition.CurrentState)
             state.StateEnteredAtUtc = target.SourceType == TradingDecisionMonitorSourceTypes.Technical
@@ -436,6 +488,41 @@ public sealed class TradingDecisionMonitorService(
         state.LastObservedPrice = null;
         state.LastQuoteTimestampUtc = null;
     }
+
+    /// <summary>
+    /// A personal state survives session changes so a gap through the level can be detected. The earlier observation is
+    /// used only when it is from the immediately preceding session and on the same price basis as today's quote; otherwise
+    /// it is dropped and no crossing is claimed. Returns a warning when the drop needs the user's attention.
+    /// </summary>
+    private static string? DiscardIncomparablePriorObservation(
+        TradingDecisionMonitorState state, TradingDecisionQuoteValidation quality, decimal previousClose)
+    {
+        if (state.LastQuoteTimestampUtc is not { } prior
+            || TradingCalendar.TorontoDate(prior) == TradingCalendar.TorontoDate(quality.ProviderTimestampUtc))
+            return null;
+
+        string? warning = null;
+        if (TradingDecisionMonitorPolicy.IsPreviousSession(prior, quality.ProviderTimestampUtc, state.Symbol))
+        {
+            // The provider restates the previous close after a split; a real gap leaves it unchanged.
+            if (previousClose <= 0m || state.LastObservedPrice is not { } observed)
+                warning = "gap check skipped: no previous close to verify the prior session's price.";
+            else if (IsCorporateActionRestatement(observed / previousClose))
+                warning = "gap check skipped: possible stock split or other corporate action; verify the saved level.";
+            else
+                return null;
+        }
+
+        state.LastObservedPrice = null;
+        state.LastQuoteTimestampUtc = null;
+        return warning;
+    }
+
+    // 6:5, 5:4 and 4:3 splits are smaller than the shared split factors; matched tightly so a real move is not mistaken.
+    private static bool IsCorporateActionRestatement(decimal ratio) =>
+        CloseOutcomeCalculator.IsSplitLikeRatio(ratio)
+        || new[] { 6m / 5m, 5m / 4m, 4m / 3m }.Any(f =>
+            Math.Abs(ratio / f - 1m) <= 0.04m || Math.Abs(ratio * f - 1m) <= 0.04m);
 
     private static bool InterruptConfirmationIfNeeded(
         TradingDecisionMonitorState? state, DateTime now, string direction)
