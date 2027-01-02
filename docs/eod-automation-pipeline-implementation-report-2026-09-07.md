@@ -1,6 +1,7 @@
 # EOD Automation Pipeline — Implementation Report
 
 **Date:** 2026-09-07
+**Superseded in part (2027-01-01):** the scheduled scripts no longer publish or start a published build, and `-PublishDir` was removed. They reuse a healthy API, or start the local build last run by `start-backend.bat`.
 **Branch:** `develop`
 **Status:** Backend + Frontend implemented, built, and tested. Windows-side activation (publish, Scheduled Task registration, secret generation) is a manual follow-up — see "Final Step" below.
 

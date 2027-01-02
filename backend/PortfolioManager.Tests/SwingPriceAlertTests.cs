@@ -83,12 +83,6 @@ public class SwingPriceAlertTests
         public Task<Dictionary<string, decimal>> GetHistoricalClosingPricesAsync(string dateStr, IEnumerable<string> symbols, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
-    private sealed class FakeGuard(bool tradingDay = true) : ITradingSessionGuard
-    {
-        public Task<bool> IsTodayATradingDayAsync(CancellationToken ct = default) => Task.FromResult(tradingDay);
-        public Task<DateOnly?> GetLatestTradingDateAsync(CancellationToken ct = default) => Task.FromResult<DateOnly?>(null);
-    }
-
     private sealed class FakeOwner(string? id = Owner) : IAutomationOwnerResolver
     {
         public Task<string?> ResolveOwnerIdAsync(CancellationToken ct = default) => Task.FromResult(id);
@@ -133,7 +127,7 @@ public class SwingPriceAlertTests
         public SwingPriceAlertService Service(AppDbContext db) => new(db,
             new OpenRiskReader(db, new ConfigurationBuilder().Build(), Clock), Market, Mailer, Config, Clock, NullLogger<SwingPriceAlertService>.Instance);
 
-        public SwingAlertCheckRunner Runner(AppDbContext db, bool enabled = true, bool tradingDay = true) => new(db, Service(db), new FakeGuard(tradingDay),
+        public SwingAlertCheckRunner Runner(AppDbContext db, bool enabled = true) => new(db, Service(db),
             new FakeOwner(), Ops,
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [SwingAlertCheckRunner.EnabledConfigKey] = enabled.ToString() }).Build(),
             Clock, NullLogger<SwingAlertCheckRunner>.Instance);
@@ -834,9 +828,15 @@ public class SwingPriceAlertTests
         h.Clock.Utc = new DateTime(2026, 12, 14, 3, 0, 0, DateTimeKind.Utc);
         (await h.Runner(db).RunIntradayAsync()).Outcome.Should().Be(SwingAlertRunOutcomes.NotTradingSession);
 
-        h.Clock.Utc = MondayIntraday;
-        (await h.Runner(db, tradingDay: false).RunIntradayAsync()).Outcome.Should().Be(SwingAlertRunOutcomes.NotTradingSession);
+        h.Clock.Utc = new DateTime(2026, 12, 25, 16, 0, 0, DateTimeKind.Utc);   // Christmas: both exchanges closed
+        (await h.Runner(db).RunIntradayAsync()).Outcome.Should().Be(SwingAlertRunOutcomes.NotTradingSession);
         h.Market.Requests.Should().Be(0);
+
+        // US Independence Day observed: the TSX is open, so Canadian positions are still checked.
+        h.Clock.Utc = new DateTime(2027, 7, 5, 15, 0, 0, DateTimeKind.Utc);
+        h.Live("NVDA.TO", 46m);
+        (await h.Runner(db).RunIntradayAsync()).Outcome.Should().NotBe(SwingAlertRunOutcomes.NotTradingSession);
+        h.Market.Requests.Should().Be(1);
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace PortfolioManager.Tests;
 
 public sealed class TradingDecisionPlanServiceTests
 {
-    private const string Owner = "owner-1";
+    internal const string Owner = "owner-1";
     private const string Other = "owner-2";
 
     [Fact]
@@ -379,7 +379,7 @@ public sealed class TradingDecisionPlanServiceTests
         return new AppDbContext(options);
     }
 
-    private static TradingDecisionPlanService Service(AppDbContext db)
+    internal static TradingDecisionPlanService Service(AppDbContext db)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -390,7 +390,7 @@ public sealed class TradingDecisionPlanServiceTests
         return new TradingDecisionPlanService(db, new FakeMarketDataProvider(), new FakeIdentityResolver(), configuration);
     }
 
-    private static CreateTradingDecisionPlanRequest Request(
+    internal static CreateTradingDecisionPlanRequest Request(
         string symbol, string role, string intent, string action) =>
         new(symbol, role, intent, action, Currency: "CAD");
 

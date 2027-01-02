@@ -47,6 +47,16 @@ function Stop-PortfolioManagerBackendPortOwners {
     throw "Port $Port is still owned after application backend processes were stopped."
 }
 
+function Start-PortfolioManagerBackend {
+    param([string]$ProjectDir)
+    # The profile start-backend.bat uses, without rebuilding: exactly the build last run there. Never builds or publishes.
+    $dll = Join-Path $ProjectDir 'bin\Debug\net10.0\PortfolioManager.Api.dll'
+    if (-not (Test-Path -LiteralPath $dll)) {
+        throw "No local build found at $dll. Run start-backend.bat once, then retry."
+    }
+    Start-Process -FilePath 'dotnet' -ArgumentList 'run --no-build --launch-profile http' -WorkingDirectory $ProjectDir -WindowStyle Hidden
+}
+
 function Assert-NoBackendPortConflict {
     param([int]$Port)
     $owners = @(Get-BackendPortOwners -Port $Port)

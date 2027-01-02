@@ -1872,11 +1872,19 @@ public sealed class TradingDecisionsService(
         DateTime? fetched = fetchedAtUtc;
         if (fetched is null && quote.Timestamp > 0)
             fetched = DateTimeOffset.FromUnixTimeSeconds(quote.Timestamp).UtcDateTime;
-        var freshness = source == "QuoteRefresh" ? QuoteFreshness(quote, providerAt, fetchedAtUtc ?? DateTime.UtcNow) : "Stored";
+        var freshness = IsBehindCompletedSession(quote.Symbol, providerAt ?? fetched) ? "Stale"
+            : source == "QuoteRefresh" ? QuoteFreshness(quote, providerAt, fetchedAtUtc ?? DateTime.UtcNow)
+            : "Stored";
         return new TradingDecisionQuoteDto(
             quote.CurrentPrice, quote.ChangePercent, quote.Currency, quote.MarketState,
             fetched, providerAt, freshness, source);
     }
+
+    /// <summary>A newer session of the listing's exchange has completed since the price was observed.</summary>
+    private static bool IsBehindCompletedSession(string symbol, DateTime? observedUtc) =>
+        observedUtc is { } at && !string.IsNullOrWhiteSpace(symbol)
+        && TradingCalendar.TorontoDate(at)
+            < TradingCalendar.LastCompletedSession(DateTime.UtcNow, TradingCalendar.ExchangeFor(symbol));
 
     private static string QuoteFreshness(StockQuote quote, DateTime? providerAt, DateTime nowUtc)
     {
@@ -1889,9 +1897,10 @@ public sealed class TradingDecisionsService(
     {
         if (quote is not null)
             return ToQuoteDto(quote, "StoredSnapshot");
-        var freshness = string.Equals(plan.LastQuoteMarketState, "REGULAR", StringComparison.OrdinalIgnoreCase)
-            ? "Stored"
-            : plan.LastQuotePrice is null ? "Unavailable" : "OutOfSession";
+        var freshness = plan.LastQuotePrice is null ? "Unavailable"
+            : IsBehindCompletedSession(plan.Symbol, plan.LastQuoteProviderAtUtc ?? plan.LastQuoteFetchedAtUtc) ? "Stale"
+            : string.Equals(plan.LastQuoteMarketState, "REGULAR", StringComparison.OrdinalIgnoreCase) ? "Stored"
+            : "OutOfSession";
         return new TradingDecisionQuoteDto(
             plan.LastQuotePrice,
             plan.LastQuoteChangePct,

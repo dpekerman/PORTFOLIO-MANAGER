@@ -406,6 +406,59 @@ public sealed class TradingDecisionNotificationOutboxTests
     }
 
     [Fact]
+    public async Task ALevelSetBackToAnEarlierValue_QueuesItsOwnDelivery()
+    {
+        await using var db = Db();
+        var first = Event(100m);
+        var later = Event(100m);               // same plan, level and sequence, observed by a new state
+        later.EventKey = "after-revert";
+        later.IdempotencyKey = "after-revert";
+        later.EpisodeKey = "state-after-revert";
+        var service = Outbox(db, new TradingDecisionMonitorOptions());
+
+        await service.QueueAsync(first, default);
+        await service.QueueAsync(later, default);
+
+        Assert.Equal(2, db.TradingDecisionNotificationDeliveries.Local.Count);
+    }
+
+    [Fact]
+    public async Task InterruptedSend_BecomesUncertain_AndIsNotSentAgain()
+    {
+        await using var db = Db();
+        var monitorEvent = Event(48m);
+        var delivery = new TradingDecisionNotificationDelivery
+        {
+            Event = monitorEvent,
+            DeliveryKey = "interrupted-delivery-key",
+            Mode = TradingDecisionNotificationModes.Live,
+            EventType = monitorEvent.EventType,
+            Severity = monitorEvent.Severity,
+            Status = TradingDecisionDeliveryStates.Claimed,
+            LeaseUntilUtc = DateTime.UtcNow.AddMinutes(-1),
+            Subject = "subject",
+            PreviewHtml = "<p>body</p>",
+            BodyHash = "hash",
+            CreatedAtUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow,
+        };
+        db.AddRange(monitorEvent, delivery);
+        await db.SaveChangesAsync();
+        var sender = new FakeSender(new EmailDispatchResult(EmailDispatchOutcomes.Sent, "sent", 1));
+        var service = Outbox(db, new TradingDecisionMonitorOptions
+        {
+            DeliveryMode = TradingDecisionNotificationModes.Live,
+            LiveDeliveryEnabled = true,
+        }, sender);
+
+        Assert.Equal(0, await service.DispatchPendingAsync(default));
+        Assert.Equal(0, await service.DispatchPendingAsync(default));
+
+        Assert.Equal(TradingDecisionDeliveryStates.Uncertain, delivery.Status);
+        Assert.Equal(0, sender.Calls);
+    }
+
+    [Fact]
     public async Task SampleAlerts_SendThreeClearlyMarkedMessagesWithoutPersistence()
     {
         await using var db = Db();

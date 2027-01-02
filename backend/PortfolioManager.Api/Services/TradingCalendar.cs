@@ -102,6 +102,14 @@ public static class TradingCalendar
         return PreviousTradingDay(date, ex);
     }
 
+    /// <summary>The newest completed session of either exchange, for views that mix Canadian and US listings.</summary>
+    public static DateOnly LatestCompletedSession(DateTime utcNow)
+    {
+        var us = LastCompletedSession(utcNow, MarketExchange.Nyse);
+        var canada = LastCompletedSession(utcNow, MarketExchange.Tsx);
+        return us > canada ? us : canada;
+    }
+
     /// <summary>
     /// The latest session that had already closed at <paramref name="utcNow"/> (no evidence grace). An evaluation that ran
     /// after a session's close used that session's final bar, so this is the session a stamped evaluation belongs to.

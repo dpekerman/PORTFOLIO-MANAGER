@@ -436,6 +436,46 @@ public sealed class TradingDecisionsServiceTests
         Assert.Equal(expected, result.Action);
     }
 
+    [Theory]
+    [InlineData(10, "Stale")]          // a newer session has completed since
+    [InlineData(0, "OutOfSession")]    // current: the market is simply closed
+    public async Task ManualPlanQuote_OlderThanTheLastCompletedSession_IsStale(int daysOld, string expected)
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        var observed = DateTime.UtcNow.AddDays(-daysOld);
+        harness.Plans.Items.Add(ManualPlan(88, "XYZ.TO", "Non-Swing", "PROTECT", "Protect profits") with
+        {
+            StopPrice = 18m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+            LastQuoteProviderAtUtc = observed,
+            LastQuoteFetchedAtUtc = observed,
+        });
+
+        var row = Assert.Single((await harness.Service.GetAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "XYZ.TO");
+
+        Assert.Equal(expected, row.Quote.Freshness);
+    }
+
+    [Fact]
+    public async Task PlanOnlyTicker_OutsideWatchlistHoldingsAndScans_KeepsItsPersonalMonitoringLevel()
+    {
+        await using var db = Db();
+        var harness = Create(db);
+        harness.Plans.Items.Add(ManualPlan(89, "GONE.TO", "Non-Swing", "PROTECT", "Protect profits") with
+        {
+            StopPrice = 18m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+        });
+
+        var row = Assert.Single((await harness.Service.GetForMonitoringAsync(UserId, CancellationToken.None))
+            .Rows, item => item.Symbol == "GONE.TO");
+
+        Assert.Contains(row.TechnicalLevels!, level =>
+            level.Classification == "UserEnteredPersonal" && level.AnchorPrice == 18m);
+    }
+
     [Fact]
     public async Task RoutineHold_IsExcludedWithoutPlan_ButShownOnThePlanRow()
     {

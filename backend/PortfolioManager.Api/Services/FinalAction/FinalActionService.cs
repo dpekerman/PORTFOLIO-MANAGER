@@ -219,6 +219,33 @@ public sealed class FinalActionService(
         cache.TryGetValue($"final-actions:{userId}", out FinalActionSnapshotDto? hit) && IsStillCurrent(hit, DateTime.UtcNow) ? hit : null;
 
     /// <summary>
+    /// When the decision was made. An Awaiting Data row carries the previous published stamp as its last successful
+    /// evaluation, so its own attempt time decides.
+    /// </summary>
+    internal static DateTime? EvaluatedAt(FinalActionResultDto result) =>
+        result.EvaluationState == nameof(EffectiveState.AwaitingData)
+            ? result.EvidenceAsOfUtc
+            : result.LastSuccessfulEvaluationUtc ?? result.EvidenceAsOfUtc;
+
+    /// <summary>Another process (pre-market or a headless run) published a newer, different action for this holding.</summary>
+    internal static bool IsSupersededByPublication(FinalActionResultDto cached, PortfolioItemDto item) =>
+        !string.IsNullOrWhiteSpace(item.FinalAction)
+        && item.FinalAction != cached.FinalAction
+        && item.FinalActionUpdatedAt > EvaluatedAt(cached);
+
+    // The cache is per process and lives up to ten minutes; it is recomputed rather than served once it is outdated.
+    private async Task DropSupersededCacheAsync(string userId, CancellationToken ct)
+    {
+        if (!cache.TryGetValue(SnapshotKey(userId), out FinalActionSnapshotDto? hit) || hit is null) return;
+        var published = await portfolioSnapshot.GetLatestAsync(userId, ct);
+        if (published is null) return;
+        if (!hit.Portfolio.Any(row => published.Any(p => p.Item.Id == row.ItemId && IsSupersededByPublication(row, p.Item))))
+            return;
+        cache.Remove(SnapshotKey(userId));
+        cache.Remove(BundleKey(userId));
+    }
+
+    /// <summary>
     /// A cached snapshot is only served while every decision it holds is still based on the last completed session. When a session
     /// completes (or the grace period ends) after the snapshot was computed, its actions are no longer current and are recomputed.
     /// </summary>
@@ -234,6 +261,7 @@ public sealed class FinalActionService(
 
     public async Task<FinalActionSnapshotDto> ComputeAsync(string userId, bool fresh = false, CancellationToken ct = default)
     {
+        if (!fresh) await DropSupersededCacheAsync(userId, ct);
         if (!fresh && cache.TryGetValue(SnapshotKey(userId), out FinalActionSnapshotDto? hit) && hit is not null && IsStillCurrent(hit, DateTime.UtcNow)) return hit;
         return (await EvaluateAsync(userId, fresh, ct)).Snapshot;
     }
@@ -245,6 +273,7 @@ public sealed class FinalActionService(
     public async Task<FinalActionEvaluation> EvaluateAsync(string userId, bool fresh = false, CancellationToken ct = default)
     {
         var requestedAtUtc = DateTime.UtcNow;
+        if (!fresh) await DropSupersededCacheAsync(userId, ct);
         if (!fresh && TryGetBundle(userId, requestedAtUtc) is { } cached) return cached;
 
         // Single-flight: concurrent callers wait for the evaluation in progress instead of scanning the same symbols again.

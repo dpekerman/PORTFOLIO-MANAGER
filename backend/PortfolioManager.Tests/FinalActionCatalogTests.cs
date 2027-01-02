@@ -174,6 +174,34 @@ public sealed class FinalActionServiceTests
     }
 
     [Fact]
+    public async Task ComputeAsync_RecomputesWhenAnotherProcessPublishedANewerDifferentAction()
+    {
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var opened = DateTime.UtcNow.Date.AddDays(-20);
+        var rows = new[]
+        {
+            new PortfolioSummaryDto(
+                new PortfolioItemDto(1, "NEWBUY", "NEWBUY", 10m, 98m, "", "", false, false, null, opened, "OPEN", "Margin", opened,
+                    null, null, "Swing", null, null, null, null, null, null),
+                new StockQuote { Symbol = "NEWBUY", CurrentPrice = 100m }, PriceStructureResult.None),
+        };
+        db.PortfolioSnapshots.Add(new PortfolioSnapshot { UserId = "u", SnapshotJson = System.Text.Json.JsonSerializer.Serialize(rows, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) });
+        await db.SaveChangesAsync();
+        var published = new PortfolioSnapshotService(db, NullLogger<PortfolioSnapshotService>.Instance);
+        var service = new FinalActionService(db, new FakeScanner(CoolingScan("NEWBUY")), published,
+            new MemoryCache(new MemoryCacheOptions()), NullLogger<FinalActionService>.Instance);
+        var first = await service.ComputeAsync("u");
+        var action = first.Portfolio.Single().FinalAction;
+
+        // The same action published later keeps the cache; a different one from elsewhere replaces it.
+        await published.PatchFinalActionsAsync("u", [new FinalActionSyncItem(1, action, "INFORMATIONAL", "INFORMATIONAL", DateTime.UtcNow.AddMinutes(1), null)]);
+        Assert.Same(first, await service.ComputeAsync("u"));
+        await published.PatchFinalActionsAsync("u", [new FinalActionSyncItem(1, "Exit / Cut Loss", "CRITICAL", "REQUIRED", DateTime.UtcNow.AddMinutes(2), null)]);
+
+        Assert.NotSame(first, await service.ComputeAsync("u"));
+    }
+
+    [Fact]
     public void PriorityEligibility_MirrorsTheActionCenterRules()
     {
         FinalActionResultDto D(string action, bool hard = false)

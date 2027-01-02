@@ -3288,11 +3288,11 @@ namespace PortfolioManager.Api.Data.Migrations
 
                     b.HasIndex("UserId", "RelationshipKey");
 
-                    b.HasIndex("UserId", "IsActive", "UpdatedAtUtc");
-
-                    b.HasIndex("UserId", "Symbol", "Role", "Intent", "ManualAction")
+                    b.HasIndex("UserId", "Symbol")
                         .IsUnique()
                         .HasFilter("[IsActive] = 1");
+
+                    b.HasIndex("UserId", "IsActive", "UpdatedAtUtc");
 
                     b.ToTable("TradingDecisionPlans", t =>
                         {

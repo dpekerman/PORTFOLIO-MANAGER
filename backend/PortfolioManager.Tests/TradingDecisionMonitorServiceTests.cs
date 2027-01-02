@@ -1082,7 +1082,7 @@ public sealed class TradingDecisionMonitorServiceTests
             [row], new DateOnly(2026, 12, 24), DateTime.UtcNow, false, "Validated");
     }
 
-    private static TradingDecisionTechnicalLevelDto PersonalTarget(TradingDecisionPlanDto plan) =>
+    internal static TradingDecisionTechnicalLevelDto PersonalTarget(TradingDecisionPlanDto plan) =>
         new(
             $"manual:{plan.Id}:PersonalTarget", "PersonalTarget", "UserEnteredPersonal",
             "My target level", plan.TargetPrice, plan.TargetPrice, plan.TargetPrice,

@@ -161,7 +161,7 @@ public sealed class OpportunityService(
             history.Add(new OpportunityScanHistoryDto(
                 null,
                 attemptedAt,
-                TradingCalendar.LastCompletedSession(attemptedAt, MarketExchange.Tsx),
+                TradingCalendar.LatestCompletedSession(attemptedAt),
                 attempt.LastAttemptStatus,
                 new OpportunityUniverseCountsDto(0, 0, 0, 0),
                 attempt.ErrorSummary));

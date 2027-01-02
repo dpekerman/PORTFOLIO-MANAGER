@@ -1,6 +1,7 @@
 # EOD Automation Pipeline — Readiness Review & Reference Guide
 
 **Date:** 2026-09-08
+**Superseded in part (2027-01-01):** the scheduled scripts no longer publish or start a published build. They reuse a healthy API, or start the local build last run by `start-backend.bat`.
 **Branch:** `develop` (all files still uncommitted, per standing instruction — review manually before `git add`)
 **Purpose:** Answer, in one place: (1) is every planned UI/UX item actually done, (2) exactly how the Automation screen and the engine behind it work, (3) is this genuinely safe to rely on unattended while traveling Oct 11–23, and (4) what — if anything — is still not verified before we check this in.
 
