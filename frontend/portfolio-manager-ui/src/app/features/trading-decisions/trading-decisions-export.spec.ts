@@ -71,4 +71,20 @@ describe('Trading Decisions export safety', () => {
     expect(exported.get('Personal Notes')).toBe('Preserve this note');
     expect(exported.get('Next Condition')).toBe('Watch protective level at C$2,920');
   });
+
+  it('exports the same technical status wording the grid shows', () => {
+    const row = {
+      quote: { price: 1, currency: 'CAD' },
+      decisionStatus: 'CONDITION FAILED',
+      statusSource: 'Technical',
+      manualPlans: [],
+    } as unknown as TradingDecisionRow;
+    const exported = new Map(
+      buildTradingDecisionExport([row]).map((column) => [column.header, column.cells[0]]),
+    );
+
+    expect(exported.get('Status')).toBe('SETUP FAILED');
+    expect(exported.get('Status Source')).toBe('Technical setup');
+    expect(exported.get('Personal Status')).toBeNull();
+  });
 });

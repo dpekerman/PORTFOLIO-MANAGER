@@ -58,7 +58,7 @@ public sealed class Pm034StrategicTacticalTests
 
         Assert.Equal("Profit Protection Watch", o.Decision.FinalAction);
         Assert.Contains(GateReasons.ProfitProtectionWatch, o.ReasonCodes);
-        Assert.Contains("provider-history high", o.Decision.FinalActionReason);
+        Assert.Contains("adjusted daily closing high", o.Decision.FinalActionReason);
     }
 
     [Fact]

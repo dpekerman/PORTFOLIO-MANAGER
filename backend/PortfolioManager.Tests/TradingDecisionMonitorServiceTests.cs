@@ -329,6 +329,254 @@ public sealed class TradingDecisionMonitorServiceTests
     }
 
     [Fact]
+    public async Task StopOnlyPlan_MonitorsCrossingRearmsAndSurvivesRestart()
+    {
+        await using var db = Db();
+        var plan = Plan("PROTECT", illustrative: false) with
+        {
+            ManualAction = "Protect profits",
+            TargetPrice = null,
+            TargetDirection = null,
+            StopPrice = 2920m,
+            StopDirection = TradingDecisionTriggerDirections.Down,
+        };
+        var stop = PersonalTarget(plan with
+        {
+            TargetPrice = 2920m,
+            TargetDirection = TradingDecisionTriggerDirections.Down,
+        }) with { LevelKey = $"manual:{plan.Id}:PersonalInvalidation", Kind = "PersonalInvalidation" };
+        var decisions = new FakeDecisions(Board(plan, stop));
+        var outbox = new FakeOutbox();
+        var first = new DateTime(2026, 12, 29, 15, 0, 0, DateTimeKind.Utc);
+        async Task<int> Observe(decimal price, int minutes) =>
+            (await Service(db, decisions, outbox).RunIntradayAsync(
+                "owner", Quote(price, first.AddMinutes(minutes)), default)).EventsCreated;
+
+        Assert.Equal(0, await Observe(2996m, 0));
+        Assert.Equal(1, await Observe(2915m, 5));   // crossing
+        Assert.Equal(0, await Observe(2910m, 10));  // still beyond: no duplicate
+        Assert.Equal(0, await Observe(2921m, 15));  // inside the recovery buffer: not re-armed
+        Assert.Equal(0, await Observe(2919m, 20));  // flapping raises nothing
+        Assert.Equal(0, await Observe(2935m, 25));  // recovery past 2,934.60 re-arms
+        Assert.Equal(1, await Observe(2919m, 30));  // next crossing
+
+        Assert.All(db.TradingDecisionMonitorEvents, e => Assert.Equal("PersonalInvalidation", e.LevelKind));
+    }
+
+    // Thursday 2026-12-31 to Monday 2027-01-04: a weekend and the New Year holiday sit between two sessions.
+    private static readonly DateTime LastSession = new(2026, 12, 31, 15, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime NextSession = new(2027, 1, 4, 15, 0, 0, DateTimeKind.Utc);
+
+    private static async Task<int> ObserveLevel(
+        AppDbContext db, TradingDecisionPlanDto plan, decimal price, DateTime at, decimal previousClose = 0m)
+    {
+        var quotes = Quote(price, at);
+        quotes["PMX.TO"].PreviousClose = previousClose;
+        var decisions = new FakeDecisions(Board(plan, PersonalTarget(plan)));
+        // A new service per observation: nothing but the database carries over, as after a restart.
+        return (await Service(db, decisions, new FakeOutbox()).RunIntradayAsync("owner", quotes, default))
+            .EventsCreated;
+    }
+
+    private static TradingDecisionPlanDto LevelPlan(string direction) =>
+        Plan("PROTECT", illustrative: false) with { TargetPrice = 100m, TargetDirection = direction };
+
+    [Theory]
+    [InlineData("Down", 105, 95, 90)]
+    [InlineData("Up", 95, 105, 110)]
+    public async Task GapThroughPersonalLevel_BetweenSessions_RaisesOneEvent(
+        string direction, int armed, int gapped, int further)
+    {
+        await using var db = Db();
+        var plan = LevelPlan(direction);
+
+        Assert.Equal(0, await ObserveLevel(db, plan, armed, LastSession));
+        Assert.Equal(1, await ObserveLevel(db, plan, gapped, NextSession, previousClose: armed));
+        Assert.Equal(0, await ObserveLevel(db, plan, further, NextSession.AddMinutes(5), previousClose: armed));
+
+        Assert.Contains("between trading sessions", Assert.Single(db.TradingDecisionMonitorEvents).ObservedReason);
+    }
+
+    [Theory]
+    [InlineData(0, 31)]     // no previous close to verify the prior observation
+    [InlineData(52.5, 31)]  // provider restated the previous close: 2-for-1 split
+    [InlineData(84, 31)]    // 5-for-4 split
+    [InlineData(105, 30)]   // the session in between (Dec 31) was never observed
+    public async Task UnverifiablePriorSession_NeverClaimsAGap(double previousClose, int lastDay)
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, new DateTime(2026, 12, lastDay, 15, 0, 0, DateTimeKind.Utc));
+
+        var events = await ObserveLevel(db, plan, 50m, NextSession, (decimal)previousClose);
+
+        Assert.Equal(0, events);
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied,
+            Assert.Single(db.TradingDecisionMonitorStates).CurrentState);
+    }
+
+    [Fact]
+    public async Task TriggeredPlan_StaysTriggeredNextSession_UntilItRecoversThenCanGapAgain()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        var earlier = new DateTime(2026, 12, 30, 15, 0, 0, DateTimeKind.Utc);
+        await ObserveLevel(db, plan, 105m, earlier);
+        Assert.Equal(1, await ObserveLevel(db, plan, 99m, earlier.AddMinutes(5)));
+
+        Assert.Equal(0, await ObserveLevel(db, plan, 98m, LastSession, previousClose: 99m));
+        Assert.Equal(0, await ObserveLevel(db, plan, 103m, LastSession.AddMinutes(5), previousClose: 99m));
+        Assert.Equal(1, await ObserveLevel(db, plan, 97m, NextSession, previousClose: 103m));
+    }
+
+    [Theory]
+    [InlineData("Down", 105, 95, 90)]
+    [InlineData("Up", 95, 105, 110)]
+    public async Task CrossingDuringAnIntradayOutage_IsRecordedOnceWhenMonitoringResumes(
+        string direction, int armed, int met, int further)
+    {
+        await using var db = Db();
+        var plan = LevelPlan(direction);
+        var resumed = NextSession.AddMinutes(40);
+
+        Assert.Equal(0, await ObserveLevel(db, plan, armed, NextSession));
+        Assert.Equal(1, await ObserveLevel(db, plan, met, resumed));
+        Assert.Equal(0, await ObserveLevel(db, plan, met, resumed));
+        Assert.Equal(0, await ObserveLevel(db, plan, further, resumed.AddMinutes(5)));
+
+        var reason = Assert.Single(db.TradingDecisionMonitorEvents).ObservedReason;
+        Assert.StartsWith(TradingDecisionMonitorPolicy.MonitoringResumedPrefix, reason);
+        Assert.Contains("15:00 UTC", reason);
+    }
+
+    [Fact]
+    public async Task ResumingWithoutACrossing_StaysArmed()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, NextSession);
+
+        Assert.Equal(0, await ObserveLevel(db, plan, 104m, NextSession.AddMinutes(40)));
+        Assert.Equal(1, await ObserveLevel(db, plan, 99m, NextSession.AddMinutes(45)));
+
+        Assert.DoesNotContain(TradingDecisionMonitorPolicy.MonitoringResumedPrefix,
+            Assert.Single(db.TradingDecisionMonitorEvents).ObservedReason);
+    }
+
+    [Fact]
+    public async Task ResumingAnAlreadyTriggeredPlan_RaisesNothing()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, NextSession);
+        await ObserveLevel(db, plan, 99m, NextSession.AddMinutes(5));
+
+        Assert.Equal(0, await ObserveLevel(db, plan, 98m, NextSession.AddMinutes(60)));
+        Assert.Single(db.TradingDecisionMonitorEvents);
+    }
+
+    [Fact]
+    public async Task RejectedObservations_DoNotReplaceTheLastValidOne()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        var validator = new MutableValidator();
+        var service = Service(db, new FakeDecisions(Board(plan, PersonalTarget(plan))), new FakeOutbox(),
+            validator: validator);
+        await service.RunIntradayAsync("owner", Quote(105m, NextSession), default);
+
+        validator.IsUsable = false;
+        await service.RunIntradayAsync("owner", Quote(90m, NextSession.AddMinutes(20)), default);
+        Assert.Empty(db.TradingDecisionMonitorEvents);
+        validator.IsUsable = true;
+        await service.RunIntradayAsync("owner", Quote(95m, NextSession.AddMinutes(40)), default);
+
+        Assert.Contains("15:00 UTC", Assert.Single(db.TradingDecisionMonitorEvents).ObservedReason);
+    }
+
+    [Fact]
+    public async Task MetConditionWithoutAProvableCrossing_IsShownAsSatisfied_NotWaiting()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, NextSession);
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        state.LastObservedPrice = 95m;
+        await db.SaveChangesAsync();
+
+        Assert.Equal(0, await ObserveLevel(db, plan, 94m, NextSession.AddMinutes(40)));
+
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied, state.CurrentState);
+    }
+
+    // A later edit date changes the state key; only the monitored configuration may reset anything.
+    private static TradingDecisionPlanDto NotesEdited(TradingDecisionPlanDto plan) =>
+        plan with { Notes = "Only the notes changed", UpdatedAtUtc = plan.UpdatedAtUtc.AddDays(5) };
+
+    [Theory]
+    [InlineData(40)]            // same session, after an outage
+    [InlineData(4 * 24 * 60)]   // next session
+    public async Task NotesOnlyEdit_KeepsThePlanArmed(int minutesLater)
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, LastSession);
+
+        var events = await ObserveLevel(
+            db, NotesEdited(plan), 95m, LastSession.AddMinutes(minutesLater), previousClose: 105m);
+
+        Assert.Equal(1, events);
+        Assert.Single(db.TradingDecisionMonitorStates);
+    }
+
+    [Fact]
+    public async Task NotesOnlyEdit_KeepsThePlanTriggered()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, NextSession);
+        await ObserveLevel(db, plan, 99m, NextSession.AddMinutes(5));
+
+        var events = await ObserveLevel(db, NotesEdited(plan), 98m, NextSession.AddMinutes(10));
+
+        Assert.Equal(0, events);
+        var state = Assert.Single(db.TradingDecisionMonitorStates);
+        Assert.Equal((TradingDecisionMonitorStates.ZoneTouched, 1), (state.CurrentState, state.EpisodeSequence));
+    }
+
+    [Theory]
+    [InlineData(101, "Down")]
+    [InlineData(100, "Up")]
+    public async Task RevertingAChangedLevelOrDirection_StartsOver(int changedPrice, string changedDirection)
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        var changed = plan with { TargetPrice = changedPrice, TargetDirection = changedDirection };
+        await ObserveLevel(db, plan, 105m, NextSession);
+        await ObserveLevel(db, changed, changedDirection == "Up" ? 95m : 105m, NextSession.AddMinutes(5));
+
+        var events = await ObserveLevel(db, plan, 95m, NextSession.AddMinutes(10));
+
+        Assert.Equal(0, events);
+        Assert.Equal(TradingDecisionMonitorStates.ConditionSatisfied,
+            db.TradingDecisionMonitorStates.AsEnumerable()
+                .MaxBy(s => (s.UpdatedAtUtc, s.LastQuoteTimestampUtc))!.CurrentState);
+    }
+
+    [Fact]
+    public async Task EditedPlan_DoesNotGapAgainstItsPreviousConfiguration()
+    {
+        await using var db = Db();
+        var plan = LevelPlan("Down");
+        await ObserveLevel(db, plan, 105m, LastSession);
+
+        var events = await ObserveLevel(
+            db, plan with { TargetPrice = 101m }, 95m, NextSession, previousClose: 105m);
+
+        Assert.Equal(0, events);
+    }
+
+    [Fact]
     public async Task PriceOrDirectionChange_CreatesANewMonitorIdentity()
     {
         await using var db = Db();
@@ -786,7 +1034,7 @@ public sealed class TradingDecisionMonitorServiceTests
         Assert.Equal(2, monitor.Calls);
     }
 
-    private static TradingDecisionMonitorService Service(
+    internal static TradingDecisionMonitorService Service(
         AppDbContext db, FakeDecisions decisions, FakeOutbox outbox,
         TradingDecisionMonitorOptions? options = null,
         ITradingDecisionIntradayQuoteValidator? validator = null,
@@ -810,7 +1058,7 @@ public sealed class TradingDecisionMonitorServiceTests
             TargetDirection = TradingDecisionTriggerDirections.Up,
         };
 
-    private static TradingDecisionsResponse Board(
+    internal static TradingDecisionsResponse Board(
         TradingDecisionPlanDto? plan, TradingDecisionTechnicalLevelDto? level,
         string category = "Manual", string? appAction = "No app recommendation")
     {
@@ -845,7 +1093,7 @@ public sealed class TradingDecisionMonitorServiceTests
     private static Dictionary<string, StockQuote> Quote(decimal price) =>
         Quote(price, new DateTime(2026, 12, 29, 14, 59, 0, DateTimeKind.Utc));
 
-    private static Dictionary<string, StockQuote> Quote(decimal price, DateTime providerAt) =>
+    internal static Dictionary<string, StockQuote> Quote(decimal price, DateTime providerAt) =>
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["PMX.TO"] = new()
@@ -858,7 +1106,7 @@ public sealed class TradingDecisionMonitorServiceTests
             },
         };
 
-    private static TradingDecisionTechnicalLevelDto TechnicalLevel(
+    internal static TradingDecisionTechnicalLevelDto TechnicalLevel(
         string kind, decimal price, DateOnly? evidenceSession = null) =>
         new(
             $"technical:{kind}", kind, "VerifiedStructural", kind,
@@ -925,7 +1173,7 @@ public sealed class TradingDecisionMonitorServiceTests
         public void Set(DateTimeOffset value) => utc = value;
     }
 
-    private sealed class FakeDecisions(TradingDecisionsResponse response) : ITradingDecisionsService
+    internal sealed class FakeDecisions(TradingDecisionsResponse response) : ITradingDecisionsService
     {
         public TradingDecisionsResponse Response { get; set; } = response;
         public TradingDecisionsResponse? MonitoringResponse { get; set; }
@@ -995,7 +1243,7 @@ public sealed class TradingDecisionMonitorServiceTests
         }
     }
 
-    private sealed class FakeOutbox : ITradingDecisionNotificationOutbox
+    internal sealed class FakeOutbox : ITradingDecisionNotificationOutbox
     {
         public List<TradingDecisionMonitorEvent> Events { get; } = [];
         public int DispatchCalls { get; private set; }

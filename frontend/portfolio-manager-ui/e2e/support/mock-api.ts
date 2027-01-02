@@ -179,6 +179,7 @@ const pm009MonitorSettings = {
   approachAtrMultiple: 0.5,
   confirmationAtrMultiple: 0.1,
   rearmAtrMultiple: 0.25,
+  personalRearmBufferPercent: 0.5,
   maxQuoteAgeMinutes: 10,
   maxDeliveryAttempts: 5,
   retryDelayMinutes: 5,

@@ -101,7 +101,14 @@
             [class.distance-positive]="distanceTone(row, target) === 'positive'">
             {{ triggerDistance(row, target) }}
           </small>
-          <small class="source-label">{{ myLevelLabel(row, target) }}</small>
+        <small class="source-label">
+          {{ myLevelLabel(row, target) }}
+          @if (target.triggerDirection; as direction) {
+            <span [attr.aria-label]="direction === 'Down' ? 'at or below' : 'at or above'">
+              {{ direction === 'Down' ? '↓' : '↑' }}
+            </span>
+          }
+        </small>
         }
       </td>
     </ng-container>
@@ -125,17 +132,17 @@
     <ng-container matColumnDef="status">
       <th mat-header-cell *matHeaderCellDef>Status</th>
       <td mat-cell *matCellDef="let row">
-        <span class="status-chip" [attr.data-status]="row.decisionStatus ?? 'WAIT'">
-          {{ row.decisionStatus === 'PERSONAL LEVEL REACHED' || row.decisionStatus === 'PERSONAL CONDITION SATISFIED' ? (row.personalCondition?.displayLabel ?? row.decisionStatus) : (row.decisionStatus ?? 'WAIT') }}
+        <span class="status-chip" [attr.data-status]="row.decisionStatus ?? 'WAIT'" [matTooltip]="statusTooltip(row)">
+          {{ statusLabel(row) }}
         </span>
-        <small class="status-kind">Monitoring state</small>
+        <small class="status-kind">{{ statusKind(row) }}</small>
       </td>
     </ng-container>
 
     <ng-container matColumnDef="nextCondition">
       <th mat-header-cell *matHeaderCellDef mat-sort-header="nextCondition">Next Condition</th>
       <td mat-cell *matCellDef="let row" class="condition-cell">
-        <span class="condition">
+        <span class="condition" [matTooltip]="conditionTooltip(row)">
           {{ row.shortNextCondition ?? row.technicalWatchNextCondition ?? row.nextCondition ?? 'Review evidence' }}
         </span>
       </td>
@@ -161,8 +168,8 @@
         <div class="row-action-list">
           @if (hasReviewAction(row)) {
             <button mat-icon-button type="button"
-              [matTooltip]="selectedRowKey() === row.rowKey ? 'Hide Details' : reviewActionLabel(row)"
-              [attr.aria-label]="selectedRowKey() === row.rowKey ? 'Hide Details' : reviewActionLabel(row)"
+              [matTooltip]="selectedRowKey() === row.rowKey ? 'Hide Details' : 'Review application analysis'"
+              [attr.aria-label]="selectedRowKey() === row.rowKey ? 'Hide Details' : 'Review application analysis'"
               (click)="$event.stopPropagation(); toggle(row)" data-testid="details-button">
               <mat-icon>{{ selectedRowKey() === row.rowKey ? 'expand_less' : 'info' }}</mat-icon>
             </button>
@@ -209,18 +216,27 @@
               <mat-icon>edit_note</mat-icon>
             </button>
           }
-          @if (canCreatePosition(row)) {
+          @if (hasPosition(row)) {
             <button
               mat-icon-button
               type="button"
-              matTooltip="Create Position"
-              aria-label="Create Position"
-              (click)="$event.stopPropagation(); openTradeWorkflow.emit(row)"
+              matTooltip="Position Details"
+              aria-label="Position Details"
+              (click)="$event.stopPropagation(); showPosition(row)"
             >
-              <mat-icon>account_balance_wallet</mat-icon>
+              <mat-icon>pie_chart</mat-icon>
             </button>
           }
-          @if (canClosePosition(row)) {
+          <button
+            mat-icon-button
+            type="button"
+            matTooltip="Create Position"
+            aria-label="Create Position"
+            (click)="$event.stopPropagation(); openTradeWorkflow.emit(row)"
+          >
+            <mat-icon>account_balance_wallet</mat-icon>
+          </button>
+          @if (hasPosition(row)) {
             <button
               mat-icon-button
               type="button"
@@ -250,7 +266,11 @@
         class="expanded-detail-cell"
       >
         @if (selectedRowKey() === row.rowKey) {
-          <app-trading-decision-details [row]="row" (closed)="rowSelected.emit(null)" />
+          <app-trading-decision-details
+            [row]="row"
+            [focusPosition]="positionRowKey() === row.rowKey"
+            (closed)="rowSelected.emit(null)"
+          />
         }
       </td>
     </ng-container>

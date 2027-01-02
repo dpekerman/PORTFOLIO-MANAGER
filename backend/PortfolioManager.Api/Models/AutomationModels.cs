@@ -37,7 +37,8 @@ public sealed record TradingDecisionMonitorSettingsDto(
     decimal RearmAtrMultiple,
     int MaxQuoteAgeMinutes,
     int MaxDeliveryAttempts,
-    int RetryDelayMinutes);
+    int RetryDelayMinutes,
+    decimal PersonalRearmBufferPercent = 0.5m);
 
 public sealed record UpdateTradingDecisionMonitorSettingsRequest(
     bool Enabled,
@@ -46,7 +47,8 @@ public sealed record UpdateTradingDecisionMonitorSettingsRequest(
     decimal RearmAtrMultiple,
     int MaxQuoteAgeMinutes,
     int MaxDeliveryAttempts,
-    int RetryDelayMinutes);
+    int RetryDelayMinutes,
+    decimal? PersonalRearmBufferPercent = null);
 
 public record AutomationTaskStatusDto(
     bool Exists,

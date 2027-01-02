@@ -63,7 +63,8 @@ small {
 .status-chip {
   max-width: none;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: keep-all;
   line-height: 1.25;
   color: #5d6674;
   background: #edf0f4;
@@ -163,17 +164,17 @@ small {
 }
 
 .row-actions {
-  width: 250px;
-  min-width: 250px;
+  width: 280px;
+  min-width: 280px;
   white-space: nowrap;
   text-align: center;
   vertical-align: middle;
 
   button {
-    width: 40px;
-    height: 40px;
-    margin: 0 1px;
-    padding: 9px;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 8px;
     vertical-align: middle;
   }
 
@@ -189,12 +190,12 @@ small {
   min-height: 40px;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .review-column {
-  width: 250px;
-  min-width: 250px;
+  width: 280px;
+  min-width: 280px;
   text-align: center;
 }
 
@@ -370,7 +371,12 @@ small {
   }
 
   .mat-column-status {
-    width: 105px;
+    width: 140px;
+  }
+
+  .decisions-table td.mat-column-status {
+    padding-left: 8px;
+    padding-right: 8px;
   }
 
   .mat-column-nextCondition {
@@ -383,7 +389,7 @@ small {
 
   .mat-column-actions,
   .review-column {
-    width: 250px;
+    width: 280px;
   }
 
   .decisions-table td.row-actions {
@@ -439,6 +445,7 @@ small {
 
   .row-action-list {
     min-height: 44px;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 

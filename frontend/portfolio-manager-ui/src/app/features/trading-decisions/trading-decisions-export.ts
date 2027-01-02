@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { TradingDecisionRow } from '../../core/models/portfolio.models';
 import { downloadTextFile } from '../swing-trading/swing-trading-logic';
+import { statusKind, statusLabel } from './trading-decision-status';
 
 interface ExportOptions {
   format: 'csv' | 'xlsx';
@@ -47,10 +48,9 @@ const columns: readonly ExportColumn[] = [
     r.targetTechnicalLevel?.triggerDirection ?? null },
   { header: 'My Level Signed Distance %', kind: 'pct', value: (r) =>
     r.targetTechnicalLevel?.distancePct ?? null },
-  { header: 'Personal Status', kind: 'text', value: (r) =>
-    r.personalCondition?.state ?? r.decisionStatus ?? null },
-  { header: 'Status', kind: 'text', value: (r) =>
-    r.personalCondition?.displayLabel ?? r.decisionStatus ?? null },
+  { header: 'Personal Status', kind: 'text', value: (r) => r.personalCondition?.state ?? null },
+  { header: 'Status', kind: 'text', value: (r) => statusLabel(r) },
+  { header: 'Status Source', kind: 'text', value: (r) => statusKind(r) },
   { header: 'Next Condition', kind: 'text', value: (r) =>
     r.shortNextCondition ?? r.technicalWatchNextCondition ?? r.nextCondition ?? null },
   { header: 'Personal Notes', kind: 'text', value: (r) => firstPlan(r)?.notes ?? null },

@@ -69,8 +69,10 @@ export class ManualPlanDialogComponent {
   protected readonly actions = PERSONAL_PLAN_ACTIONS;
   protected readonly formModel = signal<ManualPlanFormValue>(this.initialValue());
   protected readonly manualForm = form(this.formModel);
+  // Saved in the earlier format: editing in place would overwrite levels or the custom action wording.
   protected readonly legacyPlan = computed(
-    () => !!this.data.plan && levelCount(this.data.plan) > 1,
+    () => !!this.data.plan
+      && (levelCount(this.data.plan) > 1 || !personalPlanAction(this.data.plan.manualAction)),
   );
   protected readonly selectedAction = computed(
     () => personalPlanAction(this.formModel().action),
@@ -136,7 +138,7 @@ export class ManualPlanDialogComponent {
           data: {
             title: `Replace the legacy plan for ${this.symbol()}?`,
             message:
-              'The existing multi-level plan will be archived unchanged, including all saved prices, notes, percentage, quantity and monitoring history. The new simplified plan will become the single active plan.',
+              'The existing plan will be archived unchanged, including its wording, all saved prices, notes, percentage, quantity and monitoring history. The new simplified plan will become the single active plan.',
             confirmLabel: 'Archive and replace',
             cancelLabel: 'Keep existing plan',
             danger: true,

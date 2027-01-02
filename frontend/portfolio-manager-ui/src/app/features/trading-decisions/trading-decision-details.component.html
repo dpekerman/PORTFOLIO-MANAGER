@@ -20,6 +20,24 @@
   </header>
 
   <div class="details-grid">
+    @if (holdings().length) {
+      <section #position class="detail-card position" tabindex="-1" aria-labelledby="position-title">
+        <h3 id="position-title"><mat-icon>pie_chart</mat-icon> Your position</h3>
+        <ul>
+          @for (lot of holdings(); track lot.id) {
+            <li>
+              <strong>{{ lot.accountType ?? 'No account' }}</strong>
+              <span>{{ lot.holdingRole ?? 'No role' }}</span>
+              <span>{{ shares(lot.shares) }} shares</span>
+              <span>Avg cost {{ money(lot.averageCostBasis, row().quote.currency) }}</span>
+              @if (lot.openDate) { <span>Opened {{ lot.openDate | date: 'mediumDate' }}</span> }
+              @if (lot.finalAction) { <span>Portfolio: {{ lot.finalAction }}</span> }
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
     <article class="detail-card for">
       <h3><mat-icon>check_circle</mat-icon> Reasons FOR</h3>
       @if (
@@ -171,20 +189,21 @@
       <p class="evidence-note">These values are evidence, not a broker order and not an instruction that overrides Final Action.</p>
       @if (row().historicalRange; as historical) {
         <div class="historical-range">
-          <h4>Provider historical range</h4>
+          <h4>Historical closing range</h4>
+          <p class="evidence-note">Split- and dividend-adjusted daily closing prices, not intraday traded prices.</p>
           <dl class="kv">
-            <dt>Historical high</dt>
+            <dt>{{ historicalHighLabel(historical.coverage) }}</dt>
             <dd>{{ money(historical.highPrice, historical.currency) }} @if (historical.highDate) { · {{ historical.highDate }} }</dd>
-            <dt>Historical low</dt>
+            <dt>Lowest adjusted daily close</dt>
             <dd>{{ money(historical.lowPrice, historical.currency) }} @if (historical.lowDate) { · {{ historical.lowDate }} }</dd>
             <dt>Coverage</dt>
             <dd>
               {{ historical.coverage }} · {{ historical.observationCount }} adjusted closing observations
               @if (historical.limitation) { · {{ historical.limitation }} }
             </dd>
-            <dt>Distance from provider history high</dt>
+            <dt>Last close versus highest close</dt>
             <dd>{{ percent(historical.distanceFromHighPct) }}</dd>
-            <dt>Distance from provider history low</dt>
+            <dt>Last close versus lowest close</dt>
             <dd>{{ percent(historical.distanceFromLowPct) }}</dd>
           </dl>
         </div>

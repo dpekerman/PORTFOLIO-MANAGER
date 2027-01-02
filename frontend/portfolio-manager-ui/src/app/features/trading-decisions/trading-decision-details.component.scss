@@ -58,6 +58,16 @@
   color: #1d8a57;
 }
 
+.position {
+  grid-column: 1 / -1;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+}
+
 .against h3 {
   color: #c02f53;
 }

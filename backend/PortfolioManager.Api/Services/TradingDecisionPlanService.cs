@@ -17,6 +17,9 @@ public sealed class TradingDecisionPlanService(
 {
     public const string ApprovedOwnerConfigurationKey = "TradingDecisions:ApprovedPlanOwnerUserId";
     private const string ApprovedRotationKey = "pm009-approved-rotation-cp-cnr";
+    // One active plan per ticker is checked in code (the unique index also includes the action), so the check and the
+    // save that activates a plan must not interleave. The API is single-instance.
+    private static readonly SemaphoreSlim ActivationGate = new(1, 1);
     private static readonly Regex SymbolPattern =
         new(@"^[A-Z0-9][A-Z0-9.\-^=]{0,19}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -34,7 +37,11 @@ public sealed class TradingDecisionPlanService(
             .ToListAsync(ct))
         .Select(ToDto).ToArray();
 
-    public async Task<TradingDecisionPlanDto> CreateAsync(
+    public Task<TradingDecisionPlanDto> CreateAsync(
+        string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => CreateCoreAsync(userId, request, ct), ct);
+
+    private async Task<TradingDecisionPlanDto> CreateCoreAsync(
         string userId, CreateTradingDecisionPlanRequest request, CancellationToken ct)
     {
         ValidateRequestShape(request);
@@ -151,7 +158,11 @@ public sealed class TradingDecisionPlanService(
         return ToDto(plan);
     }
 
-    public async Task<TradingDecisionPlanDto> ReplaceAsync(
+    public Task<TradingDecisionPlanDto> ReplaceAsync(
+        string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => ReplaceCoreAsync(userId, id, request, ct), ct);
+
+    private async Task<TradingDecisionPlanDto> ReplaceCoreAsync(
         string userId, long id, ReplaceTradingDecisionPlanRequest request, CancellationToken ct)
     {
         var existing = await OwnedActiveAsync(userId, id, ct);
@@ -230,7 +241,24 @@ public sealed class TradingDecisionPlanService(
         }
     }
 
-    public async Task<TradingDecisionPlanDto> RestoreAsync(
+    public Task<TradingDecisionPlanDto> RestoreAsync(
+        string userId, long id, RestoreTradingDecisionPlanRequest request, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => RestoreCoreAsync(userId, id, request, ct), ct);
+
+    private static async Task<T> OneActivationAtATimeAsync<T>(Func<Task<T>> activate, CancellationToken ct)
+    {
+        await ActivationGate.WaitAsync(ct);
+        try
+        {
+            return await activate();
+        }
+        finally
+        {
+            ActivationGate.Release();
+        }
+    }
+
+    private async Task<TradingDecisionPlanDto> RestoreCoreAsync(
         string userId, long id, RestoreTradingDecisionPlanRequest request, CancellationToken ct)
     {
         var plan = await db.TradingDecisionPlans.SingleOrDefaultAsync(
@@ -245,6 +273,11 @@ public sealed class TradingDecisionPlanService(
         plan.ArchivedAtUtc = null;
         plan.ArchiveReason = null;
         plan.UpdatedAtUtc = DateTime.UtcNow;
+        // The plan was not monitored while archived, so nothing observed before can prove a crossing now.
+        foreach (var state in await db.TradingDecisionMonitorStates
+                     .Where(s => s.UserId == userId && s.ManualPlanId == plan.Id)
+                     .ToListAsync(ct))
+            TradingDecisionMonitorService.StartOver(state, plan.UpdatedAtUtc);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -262,7 +295,10 @@ public sealed class TradingDecisionPlanService(
         return ToDto(plan);
     }
 
-    public async Task<SeedTradingDecisionPlansResult> ReconcileApprovedAsync(string userId, CancellationToken ct)
+    public Task<SeedTradingDecisionPlansResult> ReconcileApprovedAsync(string userId, CancellationToken ct) =>
+        OneActivationAtATimeAsync(() => ReconcileApprovedCoreAsync(userId, ct), ct);
+
+    private async Task<SeedTradingDecisionPlansResult> ReconcileApprovedCoreAsync(string userId, CancellationToken ct)
     {
         var approvedOwner = configuration[ApprovedOwnerConfigurationKey]?.Trim();
         if (string.IsNullOrWhiteSpace(approvedOwner) ||
@@ -322,6 +358,14 @@ public sealed class TradingDecisionPlanService(
                 {
                     issues.Add(new(spec.Symbol, "ARCHIVED",
                         "A matching archived plan exists; it was not reactivated. Restore it explicitly after review."));
+                    continue;
+                }
+
+                if (await db.TradingDecisionPlans.AnyAsync(
+                        p => p.UserId == userId && p.Symbol == spec.Symbol && p.IsActive, ct))
+                {
+                    issues.Add(new(spec.Symbol, "NEWER_USER_DATA",
+                        "A different active plan exists for this ticker; it was not changed."));
                     continue;
                 }
 

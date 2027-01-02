@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using PortfolioManager.Api.Data;
@@ -45,9 +46,22 @@ public sealed class TradingDecisionPlanServiceTests
         Assert.Single(await service.GetArchivedAsync(Owner, CancellationToken.None));
         Assert.Empty(await service.GetArchivedAsync(Other, CancellationToken.None));
         var archived = Assert.Single(await service.GetArchivedAsync(Owner, CancellationToken.None));
+        db.TradingDecisionMonitorStates.Add(new TradingDecisionMonitorState
+        {
+            MonitorKey = "before-archive", UserId = Owner, Symbol = "BCE.TO", ManualPlanId = created.Id,
+            CurrentState = TradingDecisionMonitorStates.ZoneTouched, LastObservedPrice = 20m,
+            LastQuoteTimestampUtc = DateTime.UtcNow, EpisodeKey = "before", EpisodeSequence = 1,
+        });
+        await db.SaveChangesAsync();
         await service.RestoreAsync(
             Owner, created.Id, new RestoreTradingDecisionPlanRequest(archived.RowVersion), CancellationToken.None);
         Assert.Single(await service.GetActiveAsync(Owner, CancellationToken.None));
+        // Nothing observed before the archive can prove a crossing after the restore, and the episode is new.
+        var state = await db.TradingDecisionMonitorStates.SingleAsync();
+        Assert.Null(state.LastObservedPrice);
+        Assert.Equal(TradingDecisionMonitorStates.Wait, state.CurrentState);
+        Assert.Equal(2, state.EpisodeSequence);
+        Assert.NotEqual("before", state.EpisodeKey);
     }
 
     [Fact]
@@ -79,6 +93,21 @@ public sealed class TradingDecisionPlanServiceTests
         Assert.Equal(cp.RelationshipKey, cnr.RelationshipKey);
         Assert.Equal(cnr.Id, cp.RelatedPlanId);
         Assert.Equal(cp.Id, cnr.RelatedPlanId);
+    }
+
+    [Fact]
+    public async Task ReconcileApproved_DoesNotAddASecondActivePlanForATicker()
+    {
+        await using var db = Db();
+        var service = Service(db);
+        await service.CreateAsync(
+            Owner, Request("CP.TO", "Non-Swing", "WATCH", "Watch price rise") with { EntryPrice = 100m, EntryDirection = "Up" },
+            CancellationToken.None);
+
+        var result = await service.ReconcileApprovedAsync(Owner, CancellationToken.None);
+
+        Assert.Contains(result.Issues, i => i.Symbol == "CP.TO" && i.Code == "NEWER_USER_DATA");
+        Assert.Single(await db.TradingDecisionPlans.Where(p => p.Symbol == "CP.TO" && p.IsActive).ToListAsync());
     }
 
     [Fact]
@@ -268,6 +297,78 @@ public sealed class TradingDecisionPlanServiceTests
         Assert.Equal(18.5m, active.EntryPrice);
         Assert.Null(active.TargetPrice);
         Assert.Null(active.StopPrice);
+    }
+
+    [Fact]
+    public async Task LegacyReplacement_SameActionName_DoesNotViolateActiveUniqueIndex()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        await using var db = new SqliteRowVersionDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var legacy = new TradingDecisionPlan
+        {
+            UserId = Owner, Symbol = "SAME.TO", CompanyName = "SAME.TO Company", Role = "Swing",
+            Intent = "SELL", ManualAction = "Sell on strength", Currency = "CAD",
+            EntryPrice = 19m, TargetPrice = 25m, TargetDirection = TradingDecisionTriggerDirections.Up,
+        };
+        db.TradingDecisionPlans.Add(legacy);
+        await db.SaveChangesAsync();
+
+        var replacement = await Service(db).ReplaceAsync(
+            Owner,
+            legacy.Id,
+            new ReplaceTradingDecisionPlanRequest(
+                Convert.ToBase64String(legacy.RowVersion), "Confirmed simplified transition.",
+                Request("SAME.TO", "Swing", "SELL", "Sell on strength") with { TargetPrice = 26m }),
+            CancellationToken.None);
+
+        var active = Assert.Single(await db.TradingDecisionPlans.Where(p => p.IsActive).ToListAsync());
+        Assert.Equal(replacement.Id, active.Id);
+        Assert.Equal(19m, (await db.TradingDecisionPlans.SingleAsync(p => !p.IsActive)).EntryPrice);
+    }
+
+    // SQLite has no server-generated rowversion; keep the CLR default so relational constraints can be exercised.
+    [Fact]
+    public async Task ConcurrentCreates_ForOneTicker_LeaveOnlyOneActivePlan()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var first = new SlowSaveDbContext(options);
+        await using var second = new SlowSaveDbContext(options);
+
+        var sell = Request("RACE.TO", "Swing", "SELL", "Sell on strength")
+            with { TargetPrice = 25m, TargetDirection = TradingDecisionTriggerDirections.Up };
+        var creates = new[]
+        {
+            Service(first).CreateAsync(Owner, sell, default),
+            Service(second).CreateAsync(Owner, sell with { Role = "Non-Swing" }, default),
+        };
+
+        await Assert.ThrowsAsync<TradingDecisionPlanConflictException>(() => Task.WhenAll(creates));
+        await using var db = new AppDbContext(options);
+        Assert.Single(await db.TradingDecisionPlans.Where(p => p.IsActive).ToListAsync());
+    }
+
+    // Widens the gap between the duplicate check and the save so an unguarded race shows up every time.
+    private sealed class SlowSaveDbContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
+    {
+        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(200, cancellationToken);
+            return await base.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private sealed class SqliteRowVersionDbContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            base.OnModelCreating(builder);
+            builder.Entity<TradingDecisionPlan>().Property(p => p.RowVersion).ValueGeneratedNever();
+        }
     }
 
     private static AppDbContext Db()

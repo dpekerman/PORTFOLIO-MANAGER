@@ -97,6 +97,7 @@ describe('AutomationStore', () => {
       maxQuoteAgeMinutes: 10,
       maxDeliveryAttempts: 5,
       retryDelayMinutes: 5,
+      personalRearmBufferPercent: 0.5,
     });
 
     expect(api.updateTradingDecisionMonitorSettings).toHaveBeenCalled();

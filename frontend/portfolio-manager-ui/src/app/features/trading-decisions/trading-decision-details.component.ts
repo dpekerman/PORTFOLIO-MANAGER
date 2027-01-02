@@ -1,10 +1,21 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
+import {
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TradingDecisionRow } from '../../core/models/portfolio.models';
 import { DemoModeStore } from '../../core/store/demo-mode.store';
+import { PortfolioStore } from '../../core/store/portfolio.store';
 
 @Component({
   selector: 'app-trading-decision-details',
@@ -15,9 +26,43 @@ import { DemoModeStore } from '../../core/store/demo-mode.store';
 })
 export class TradingDecisionDetailsComponent {
   private readonly demo = inject(DemoModeStore);
+  private readonly portfolio = inject(PortfolioStore);
 
   readonly row = input.required<TradingDecisionRow>();
+  readonly focusPosition = input(false);
   readonly closed = output<void>();
+
+  /** Open lots of this listing, read from the same portfolio data the Portfolio page uses. */
+  protected readonly holdings = computed(() => {
+    const symbol = this.row().symbol.toUpperCase();
+    return this.portfolio
+      .summaries()
+      .map((summary) => summary.item)
+      .filter((item) => item.symbol.toUpperCase() === symbol
+        && !item.isManual && item.transactionType !== 'CLOSE' && item.shares > 0);
+  });
+  private readonly positionSection = viewChild<ElementRef<HTMLElement>>('position');
+
+  constructor() {
+    afterRenderEffect(() => {
+      const section = this.positionSection()?.nativeElement;
+      if (!this.focusPosition() || !section) return;
+      section.scrollIntoView({ block: 'nearest' });
+      section.focus({ preventScroll: true });
+    });
+  }
+
+  protected shares(value: number): string {
+    return this.demo.maskValue(value).toLocaleString(undefined, { maximumFractionDigits: 4 });
+  }
+
+  protected historicalHighLabel(coverage: string): string {
+    return coverage === 'FullProviderListingHistory'
+      ? 'Highest adjusted daily close (full listing history)'
+      : coverage === 'PartialProviderHistory'
+        ? 'Highest adjusted daily close (available history)'
+        : 'Highest adjusted daily close (unavailable)';
+  }
 
   protected money(value: number | null, currency: string | null = null): string {
     if (value === null) return '—';
@@ -123,6 +168,8 @@ export class TradingDecisionDetailsComponent {
       CandidateAction: 'Candidate Action',
       AppAdvisory: 'App Advisory',
       ManualPlan: 'Manual Plan',
+      PortfolioHolding: 'Portfolio FINAL ACTION',
+      WatchlistFinalAction: 'Watchlist FINAL ACTION',
     } as Record<string, string>)[value] ?? value;
   }
 

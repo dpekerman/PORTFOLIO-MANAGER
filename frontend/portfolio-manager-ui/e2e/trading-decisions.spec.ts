@@ -436,7 +436,8 @@ test.describe('PM-009 Trading Decisions', () => {
     await expect(row).not.toContainText('BUY / START');
     await row.getByRole('button', { name: /Review application analysis|Open Position Details/ }).click();
     const details = page.locator('tr.detail-row.has-expanded-content');
-    await expect(details).toContainText('Provider historical range');
+    await expect(details).toContainText('Historical closing range');
+    await expect(details).toContainText('not intraday traded prices');
     await expect(details).toContainText('FullProviderListingHistory');
   });
 
@@ -527,7 +528,8 @@ test.describe('PM-009 Trading Decisions', () => {
   });
 
   test('opens existing trade workflow without saving a position', async ({ page }) => {
-    await page.getByRole('button', { name: 'Create Position' }).click();
+    await page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' })
+      .getByRole('button', { name: 'Create Position' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Add Stock to Portfolio');
     await expect(dialog.getByRole('combobox', { name: 'Stock Symbol' })).toHaveValue('TSTBY.TO');
@@ -555,11 +557,40 @@ test.describe('PM-009 Trading Decisions', () => {
     await page.reload();
     await page.getByRole('button', { name: 'Exits', exact: true }).click();
     const row = page.locator('tr.decision-row').filter({ hasText: 'TSTEX.TO' });
+    await row.getByRole('button', { name: 'Position Details' }).click();
+    const position = page.locator('tr.detail-row.has-expanded-content .position');
+    await expect(position).toContainText('Your position');
+    await expect(position).toContainText('10 shares');
     await row.getByRole('button', { name: 'Close Position' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Close Position · TSTEX.TO');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByTestId('exit-card')).toContainText('1');
+  });
+
+  test('labels a failed technical setup separately from the personal plan without splitting words', async ({ page }) => {
+    const row = tradingDecisionState.board.rows.find((item) => item.symbol === 'TSTBY.TO')!;
+    row.decisionStatus = 'CONDITION FAILED';
+    row.statusSource = 'Technical';
+    const approaching = tradingDecisionState.board.rows.find((item) => item.symbol === 'TSTEX.TO')!;
+    approaching.decisionStatus = 'APPROACHING';
+    approaching.statusSource = 'Technical';
+    await page.reload();
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+
+    const failed = page.locator('tr.decision-row').filter({ hasText: 'TSTBY.TO' });
+    await expect(failed).toContainText('SETUP FAILED');
+    await expect(failed).toContainText('Technical setup');
+    const chip = page.locator('tr.decision-row').filter({ hasText: 'TSTEX.TO' }).locator('.status-chip');
+    // A single word must render on one line and inside its cell.
+    const layout = await chip.evaluate((element) => {
+      const cell = element.closest('td')!.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return { lines: element.getClientRects().length, height: box.height, overflow: box.right - cell.right };
+    });
+    expect(layout.lines).toBe(1);
+    expect(layout.height).toBeLessThan(32);
+    expect(layout.overflow).toBeLessThanOrEqual(0.5);
   });
 
   test('exports all matching rows with current filters', async ({ page }) => {
@@ -602,6 +633,9 @@ test.describe('PM-009 Trading Decisions', () => {
     await page.getByRole('option', { name: 'Trim on strength', exact: true }).click();
     await dialog.getByRole('spinbutton', { name: 'Price Level' }).fill('48');
     await dialog.getByRole('button', { name: 'Update Plan' }).click();
+    // Custom legacy wording ("TRIM 25%") is only replaced after an explicit archive-and-replace confirmation.
+    await page.getByRole('dialog', { name: 'Replace the legacy plan for MDA.TO?' })
+      .getByRole('button', { name: 'Archive and replace' }).click();
     await expect(page.getByTestId('trading-decisions-table')).toContainText('Trim on strength');
 
     const cnr = page.locator('tr.decision-row').filter({ hasText: 'CNR.TO' });
@@ -612,7 +646,9 @@ test.describe('PM-009 Trading Decisions', () => {
 
     await page.getByRole('button', { name: 'Archived plans' }).click();
     const archived = page.getByRole('dialog', { name: 'Archived manual plans' });
-    await archived.getByRole('button', { name: 'Restore' }).click();
+    await expect(archived.locator('article').filter({ hasText: 'MDA.TO' })).toContainText('TRIM 25%');
+    await archived.locator('article').filter({ hasText: 'CNR.TO' })
+      .getByRole('button', { name: 'Restore' }).click();
     await expect(page.getByTestId('manual-card')).toContainText('5');
     await archived.getByRole('button', { name: 'Close' }).click();
 

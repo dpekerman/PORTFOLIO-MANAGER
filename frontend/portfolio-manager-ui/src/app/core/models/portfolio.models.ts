@@ -1029,6 +1029,7 @@ export interface TradingDecisionMonitorSettingsDto {
   maxQuoteAgeMinutes: number;
   maxDeliveryAttempts: number;
   retryDelayMinutes: number;
+  personalRearmBufferPercent: number;
 }
 
 export interface UpdateTradingDecisionMonitorSettingsRequest {
@@ -1039,6 +1040,7 @@ export interface UpdateTradingDecisionMonitorSettingsRequest {
   maxQuoteAgeMinutes: number;
   maxDeliveryAttempts: number;
   retryDelayMinutes: number;
+  personalRearmBufferPercent: number;
 }
 
 export interface AutomationTaskStatusDto {
@@ -2412,6 +2414,8 @@ export interface TradingDecisionRow {
   intradayConfirmation?: TradingDecisionIntradayConfirmation | null;
   personalCondition?: TradingDecisionPersonalCondition | null;
   historicalRange?: HistoricalPriceEvidence | null;
+  /** Whether the displayed status describes the application technical setup, the personal plan, or data quality. */
+  statusSource?: 'Technical' | 'Personal' | 'Data' | null;
 }
 
 export type TradingDecisionPlanRole = 'Swing' | 'Non-Swing';

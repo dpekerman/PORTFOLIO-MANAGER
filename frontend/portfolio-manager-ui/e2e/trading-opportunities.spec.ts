@@ -247,7 +247,7 @@ test.describe('PM-029 Trading Opportunities', () => {
     const panel = page.getByTestId('details-panel');
     await panel.getByRole('tab', { name: 'Technicals' }).click();
 
-    await expect(panel).toContainText('Provider-history high');
+    await expect(panel).toContainText('Highest adjusted daily close');
     await expect(panel).toContainText('CAD 72.40');
     await expect(panel).toContainText('2026-12-24');
     await expect(panel).toContainText('FullProviderListingHistory');

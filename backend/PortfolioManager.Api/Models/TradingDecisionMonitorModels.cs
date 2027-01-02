@@ -146,6 +146,8 @@ public sealed class TradingDecisionMonitorOptions
     public decimal ApproachAtrMultiple { get; set; } = 0.50m;
     public decimal ConfirmationAtrMultiple { get; set; } = 0.10m;
     public decimal RearmAtrMultiple { get; set; } = 0.25m;
+    /// <summary>How far price must recover past a personal level before it can trigger again.</summary>
+    public decimal PersonalRearmBufferPercent { get; set; } = 0.5m;
     public int MaxQuoteAgeMinutes { get; set; } = 10;
     public int MaxDeliveryAttempts { get; set; } = 5;
     public int RetryDelayMinutes { get; set; } = 5;
@@ -176,6 +178,7 @@ public sealed class TradingDecisionMonitorOptions
         ApproachAtrMultiple = stored.ApproachAtrMultiple;
         ConfirmationAtrMultiple = stored.ConfirmationAtrMultiple;
         RearmAtrMultiple = stored.RearmAtrMultiple;
+        PersonalRearmBufferPercent = stored.PersonalRearmBufferPercent ?? PersonalRearmBufferPercent;
         MaxQuoteAgeMinutes = stored.MaxQuoteAgeMinutes;
         MaxDeliveryAttempts = stored.MaxDeliveryAttempts;
         RetryDelayMinutes = stored.RetryDelayMinutes;
@@ -193,6 +196,7 @@ public sealed class TradingDecisionMonitorOptions
             ApproachAtrMultiple = ApproachAtrMultiple,
             ConfirmationAtrMultiple = ConfirmationAtrMultiple,
             RearmAtrMultiple = RearmAtrMultiple,
+            PersonalRearmBufferPercent = PersonalRearmBufferPercent,
             MaxQuoteAgeMinutes = MaxQuoteAgeMinutes,
             MaxDeliveryAttempts = MaxDeliveryAttempts,
             RetryDelayMinutes = RetryDelayMinutes,
@@ -207,6 +211,8 @@ public sealed class TradingDecisionMonitorOptions
         public decimal ApproachAtrMultiple { get; set; } = 0.50m;
         public decimal ConfirmationAtrMultiple { get; set; } = 0.10m;
         public decimal RearmAtrMultiple { get; set; } = 0.25m;
+        // Absent in files saved before this setting existed; keep the appsettings or default value then.
+        public decimal? PersonalRearmBufferPercent { get; set; }
         public int MaxQuoteAgeMinutes { get; set; } = 10;
         public int MaxDeliveryAttempts { get; set; } = 5;
         public int RetryDelayMinutes { get; set; } = 5;
